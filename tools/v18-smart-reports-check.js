@@ -19,6 +19,7 @@ let pass = 0;
 let fail = 0;
 let db = null;
 let probe = null;
+let writer = null;
 
 function check(name, ok, detail) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail !== undefined ? ' :: ' + JSON.stringify(detail) : ''}`);
@@ -53,6 +54,8 @@ async function run() {
      smart module, and GREEN proves db.init initializes the smart schema. */
   const smart = require(path.join(ROOT, 'src', 'main', 'smart-reports.js'));
   probe = new Database(info.path, { readonly: true });
+  writer = new Database(info.path);
+  writer.pragma('foreign_keys = ON');
 
   const rawNew = db.addItem({ code: 'RAW-NEW', name: 'خام جديد', base_unit: 'أمبول', category: 'خام' });
   const rawRework = db.addItem({ code: 'RAW-REWORK', name: 'خام محرز', base_unit: 'أمبول', category: 'خام' });
@@ -66,7 +69,7 @@ async function run() {
     kind: 'purchase', doc_date: '2026-10-01', party_id: supplier.id, warehouse_id: warehouse.id,
     lines: [{ item_id: rawNew.id, warehouse_id: warehouse.id, bucket: 'good', pieces: 25 }]
   });
-  const beforeBusinessWrites = businessSnapshot();
+  let beforeBusinessWrites = businessSnapshot();
 
   const expectedColumns = {
     smart_profiles: [
@@ -93,12 +96,14 @@ async function run() {
     smart_periods: [
       ['id', 'INTEGER', 0, null, 1], ['profile_id', 'INTEGER', 1, null, 0],
       ['date_from', 'TEXT', 1, null, 0], ['date_to', 'TEXT', 1, null, 0],
-      ['is_closed', 'INTEGER', 1, '0', 0], ['note', 'TEXT', 0, null, 0],
+      ['is_closed', 'INTEGER', 1, '0', 0], ['mapping_json', 'TEXT', 0, null, 0],
+      ['note', 'TEXT', 0, null, 0],
       ['created_at', 'TEXT', 1, "datetime('now','localtime')", 0],
       ['updated_at', 'TEXT', 1, "datetime('now','localtime')", 0]
     ],
     smart_targets: [
       ['id', 'INTEGER', 0, null, 1], ['profile_id', 'INTEGER', 1, null, 0],
+      ['item_id', 'INTEGER', 0, null, 0],
       ['condition', 'TEXT', 1, null, 0], ['defect_rate', 'REAL', 1, null, 0],
       ['valid_from', 'TEXT', 1, null, 0], ['valid_to', 'TEXT', 0, null, 0],
       ['note', 'TEXT', 0, null, 0],
@@ -122,7 +127,9 @@ async function run() {
     ],
     smart_prices: [['profile_id', 'smart_profiles', 'id', 'CASCADE']],
     smart_periods: [['profile_id', 'smart_profiles', 'id', 'CASCADE']],
-    smart_targets: [['profile_id', 'smart_profiles', 'id', 'CASCADE']]
+    smart_targets: [
+      ['item_id', 'items', 'id', 'RESTRICT'], ['profile_id', 'smart_profiles', 'id', 'CASCADE']
+    ]
   };
   for (const [table, expected] of Object.entries(expectedForeignKeys)) {
     const keys = probe.prepare(`PRAGMA foreign_key_list(${table})`).all()
@@ -137,6 +144,45 @@ async function run() {
     ['item_id,profile_id,role,source_kind']);
   eq('period uniqueness is profile plus exact range', uniqueColumns('smart_periods'),
     ['date_from,date_to,profile_id']);
+
+  const legacyPath = path.join(DATA, 'legacy-smart.db');
+  const legacy = new Database(legacyPath);
+  legacy.exec(`
+    CREATE TABLE items (id INTEGER PRIMARY KEY);
+    CREATE TABLE smart_periods (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_id INTEGER NOT NULL REFERENCES smart_profiles(id) ON DELETE CASCADE,
+      date_from TEXT NOT NULL,
+      date_to TEXT NOT NULL,
+      is_closed INTEGER NOT NULL DEFAULT 0,
+      note TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      UNIQUE(profile_id, date_from, date_to)
+    );
+    CREATE TABLE smart_targets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_id INTEGER NOT NULL REFERENCES smart_profiles(id) ON DELETE CASCADE,
+      condition TEXT NOT NULL,
+      defect_rate REAL NOT NULL,
+      valid_from TEXT NOT NULL,
+      valid_to TEXT,
+      note TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+  `);
+  smart.initSmart(legacy);
+  const legacyPeriodColumns = legacy.prepare('PRAGMA table_info(smart_periods)').all().map((row) => row.name);
+  const legacyTargetColumns = legacy.prepare('PRAGMA table_info(smart_targets)').all().map((row) => row.name);
+  check('Task 1 databases gain period mapping snapshots idempotently', legacyPeriodColumns.includes('mapping_json'), legacyPeriodColumns);
+  check('Task 1 databases gain item-specific targets idempotently', legacyTargetColumns.includes('item_id'), legacyTargetColumns);
+  smart.initSmart(legacy);
+  check('reinitializing a migrated Task 1 database keeps one copy of each additive column',
+    legacy.prepare('PRAGMA table_info(smart_periods)').all().filter((row) => row.name === 'mapping_json').length === 1
+    && legacy.prepare('PRAGMA table_info(smart_targets)').all().filter((row) => row.name === 'item_id').length === 1);
+  legacy.close();
+  smart.initSmart(writer);
 
   eq('profiles start empty', smart.listSmartProfiles(), []);
   const profile = smart.saveSmartProfile({
@@ -186,7 +232,7 @@ async function run() {
     profile_id: profile.id, condition: 'new', defect_rate: 0.025, valid_from: '2026-11-01'
   });
   const expectedTarget = {
-    id: target.id, profile_id: profile.id, condition: 'new', defect_rate: 0.025,
+    id: target.id, profile_id: profile.id, item_id: null, condition: 'new', defect_rate: 0.025,
     valid_from: '2026-11-01', valid_to: null, note: null
   };
   eq('saved target has the specified shape and defaults', target, expectedTarget);
@@ -195,9 +241,19 @@ async function run() {
     id: target.id, profile_id: profile.id, condition: 'reworked', defect_rate: 0.03,
     valid_from: '2026-11-01', valid_to: '2028-02-29', note: 'هدف محرز'
   }), {
-    id: target.id, profile_id: profile.id, condition: 'reworked', defect_rate: 0.03,
+    id: target.id, profile_id: profile.id, item_id: null, condition: 'reworked', defect_rate: 0.03,
     valid_from: '2026-11-01', valid_to: '2028-02-29', note: 'هدف محرز'
   });
+  const itemTarget = smart.saveSmartTarget({
+    profile_id: profile.id, item_id: rawNew.id, condition: 'new', defect_rate: 0.04,
+    valid_from: '2026-11-01', note: 'هدف صنف'
+  });
+  eq('item-specific targets retain their item and public fields', itemTarget, {
+    id: itemTarget.id, profile_id: profile.id, item_id: rawNew.id, condition: 'new', defect_rate: 0.04,
+    valid_from: '2026-11-01', valid_to: null, note: 'هدف صنف'
+  });
+  check('target lists include item-specific rows', smart.listSmartTargets(profile.id).some((row) =>
+    row.id === itemTarget.id && row.item_id === rawNew.id));
 
   const otherProfile = smart.saveSmartProfile({ name: 'صغير', tolerance: 2, items: [] });
   eq('prices are isolated by profile', smart.listSmartPrices(otherProfile.id), []);
@@ -309,6 +365,9 @@ async function run() {
   rejects('target save rejects a missing profile', () => smart.saveSmartTarget({
     profile_id: 999999, condition: 'new', defect_rate: 0.1, valid_from: '2026-11-01'
   }));
+  rejects('item-specific target rejects a missing item', () => smart.saveSmartTarget({
+    profile_id: profile.id, item_id: 999999, condition: 'new', defect_rate: 0.1, valid_from: '2026-11-01'
+  }));
   rejects('target update rejects an unknown ID', () => smart.saveSmartTarget({
     id: 999999, profile_id: profile.id, condition: 'new', defect_rate: 0.1, valid_from: '2026-11-01'
   }));
@@ -318,6 +377,647 @@ async function run() {
   eq('all configuration APIs leave documents untouched', businessSnapshot(), beforeBusinessWrites);
   eq('all configuration APIs leave document lines untouched', businessSnapshot().doc_lines, beforeBusinessWrites.doc_lines);
   eq('all configuration APIs leave stock moves untouched', businessSnapshot().stock_moves, beforeBusinessWrites.stock_moves);
+
+  const hasProductionEngine = typeof smart.runSmartReport === 'function';
+  eq('runSmartReport is exported', hasProductionEngine, true);
+  if (hasProductionEngine) {
+    const rawReturn = db.addItem({ code: 'RAW-RETURN', name: 'خام مرتجع', base_unit: 'أمبول', category: 'خام' });
+    const bagRaw = db.addItem({ code: 'RAW-BAG', name: 'خام بوحدة كيس', base_unit: 'كيس', category: 'خام' });
+    const otherWarehouse = db.addWarehouse({ code: 'W-SMART-2', name: 'مخزن الإنتاج الثاني', location: 'صنعاء' });
+    const unitWarehouse = db.addWarehouse({ code: 'W-UNIT', name: 'مخزن اختبار الوحدات', location: 'صنعاء' });
+    const ledgerWarehouse = db.addWarehouse({ code: 'W-LEDGER', name: 'مخزن اختبار دفتر المخزون', location: 'صنعاء' });
+    const customer = db.addParty({ name: 'عميل النفخ للاختبار', type: 'customer' });
+
+    const p = smart.saveSmartProfile({
+      name: 'كبير', tolerance: 0,
+      items: [
+        { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
+        { role: 'raw_reworked', item_id: rawRework.id, source_kind: 'prod_issue' },
+        { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
+        { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
+        { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' }
+      ]
+    });
+    db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-11-05', warehouse_id: warehouse.id,
+      lines: [
+        { item_id: rawNew.id, warehouse_id: warehouse.id, pieces: 10800 },
+        { item_id: rawRework.id, warehouse_id: warehouse.id, pieces: 10800 }
+      ]
+    });
+    db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-11-20', warehouse_id: warehouse.id,
+      lines: [
+        { item_id: good.id, warehouse_id: warehouse.id, pieces: 14600, bucket: 'good' },
+        { item_id: defectPre.id, warehouse_id: warehouse.id, pieces: 600, bucket: 'defect' },
+        { item_id: defectPost.id, warehouse_id: warehouse.id, pieces: 1900, bucket: 'defect' }
+      ]
+    });
+    const briefSnapshot = businessSnapshot();
+    const brief = smart.runSmartReport({
+      page: 'production', profileId: p.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [warehouse.id], closed: true
+    });
+    eq('brief fixture calculates 21600 issued and 17100 accounted', {
+      issued: brief.rows[0].issued, accounted: brief.rows[0].accounted, difference: brief.rows[0].difference,
+      status: brief.rows[0].status
+    }, { issued: 21600, accounted: 17100, difference: 4500, status: 'shortage' });
+    check('brief fixture yield is 14600 divided by 21600', Math.abs(brief.rows[0].yieldRate - 14600 / 21600) < 1e-9);
+    eq('brief fixture open period is WIP', smart.runSmartReport({
+      page: 'production', profileId: p.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [warehouse.id], closed: false
+    }).rows[0].status, 'wip');
+    check('brief fixture reports leave inventory unchanged', JSON.stringify(businessSnapshot()) === JSON.stringify(briefSnapshot));
+    smart.saveSmartProfile({
+      id: p.id, name: 'كبير', tolerance: 0,
+      items: [
+        { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
+        { role: 'raw_reworked', item_id: rawRework.id, source_kind: 'prod_issue' },
+        { role: 'raw_return', item_id: rawReturn.id, source_kind: 'prod_issue' },
+        { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
+        { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
+        { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' },
+        { role: 'ready_made', item_id: ready.id, source_kind: 'prod_receipt' }
+      ]
+    });
+    db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-11-25', warehouse_id: warehouse.id,
+      lines: [{ item_id: rawReturn.id, warehouse_id: warehouse.id, pieces: 500 }]
+    });
+    db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-11-26', warehouse_id: warehouse.id,
+      lines: [{ item_id: ready.id, warehouse_id: warehouse.id, pieces: 400, bucket: 'good' }]
+    });
+
+    /* Batch ownership and ledger ownership are independent exclusion guards. */
+    const customerBatch = db.saveTolling({
+      doc_date: '2026-11-01', party_id: customer.id, raw_item_id: rawNew.id,
+      warehouse_id: warehouse.id, pieces_in: 2000, note: 'خام عميل'
+    });
+    const batchIssue = db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-11-10', warehouse_id: warehouse.id, batch_id: customerBatch.id,
+      lines: [{ item_id: rawNew.id, warehouse_id: warehouse.id, pieces: 777 }]
+    });
+    const batchReceipt = db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-11-11', warehouse_id: warehouse.id, batch_id: customerBatch.id,
+      lines: [{ item_id: good.id, warehouse_id: warehouse.id, pieces: 123, bucket: 'good' }]
+    });
+    writer.prepare("UPDATE stock_moves SET is_customer=0 WHERE doc_id=? AND doc_type='prod_issue'").run(batchIssue.id);
+    writer.prepare("UPDATE stock_moves SET is_customer=0 WHERE doc_id=? AND doc_type='prod_receipt'").run(batchReceipt.id);
+    const flaggedIssue = db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-11-12', warehouse_id: warehouse.id,
+      lines: [{ item_id: rawNew.id, warehouse_id: warehouse.id, pieces: 999 }]
+    });
+    writer.prepare("UPDATE stock_moves SET is_customer=1 WHERE doc_id=? AND doc_type='prod_issue'").run(flaggedIssue.id);
+    const flaggedReceipt = db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-11-13', warehouse_id: warehouse.id,
+      lines: [{ item_id: good.id, warehouse_id: warehouse.id, pieces: 444, bucket: 'good' }]
+    });
+    writer.prepare("UPDATE stock_moves SET is_customer=1 WHERE doc_id=? AND doc_type='prod_receipt'").run(flaggedReceipt.id);
+
+    db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-11-30', warehouse_id: otherWarehouse.id,
+      lines: [{ item_id: rawNew.id, warehouse_id: otherWarehouse.id, pieces: 1200 }]
+    });
+    db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-11-30', warehouse_id: otherWarehouse.id,
+      lines: [{ item_id: good.id, warehouse_id: otherWarehouse.id, pieces: 300, bucket: 'good' }]
+    });
+
+    const unitItems = [
+      { role: 'raw_new', item_id: bagRaw.id, source_kind: 'prod_issue' },
+      { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
+      { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
+      { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' }
+    ];
+    const unitProfile = smart.saveSmartProfile({
+      name: 'وحدات', tolerance: 0,
+      items: unitItems
+    });
+    db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-12-02', warehouse_id: unitWarehouse.id,
+      lines: [{ item_id: bagRaw.id, warehouse_id: unitWarehouse.id, pieces: 1000 }]
+    });
+    db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-12-02', warehouse_id: unitWarehouse.id,
+      lines: [{ item_id: good.id, warehouse_id: unitWarehouse.id, pieces: 600, bucket: 'good' }]
+    });
+
+    const historyRaw = db.addItem({ code: 'HIST-RAW', name: 'خام تاريخي', base_unit: 'أمبول', category: 'خام' });
+    const historyGood = db.addItem({ code: 'HIST-GOOD', name: 'سليم تاريخي', base_unit: 'علبة', category: 'منتج تام' });
+    const historyPre = db.addItem({ code: 'HIST-PRE', name: 'تالف قبل تاريخي', base_unit: 'علبة', category: 'منتج تام' });
+    const historyPost = db.addItem({ code: 'HIST-POST', name: 'تالف بعد تاريخي', base_unit: 'علبة', category: 'منتج تام' });
+    const historyWarehouse = db.addWarehouse({ code: 'W-HISTORY', name: 'مخزن التاريخ', location: 'صنعاء' });
+    const historyItems = [
+      { role: 'raw_new', item_id: historyRaw.id, source_kind: 'prod_issue' },
+      { role: 'good', item_id: historyGood.id, source_kind: 'prod_receipt' },
+      { role: 'defect_pre', item_id: historyPre.id, source_kind: 'prod_receipt' },
+      { role: 'defect_post', item_id: historyPost.id, source_kind: 'prod_receipt' }
+    ];
+    const historyProfile = smart.saveSmartProfile({ name: 'تاريخ كافٍ', tolerance: 0, items: historyItems });
+    const incompleteHistoryProfile = smart.saveSmartProfile({ name: 'تاريخ ناقص', tolerance: 0, items: historyItems });
+    const historyPeriods = [
+      ['2026-06-01', '2026-06-30', 4],
+      ['2026-07-01', '2026-07-31', 8],
+      ['2026-08-01', '2026-08-31', 12],
+      ['2026-09-01', '2026-09-30', 16],
+      ['2026-10-01', '2026-10-31', 20]
+    ];
+    for (const [dateFrom, dateTo, defects] of historyPeriods) {
+      db.saveDocument({
+        kind: 'prod_issue', doc_date: dateFrom, warehouse_id: historyWarehouse.id,
+        lines: [{ item_id: historyRaw.id, warehouse_id: historyWarehouse.id, pieces: 200 }]
+      });
+      db.saveDocument({
+        kind: 'prod_receipt', doc_date: dateTo, warehouse_id: historyWarehouse.id,
+        lines: [
+          { item_id: historyGood.id, warehouse_id: historyWarehouse.id, pieces: 200 - defects, bucket: 'good' },
+          { item_id: historyPre.id, warehouse_id: historyWarehouse.id, pieces: defects, bucket: 'defect' }
+        ]
+      });
+      smart.runSmartReport({
+        page: 'production', profileId: historyProfile.id, dateFrom, dateTo,
+        warehouseIds: [historyWarehouse.id], closed: true
+      });
+      if (dateFrom <= '2026-09-01') {
+        smart.runSmartReport({
+          page: 'production', profileId: incompleteHistoryProfile.id, dateFrom, dateTo,
+          warehouseIds: [historyWarehouse.id], closed: true
+        });
+      }
+    }
+    smart.runSmartReport({
+      page: 'production', profileId: incompleteHistoryProfile.id,
+      dateFrom: '2026-10-01', dateTo: '2026-10-31', warehouseIds: [historyWarehouse.id], closed: false
+    });
+    db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-11-05', warehouse_id: historyWarehouse.id,
+      lines: [{ item_id: historyRaw.id, warehouse_id: historyWarehouse.id, pieces: 200 }]
+    });
+    db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-11-20', warehouse_id: historyWarehouse.id,
+      lines: [
+        { item_id: historyGood.id, warehouse_id: historyWarehouse.id, pieces: 188, bucket: 'good' },
+        { item_id: historyPre.id, warehouse_id: historyWarehouse.id, pieces: 12, bucket: 'defect' }
+      ]
+    });
+    db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-12-05', warehouse_id: historyWarehouse.id,
+      lines: [{ item_id: historyRaw.id, warehouse_id: historyWarehouse.id, pieces: 200 }]
+    });
+    db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-12-20', warehouse_id: historyWarehouse.id,
+      lines: [
+        { item_id: historyGood.id, warehouse_id: historyWarehouse.id, pieces: 182, bucket: 'good' },
+        { item_id: historyPre.id, warehouse_id: historyWarehouse.id, pieces: 18, bucket: 'defect' }
+      ]
+    });
+    const historyTarget = smart.saveSmartTarget({
+      profile_id: historyProfile.id, condition: 'new', defect_rate: 0.05, valid_from: '2026-11-01'
+    });
+    smart.saveSmartTarget({
+      profile_id: incompleteHistoryProfile.id, condition: 'new', defect_rate: 0.05, valid_from: '2026-11-01'
+    });
+
+    const lowRaw = db.addItem({ code: 'LOW-RAW', name: 'خام تاريخي قليل', base_unit: 'أمبول', category: 'خام' });
+    const lowGood = db.addItem({ code: 'LOW-GOOD', name: 'سليم تاريخي قليل', base_unit: 'علبة', category: 'منتج تام' });
+    const lowProfile = smart.saveSmartProfile({
+      name: 'حجم غير كافٍ', tolerance: 0,
+      items: [
+        { role: 'raw_new', item_id: lowRaw.id, source_kind: 'prod_issue' },
+        { role: 'good', item_id: lowGood.id, source_kind: 'prod_receipt' },
+        { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
+        { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' }
+      ]
+    });
+    for (const [dateFrom, dateTo] of [
+      ['2025-01-01', '2025-01-31'], ['2025-02-01', '2025-02-28'], ['2025-03-01', '2025-03-31'],
+      ['2025-04-01', '2025-04-30'], ['2025-05-01', '2025-05-31']
+    ]) {
+      db.saveDocument({
+        kind: 'prod_issue', doc_date: dateFrom, warehouse_id: historyWarehouse.id,
+        lines: [{ item_id: lowRaw.id, warehouse_id: historyWarehouse.id, pieces: 160 }]
+      });
+      db.saveDocument({
+        kind: 'prod_receipt', doc_date: dateTo, warehouse_id: historyWarehouse.id,
+        lines: [{ item_id: lowGood.id, warehouse_id: historyWarehouse.id, pieces: 160, bucket: 'good' }]
+      });
+      smart.runSmartReport({
+        page: 'production', profileId: lowProfile.id, dateFrom, dateTo,
+        warehouseIds: [historyWarehouse.id], closed: true
+      });
+    }
+
+    const snapshotlessProfile = smart.saveSmartProfile({ name: 'تاريخ بلا لقطة', tolerance: 0, items: historyItems });
+    for (const [dateFrom, dateTo] of historyPeriods) {
+      writer.prepare('INSERT INTO smart_periods(profile_id,date_from,date_to,is_closed) VALUES(?,?,?,1)')
+        .run(snapshotlessProfile.id, dateFrom, dateTo);
+    }
+    const snapshotless = smart.runSmartReport({
+      page: 'production', profileId: snapshotlessProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true
+    }).rows.find((row) => row.condition === 'new');
+    eq('closed periods without stored mapping snapshots never form a baseline', {
+      baselineMedian: snapshotless.baselineMedian, baselineP75: snapshotless.baselineP75
+    }, { baselineMedian: null, baselineP75: null });
+
+    const sharedConditionProfile = smart.saveSmartProfile({
+      name: 'تاريخ مشروط', tolerance: 0,
+      items: [
+        { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
+        { role: 'raw_reworked', item_id: rawRework.id, source_kind: 'prod_issue' },
+        { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
+        { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
+        { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' }
+      ]
+    });
+    for (const [dateFrom, dateTo] of [
+      ['2026-01-01', '2026-01-31'], ['2026-02-01', '2026-02-28'], ['2026-03-01', '2026-03-31'],
+      ['2026-04-01', '2026-04-30'], ['2026-05-01', '2026-05-31']
+    ]) {
+      db.saveDocument({
+        kind: 'prod_issue', doc_date: dateFrom, warehouse_id: historyWarehouse.id,
+        lines: [
+          { item_id: rawNew.id, warehouse_id: historyWarehouse.id, pieces: 100 },
+          { item_id: rawRework.id, warehouse_id: historyWarehouse.id, pieces: 100 }
+        ]
+      });
+      db.saveDocument({
+        kind: 'prod_receipt', doc_date: dateTo, warehouse_id: historyWarehouse.id,
+        lines: [
+          { item_id: good.id, warehouse_id: historyWarehouse.id, pieces: 190, bucket: 'good' },
+          { item_id: defectPre.id, warehouse_id: historyWarehouse.id, pieces: 10, bucket: 'defect' }
+        ]
+      });
+      smart.runSmartReport({
+        page: 'production', profileId: sharedConditionProfile.id, dateFrom, dateTo,
+        warehouseIds: [historyWarehouse.id], closed: true
+      });
+    }
+    db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-06-05', warehouse_id: historyWarehouse.id,
+      lines: [
+        { item_id: rawNew.id, warehouse_id: historyWarehouse.id, pieces: 100 },
+        { item_id: rawRework.id, warehouse_id: historyWarehouse.id, pieces: 100 }
+      ]
+    });
+    db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-06-20', warehouse_id: historyWarehouse.id,
+      lines: [
+        { item_id: good.id, warehouse_id: historyWarehouse.id, pieces: 190, bucket: 'good' },
+        { item_id: defectPre.id, warehouse_id: historyWarehouse.id, pieces: 10, bucket: 'defect' }
+      ]
+    });
+    const sharedCondition = smart.runSmartReport({
+      page: 'production', profileId: sharedConditionProfile.id, dateFrom: '2026-06-01', dateTo: '2026-06-30',
+      warehouseIds: [historyWarehouse.id], closed: true
+    });
+    eq('combined history can baseline shared output without inventing condition rates', {
+      combined: sharedCondition.rows[0].baselineMedian,
+      newBaseline: sharedCondition.rows.find((row) => row.condition === 'new').baselineMedian,
+      reworkedBaseline: sharedCondition.rows.find((row) => row.condition === 'reworked').baselineMedian
+    }, { combined: 0.05, newBaseline: null, reworkedBaseline: null });
+
+    const ledgerProfile = smart.saveSmartProfile({
+      name: 'دفتر مخزون', tolerance: 0,
+      items: [
+        { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
+        { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
+        { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
+        { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' }
+      ]
+    });
+    db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-11-15', warehouse_id: ledgerWarehouse.id,
+      lines: [{ item_id: rawNew.id, warehouse_id: ledgerWarehouse.id, pieces: 100 }]
+    });
+    const ledgerReceipt = db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-11-16', warehouse_id: ledgerWarehouse.id,
+      lines: [{ item_id: good.id, warehouse_id: ledgerWarehouse.id, pieces: 90, bucket: 'good' }]
+    });
+    writer.prepare("UPDATE stock_moves SET piece_delta=89 WHERE doc_id=? AND doc_type='prod_receipt'").run(ledgerReceipt.id);
+
+    const productionBusinessSnapshot = businessSnapshot();
+    beforeBusinessWrites = productionBusinessSnapshot;
+    const productionFilter = {
+      page: 'production', profileId: p.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [warehouse.id], closed: true
+    };
+    const r = smart.runSmartReport(productionFilter);
+    eq('production result has the exact public contract keys', Object.keys(r), [
+      'page', 'title', 'subtitle', 'generatedAt', 'filters', 'summary', 'rows', 'totals', 'charts', 'quality', 'provenance'
+    ]);
+    eq('production result identifies its page', r.page, 'production');
+    eq('production rows start with the combined reconciliation', r.rows.map((row) => row.condition), ['combined', 'new', 'reworked']);
+    eq('production row has the exact contract fields', Object.keys(r.rows[0]), [
+      'profileId', 'profileName', 'condition', 'unit', 'issued', 'good', 'defectPre', 'defectPost', 'rawReturn',
+      'accounted', 'difference', 'status', 'attribution', 'yieldRate', 'defectRate', 'baselineMedian', 'baselineP75', 'target',
+      'defectStatus', 'rawCost', 'productionValue', 'margin', 'estimated'
+    ]);
+    eq('new and reworked raw both enter issued quantity', r.rows[0].issued, 21600);
+    eq('raw returns are accounted but are not good output', {
+      good: r.rows[0].good, rawReturn: r.rows[0].rawReturn, accounted: r.rows[0].accounted
+    }, { good: 14600, rawReturn: 500, accounted: 17600 });
+    eq('closed production difference is issued minus all accounted output', r.rows[0].difference, 4000);
+    eq('closed positive difference beyond tolerance is shortage', r.rows[0].status, 'shortage');
+    check('production yield uses all issued raw', Math.abs(r.rows[0].yieldRate - 14600 / 21600) < 1e-9, r.rows[0].yieldRate);
+    check('production defect rate includes pre and post defects', Math.abs(r.rows[0].defectRate - 2500 / 21600) < 1e-9, r.rows[0].defectRate);
+    eq('condition rows preserve the raw input split', [r.rows[1].issued, r.rows[2].issued], [10800, 10800]);
+    eq('combined attribution is explicitly combined', r.rows[0].attribution, 'combined');
+    eq('two issued raw conditions without allocation have no attributed defects', r.rows.slice(1).map((row) => ({
+      defectPre: row.defectPre, defectPost: row.defectPost, defectRate: row.defectRate, attribution: row.attribution
+    })), [
+      { defectPre: null, defectPost: null, defectRate: null, attribution: 'unavailable' },
+      { defectPre: null, defectPost: null, defectRate: null, attribution: 'unavailable' }
+    ]);
+    const allocated = smart.runSmartReport({
+      ...productionFilter,
+      defectAllocation: { preNew: 200, preReworked: 400, postNew: 900, postReworked: 1000 }
+    });
+    eq('a complete manual allocation attributes pre and post defects by raw condition', allocated.rows.slice(1).map((row) => ({
+      defectPre: row.defectPre, defectPost: row.defectPost, attribution: row.attribution
+    })), [
+      { defectPre: 200, defectPost: 900, attribution: 'manual' },
+      { defectPre: 400, defectPost: 1000, attribution: 'manual' }
+    ]);
+    check('manual allocation calculates the new-condition defect rate',
+      Math.abs(allocated.rows[1].defectRate - 1100 / 10800) < 1e-9, allocated.rows[1].defectRate);
+    check('manual allocation calculates the reworked-condition defect rate',
+      Math.abs(allocated.rows[2].defectRate - 1400 / 10800) < 1e-9, allocated.rows[2].defectRate);
+    for (const [label, defectAllocation] of [
+      ['missing field', { preNew: 200, preReworked: 400, postNew: 900 }],
+      ['wrong pre sum', { preNew: 201, preReworked: 400, postNew: 900, postReworked: 1000 }],
+      ['wrong post sum', { preNew: 200, preReworked: 400, postNew: 900, postReworked: 1001 }],
+      ['negative quantity', { preNew: -1, preReworked: 601, postNew: 900, postReworked: 1000 }]
+    ]) {
+      const invalid = smart.runSmartReport({ ...productionFilter, defectAllocation }).rows.slice(1);
+      check(`manual allocation with ${label} leaves condition attribution unavailable`,
+        invalid.every((row) => row.defectRate === null && row.attribution === 'unavailable'));
+    }
+    const storedPeriod = probe.prepare(
+      'SELECT * FROM smart_periods WHERE profile_id=? AND date_from=? AND date_to=?'
+    ).get(p.id, productionFilter.dateFrom, productionFilter.dateTo);
+    const storedMapping = typeof storedPeriod.mapping_json === 'string' ? JSON.parse(storedPeriod.mapping_json) : null;
+    eq('each run stores the active mapping snapshot in its smart period', storedMapping?.map((row) => row.role).sort(), [
+      'defect_post', 'defect_pre', 'good', 'raw_new', 'raw_return', 'raw_reworked', 'ready_made'
+    ]);
+    eq('batch-linked documents are excluded even without customer-flagged moves', r.rows[0].issued, 21600);
+    eq('customer-flagged ledger documents are excluded without a batch', r.rows[0].good, 14600);
+    eq('ready-made receipts never enter production output', r.rows[0].good, 14600);
+    check('matching production documents and ledger are reported as quality ok', r.quality.some((entry) =>
+      entry.level === 'ok' && entry.code === 'ledger_consistent'));
+    eq('missing prices leave raw cost and margin null', {
+      rawCost: r.rows[0].rawCost, productionValue: r.rows[0].productionValue, margin: r.rows[0].margin,
+      estimated: r.rows[0].estimated
+    }, { rawCost: null, productionValue: null, margin: null, estimated: false });
+    check('missing prices are reported as a quality warning', r.quality.some((entry) => entry.level === 'warn' && entry.code === 'prices_missing'));
+    check('customer raw exclusion is reported as a quality rule', r.quality.some((entry) => entry.code === 'customer_raw_excluded'));
+    check('summary entries have the exact contract fields', r.summary.every((entry) =>
+      ['key', 'label', 'value', 'unit', 'tone'].every((key) => Object.hasOwn(entry, key))));
+    eq('production totals mirror the combined row', {
+      issued: r.totals.issued, good: r.totals.good, defectPre: r.totals.defectPre,
+      defectPost: r.totals.defectPost, rawReturn: r.totals.rawReturn,
+      accounted: r.totals.accounted, difference: r.totals.difference
+    }, { issued: 21600, good: 14600, defectPre: 600, defectPost: 1900, rawReturn: 500, accounted: 17600, difference: 4000 });
+    const stack = r.charts.find((chart) => chart.type === 'stack');
+    check('production includes a stacked reconciliation chart', !!stack);
+    if (stack) {
+      eq('stack chart has the exact contract fields', Object.keys(stack), ['type', 'key', 'title', 'total', 'segments']);
+      eq('stack segments reconcile to issued raw', stack.segments.reduce((sum, segment) => sum + segment.value, 0), 21600);
+      check('stack segments have the exact contract fields', stack.segments.every((segment) =>
+        ['key', 'label', 'value', 'color'].every((key) => Object.hasOwn(segment, key))));
+    }
+    const bars = r.charts.find((chart) => chart.type === 'bars');
+    check('production includes new versus reworked defect bars', !!bars);
+    if (bars) {
+      eq('bar chart has the exact contract fields', Object.keys(bars), ['type', 'key', 'title', 'labels', 'series']);
+      check('bar series have the exact contract fields', bars.series.every((series) =>
+        ['key', 'label', 'color', 'values'].every((key) => Object.hasOwn(series, key))));
+    }
+    check('quality entries have the exact contract fields', r.quality.every((entry) =>
+      ['level', 'code', 'text'].every((key) => Object.hasOwn(entry, key))));
+    check('provenance records source and rules', typeof r.provenance.source === 'string' && Array.isArray(r.provenance.rules));
+
+    const open = smart.runSmartReport({ ...productionFilter, closed: false });
+    eq('open positive difference is WIP rather than shortage', open.rows[0].status, 'wip');
+    eq('open period state is stored for the selected range only', probe.prepare(
+      'SELECT is_closed FROM smart_periods WHERE profile_id=? AND date_from=? AND date_to=?'
+    ).get(p.id, '2026-11-01', '2026-11-30'), { is_closed: 0 });
+    eq('running production creates no extra period rows', probe.prepare(
+      'SELECT COUNT(*) AS count FROM smart_periods WHERE profile_id=?'
+    ).get(p.id).count, 1);
+
+    const rawNewPrice = smart.saveSmartPrice({
+      profile_id: p.id, role: 'raw_new_cost', amount: 2, valid_from: '2026-11-01'
+    });
+    const rawReworkPrice = smart.saveSmartPrice({
+      profile_id: p.id, role: 'raw_reworked_cost', amount: 3, valid_from: '2026-11-01'
+    });
+    const goodPrice = smart.saveSmartPrice({
+      profile_id: p.id, role: 'good_sale_price', amount: 5, valid_from: '2026-11-30'
+    });
+    const priced = smart.runSmartReport(productionFilter);
+    eq('valid dateTo prices calculate raw cost, production value, and margin', {
+      rawCost: priced.rows[0].rawCost, productionValue: priced.rows[0].productionValue,
+      margin: priced.rows[0].margin, estimated: priced.rows[0].estimated
+    }, { rawCost: 54000, productionValue: 73000, margin: 19000, estimated: false });
+    for (const price of [rawNewPrice, rawReworkPrice, goodPrice]) {
+      smart.saveSmartPrice({
+        id: price.id, profile_id: p.id, role: price.role, amount: price.amount, valid_from: '2026-12-01'
+      });
+    }
+    const noCurrentPrice = smart.runSmartReport(productionFilter);
+    eq('future-only prices are not silently applied to a historical period', {
+      rawCost: noCurrentPrice.rows[0].rawCost, productionValue: noCurrentPrice.rows[0].productionValue,
+      margin: noCurrentPrice.rows[0].margin, estimated: noCurrentPrice.rows[0].estimated
+    }, { rawCost: null, productionValue: null, margin: null, estimated: false });
+    const fallback = smart.runSmartReport({ ...productionFilter, allowCurrentPriceFallback: true });
+    eq('explicit current-price fallback calculates and marks estimated values', {
+      rawCost: fallback.rows[0].rawCost, productionValue: fallback.rows[0].productionValue,
+      margin: fallback.rows[0].margin, estimated: fallback.rows[0].estimated
+    }, { rawCost: 54000, productionValue: 73000, margin: 19000, estimated: true });
+    check('fallback use is reported as a quality warning', fallback.quality.some((entry) => entry.code === 'prices_estimated'));
+
+    const oneWarehouse = smart.runSmartReport({
+      ...productionFilter, dateFrom: '2026-11-30', dateTo: '2026-11-30', warehouseIds: [otherWarehouse.id]
+    });
+    eq('date boundaries and one warehouse filter are applied to direct rows', {
+      issued: oneWarehouse.rows[0].issued, good: oneWarehouse.rows[0].good, difference: oneWarehouse.rows[0].difference
+    }, { issued: 1200, good: 300, difference: 900 });
+    eq('one issued raw condition attributes defects automatically', {
+      condition: oneWarehouse.rows[1].condition, defectRate: oneWarehouse.rows[1].defectRate,
+      attribution: oneWarehouse.rows[1].attribution
+    }, { condition: 'new', defectRate: 0, attribution: 'automatic' });
+    eq('a mapped but unissued raw condition has no attributed defect rate', {
+      defectRate: oneWarehouse.rows[2].defectRate, attribution: oneWarehouse.rows[2].attribution
+    }, { defectRate: null, attribution: 'unavailable' });
+    const twoWarehouses = smart.runSmartReport({ ...productionFilter, warehouseIds: [warehouse.id, otherWarehouse.id] });
+    eq('multiple warehouse filters include both selected warehouses', {
+      issued: twoWarehouses.rows[0].issued, accounted: twoWarehouses.rows[0].accounted
+    }, { issued: 22800, accounted: 17900 });
+
+    const incompatible = smart.runSmartReport({
+      page: 'production', profileId: unitProfile.id, dateFrom: '2026-12-01', dateTo: '2026-12-31',
+      warehouseIds: [unitWarehouse.id], closed: true
+    });
+    eq('bag versus ampoule units are incompatible', incompatible.rows[0].status, 'incompatible');
+    eq('incompatible units never produce mixed-unit accounted or difference totals', {
+      accounted: incompatible.rows[0].accounted, difference: incompatible.rows[0].difference,
+      yieldRate: incompatible.rows[0].yieldRate, defectRate: incompatible.rows[0].defectRate
+    }, { accounted: null, difference: null, yieldRate: null, defectRate: null });
+    check('incompatible units are reported as bad quality data', incompatible.quality.some((entry) =>
+      entry.level === 'bad' && entry.code === 'units_incompatible'));
+    writer.prepare('UPDATE items SET base_unit=? WHERE id=?').run(' أمبول ', bagRaw.id);
+    const normalized = smart.runSmartReport({
+      page: 'production', profileId: unitProfile.id, dateFrom: '2026-12-01', dateTo: '2026-12-31',
+      warehouseIds: [unitWarehouse.id], closed: true
+    });
+    eq('normalized Arabic ampoule and box units compare one to one', {
+      unit: normalized.rows[0].unit, issued: normalized.rows[0].issued,
+      accounted: normalized.rows[0].accounted, difference: normalized.rows[0].difference, status: normalized.rows[0].status
+    }, { unit: 'أمبول / علبة (1:1)', issued: 1000, accounted: 600, difference: 400, status: 'shortage' });
+
+    const missingRoleProfile = smart.saveSmartProfile({
+      name: 'ربط ناقص', tolerance: 0,
+      items: [
+        { role: 'raw_new', item_id: bagRaw.id, source_kind: 'prod_issue' },
+        { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
+        { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' }
+      ]
+    });
+    const missingRole = smart.runSmartReport({
+      page: 'production', profileId: missingRoleProfile.id, dateFrom: '2026-12-01', dateTo: '2026-12-31',
+      warehouseIds: [unitWarehouse.id], closed: true
+    }).rows[0];
+    eq('a missing required production role makes reconciliation incomplete', {
+      status: missingRole.status, accounted: missingRole.accounted, difference: missingRole.difference
+    }, { status: 'incomplete', accounted: null, difference: null });
+    const unmappedProfile = smart.saveSmartProfile({
+      name: 'سطر غير مصنف', tolerance: 0,
+      items: [
+        { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
+        { role: 'raw_reworked', item_id: rawRework.id, source_kind: 'prod_issue' },
+        { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
+        { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
+        { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' }
+      ]
+    });
+    const unmapped = smart.runSmartReport({
+      page: 'production', profileId: unmappedProfile.id, dateFrom: '2026-11-25', dateTo: '2026-11-25',
+      warehouseIds: [warehouse.id], closed: true
+    });
+    eq('any unmapped production line nulls reconciliation totals', {
+      status: unmapped.rows[0].status, accounted: unmapped.rows[0].accounted, difference: unmapped.rows[0].difference
+    }, { status: 'incomplete', accounted: null, difference: null });
+    check('unmapped production lines are reported as a quality warning', unmapped.quality.some((entry) =>
+      entry.code === 'unmapped_production_lines'));
+
+    const priorPeriods = probe.prepare(
+      'SELECT * FROM smart_periods WHERE profile_id=? AND date_to<? ORDER BY id'
+    ).all(historyProfile.id, '2026-11-01');
+    const alternateGood = db.addItem({ code: 'HIST-GOOD-ALT', name: 'سليم بديل', base_unit: 'علبة', category: 'منتج تام' });
+    smart.saveSmartProfile({
+      id: historyProfile.id, name: 'تاريخ كافٍ', tolerance: 0,
+      items: historyItems.map((mapping) => mapping.role === 'good' ? { ...mapping, item_id: alternateGood.id } : mapping)
+    });
+    const changedMapping = smart.runSmartReport({
+      page: 'production', profileId: historyProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true
+    });
+    eq('current mapping changes cannot rewrite historical baseline snapshots', {
+      status: changedMapping.rows[0].status,
+      baselineMedian: changedMapping.rows.find((row) => row.condition === 'new').baselineMedian,
+      baselineP75: changedMapping.rows.find((row) => row.condition === 'new').baselineP75
+    }, { status: 'incomplete', baselineMedian: 0.06, baselineP75: 0.08 });
+    eq('historical recomputation never mutates prior closed periods', probe.prepare(
+      'SELECT * FROM smart_periods WHERE profile_id=? AND date_to<? ORDER BY id'
+    ).all(historyProfile.id, '2026-11-01'), priorPeriods);
+    smart.saveSmartProfile({ id: historyProfile.id, name: 'تاريخ كافٍ', tolerance: 0, items: historyItems });
+    const historical = smart.runSmartReport({
+      page: 'production', profileId: historyProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true
+    });
+    const historicalNew = historical.rows.find((row) => row.condition === 'new');
+    eq('five complete prior periods totaling 1000 issued units form a baseline', {
+      baselineMedian: historicalNew.baselineMedian, baselineP75: historicalNew.baselineP75,
+      target: historicalNew.target, defectStatus: historicalNew.defectStatus
+    }, { baselineMedian: 0.06, baselineP75: 0.08, target: 0.05, defectStatus: 'above_target' });
+    const historyItemTarget = smart.saveSmartTarget({
+      profile_id: historyProfile.id, item_id: historyRaw.id, condition: 'new', defect_rate: 0.09,
+      valid_from: '2026-11-01'
+    });
+    smart.saveSmartTarget({
+      id: historyTarget.id, profile_id: historyProfile.id, condition: 'new', defect_rate: 0.10,
+      valid_from: '2026-11-30'
+    });
+    const itemTargetPreferred = smart.runSmartReport({
+      page: 'production', profileId: historyProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true
+    }).rows.find((row) => row.condition === 'new');
+    eq('a valid item-specific target wins over a newer profile-wide target', {
+      target: itemTargetPreferred.target, defectStatus: itemTargetPreferred.defectStatus
+    }, { target: 0.09, defectStatus: 'normal' });
+    smart.saveSmartTarget({
+      id: historyItemTarget.id, profile_id: historyProfile.id, item_id: historyRaw.id, condition: 'new',
+      defect_rate: 0.09, valid_from: '2026-11-01', valid_to: '2026-11-29'
+    });
+    smart.saveSmartTarget({
+      id: historyTarget.id, profile_id: historyProfile.id, condition: 'new', defect_rate: 0.09,
+      valid_from: '2026-11-30'
+    });
+    const withinTarget = smart.runSmartReport({
+      page: 'production', profileId: historyProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true
+    }).rows.find((row) => row.condition === 'new');
+    eq('actual defect rate at or below a valid dateTo target is normal', withinTarget.defectStatus, 'normal');
+    smart.saveSmartTarget({
+      id: historyTarget.id, profile_id: historyProfile.id, condition: 'new', defect_rate: 0.05,
+      valid_from: '2026-11-01', valid_to: '2026-11-29'
+    });
+    const expiredTarget = smart.runSmartReport({
+      page: 'production', profileId: historyProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true
+    }).rows.find((row) => row.condition === 'new');
+    eq('expired manual targets are not applied at dateTo', expiredTarget.target, null);
+    smart.saveSmartTarget({
+      id: historyTarget.id, profile_id: historyProfile.id, condition: 'new', defect_rate: 0.05,
+      valid_from: '2026-11-01'
+    });
+    const incompleteHistory = smart.runSmartReport({
+      page: 'production', profileId: incompleteHistoryProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true
+    });
+    const incompleteNew = incompleteHistory.rows.find((row) => row.condition === 'new');
+    eq('four closed periods plus one open period do not form a baseline', {
+      baselineMedian: incompleteNew.baselineMedian, baselineP75: incompleteNew.baselineP75,
+      target: incompleteNew.target, defectStatus: incompleteNew.defectStatus
+    }, { baselineMedian: null, baselineP75: null, target: 0.05, defectStatus: 'target_only' });
+    check('insufficient baseline explicitly says compare with target only', incompleteHistory.quality.some((entry) =>
+      entry.code === 'baseline_insufficient' && entry.text.includes('قارن بالهدف فقط')));
+    const lowVolume = smart.runSmartReport({
+      page: 'production', profileId: lowProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true
+    }).rows.find((row) => row.condition === 'new');
+    eq('five complete periods below 1000 issued units do not form a baseline', {
+      baselineMedian: lowVolume.baselineMedian, baselineP75: lowVolume.baselineP75
+    }, { baselineMedian: null, baselineP75: null });
+    const high = smart.runSmartReport({
+      page: 'production', profileId: historyProfile.id, dateFrom: '2026-12-01', dateTo: '2026-12-31',
+      warehouseIds: [historyWarehouse.id], closed: true
+    }).rows.find((row) => row.condition === 'new');
+    eq('actual defect rate above historical P75 is high', high.defectStatus, 'high');
+
+    rejects('production rejects an unsupported page', () => smart.runSmartReport({ page: 'customers' }));
+    rejects('production rejects reversed dates', () => smart.runSmartReport({
+      page: 'production', profileId: p.id, dateFrom: '2026-11-30', dateTo: '2026-11-01'
+    }));
+    rejects('production rejects invalid warehouse IDs', () => smart.runSmartReport({
+      page: 'production', profileId: p.id, dateFrom: '2026-11-01', dateTo: '2026-11-30', warehouseIds: [0]
+    }));
+    eq('all production runs leave documents untouched', businessSnapshot().documents, productionBusinessSnapshot.documents);
+    eq('all production runs leave document lines untouched', businessSnapshot().doc_lines, productionBusinessSnapshot.doc_lines);
+    eq('all production runs leave stock moves untouched', businessSnapshot().stock_moves, productionBusinessSnapshot.stock_moves);
+  }
 
   const dbApiNames = [
     'smartReferences', 'smartProfilesList', 'smartProfileSave', 'smartPricesList', 'smartPriceSave',
@@ -369,12 +1069,14 @@ async function run() {
     check(`${name} denies reports-only users with settings.manage`, result.ok === false && result.denied === true, result);
   }
 
-  /* Task 2 owns runSmartReport. A temporary callable isolates Task 1's exact
-     reports.view permission rule without implementing report behavior here. */
+  /* Task 2 exercises the real report engine through IPC. The callable remains
+     only as the Task 1 RED-compatible permission fixture when it is absent. */
   const originalRun = smart.runSmartReport;
-  smart.runSmartReport = () => ({ page: 'production' });
+  if (!hasProductionEngine) smart.runSmartReport = () => ({ page: 'production' });
   try {
-    const allowed = await invoke(null, 'smartReportRun', { page: 'production' });
+    const allowed = await invoke(null, 'smartReportRun', {
+      page: 'production', profileId: profile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30', closed: true
+    });
     check('smartReportRun uses reports.view', allowed.ok === true, allowed);
     session.logout();
     const denied = await invoke(null, 'smartReportRun', { page: 'production' });
@@ -409,6 +1111,7 @@ run().catch((error) => {
   fail += 1;
 }).finally(() => {
   try { if (probe) probe.close(); } catch (error) { /* ignore cleanup errors */ }
+  try { if (writer) writer.close(); } catch (error) { /* ignore cleanup errors */ }
   try { if (db) db.close(); } catch (error) { /* ignore cleanup errors */ }
   try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (error) { /* ignore cleanup errors */ }
   console.log(`\n==== ${pass} passed, ${fail} failed ====`);
