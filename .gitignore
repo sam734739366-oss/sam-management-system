@@ -2,6 +2,8 @@ node_modules/
 dist/
 dist-pub/
 .tmp/
+.worktrees/
+.superpowers/
 *.log
 .DS_Store
 Thumbs.db
