@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="css/app.css" />
   <link rel="stylesheet" href="css/reports.css" />
   <link rel="stylesheet" href="css/docreports.css" />
+  <link rel="stylesheet" href="css/smartreports.css" />
   <!-- MUST stay last: it carries the @page rules, and Chromium takes the
        last matching @page rule for the paper size. -->
   <link rel="stylesheet" href="css/print.css" />
@@ -583,13 +584,15 @@
             <p class="sub">مستندات · فئات · كشوف حسابات · أصناف · «الكل» في كل فلتر · إجماليات كل وحدة على حدة · انقر للتقرير</p>
           </div>
           <div class="view-actions">
-            <button class="btn btn-ghost" id="btnDocBack" style="display:none"><span class="t3d xs tone-pretn"><svg class="ic"><use href="#i-return"/></svg></span><span class="btn-txt">رجوع</span></button>
-            <button class="btn btn-primary" id="btnDocRun"><span class="t3d xs tone-pretn"><svg class="ic"><use href="#i-chart"/></svg></span><span class="btn-txt">تشغيل التقرير</span><span class="kbd">F5</span></button>
-            <button class="btn btn-ghost" id="btnDocPrint"><span class="t3d xs tone-info"><svg class="ic"><use href="#i-print"/></svg></span><span class="btn-txt">طباعة / PDF</span></button>
-            <button class="btn btn-ghost" id="btnDocExcel"><span class="t3d xs tone-ok"><svg class="ic"><use href="#i-archive"/></svg></span><span class="btn-txt">تصدير Excel</span></button>
+            <button class="btn btn-primary" id="btnSmartReports"><span class="t3d xs tone-info"><svg class="ic"><use href="#i-chart"/></svg></span><span class="btn-txt">التقارير الذكية</span></button>
+            <button class="btn btn-ghost doc-report-action" id="btnDocBack" style="display:none"><span class="t3d xs tone-pretn"><svg class="ic"><use href="#i-return"/></svg></span><span class="btn-txt">رجوع</span></button>
+            <button class="btn btn-primary doc-report-action" id="btnDocRun"><span class="t3d xs tone-pretn"><svg class="ic"><use href="#i-chart"/></svg></span><span class="btn-txt">تشغيل التقرير</span><span class="kbd">F5</span></button>
+            <button class="btn btn-ghost doc-report-action" id="btnDocPrint"><span class="t3d xs tone-info"><svg class="ic"><use href="#i-print"/></svg></span><span class="btn-txt">طباعة / PDF</span></button>
+            <button class="btn btn-ghost doc-report-action" id="btnDocExcel"><span class="t3d xs tone-ok"><svg class="ic"><use href="#i-archive"/></svg></span><span class="btn-txt">تصدير Excel</span></button>
           </div>
         </div>
 
+        <div id="docReportsMain">
         <div class="dr-kinds" id="drKinds"></div>
 
         <div class="card">
@@ -654,6 +657,52 @@
           </div>
         </div>
         <p class="foot-note" id="drExplain">«تفصيلي» يعرض كل صنف داخل كل مستند مع قيمة الفاتورة مرة واحدة للمستند، و«ملخّص» يعرض كل مستند على سطر. الرقم المعروض هو رقمك الخارجي؛ وإن لم يكن للمستند رقم خارجي يظهر رقمه الداخلي ومعه علامة «داخلي». الرصيد الافتتاحي لا يدخل في تقارير المستندات لأنه ليس مستنداً — وله مربع مستقل في التقرير اليومي.</p>
+        </div>
+
+        <section id="smartReports" style="display:none" aria-label="التقارير الذكية">
+          <div class="sr-head">
+            <div class="sr-head-title">
+              <span class="t3d lg tone-info"><svg class="ic"><use href="#i-chart"/></svg></span>
+              <div>
+                <h3>التقارير الذكية</h3>
+                <p>مطابقة الإنتاج والتكاليف · العملاء والمبيعات · الترتيب · الخطط · المنتجات الجاهزة</p>
+              </div>
+            </div>
+            <div class="sr-actions">
+              <button type="button" class="btn btn-ghost" id="btnBackDocReports"><span class="t3d xs tone-pretn"><svg class="ic"><use href="#i-return"/></svg></span><span class="btn-txt">رجوع إلى تقارير المستندات</span></button>
+              <button type="button" class="btn btn-primary" id="btnSmartRun"><span class="t3d xs tone-info"><svg class="ic"><use href="#i-play"/></svg></span><span class="btn-txt">تشغيل التقرير</span><span class="kbd">F5</span></button>
+              <button type="button" class="btn btn-ghost" id="btnSmartPrint"><span class="t3d xs tone-plain"><svg class="ic"><use href="#i-print"/></svg></span><span class="btn-txt">طباعة</span></button>
+              <button type="button" class="btn btn-ghost" id="btnSmartPdf"><span class="t3d xs tone-info"><svg class="ic"><use href="#i-download"/></svg></span><span class="btn-txt">PDF</span></button>
+              <button type="button" class="btn btn-ghost" id="btnSmartExcel"><span class="t3d xs tone-ok"><svg class="ic"><use href="#i-archive"/></svg></span><span class="btn-txt">Excel</span></button>
+            </div>
+          </div>
+
+          <div class="sr-tabs" id="srTabs" role="tablist" aria-label="صفحات التقارير الذكية">
+            <button type="button" class="sr-tab on" data-sr-tab="production" role="tab" aria-selected="true"><span class="t3d sm tone-info"><svg class="ic"><use href="#i-scale"/></svg></span><span>مطابقة الإنتاج والتكاليف</span></button>
+            <button type="button" class="sr-tab" data-sr-tab="customers" role="tab" aria-selected="false"><span class="t3d sm tone-ok"><svg class="ic"><use href="#i-users"/></svg></span><span>العملاء والمبيعات</span></button>
+            <button type="button" class="sr-tab" data-sr-tab="ranking" role="tab" aria-selected="false"><span class="t3d sm tone-adjust"><svg class="ic"><use href="#i-chart"/></svg></span><span>الأكثر والأقل مبيعاً</span></button>
+            <button type="button" class="sr-tab" data-sr-tab="plans" role="tab" aria-selected="false"><span class="t3d sm tone-buy"><svg class="ic"><use href="#i-calendar"/></svg></span><span>الخطط المستقبلية</span></button>
+            <button type="button" class="sr-tab" data-sr-tab="ready" role="tab" aria-selected="false"><span class="t3d sm tone-produce"><svg class="ic"><use href="#i-box"/></svg></span><span>المنتجات الجاهزة</span></button>
+          </div>
+
+          <div class="sr-layout" id="srLayout">
+            <aside id="srInputs" class="sr-panel" aria-label="مدخلات التقرير">
+              <div class="sr-panel-head">
+                <h4><span class="t3d xs tone-info"><svg class="ic"><use href="#i-list"/></svg></span>مدخلات التقرير</h4>
+                <button type="button" class="btn btn-sm btn-ghost" id="srInputsToggle" aria-expanded="true"><span class="btn-txt">إخفاء المدخلات</span></button>
+              </div>
+              <div id="srInputBody"><p class="sr-muted">جارٍ تحميل قوائم الأصناف والعملاء والمخازن…</p></div>
+              <section id="srProfileManager" class="sr-profile-manager" aria-label="إدارة القوالب والأسعار والأهداف"></section>
+            </aside>
+            <main id="srOutput" class="sr-panel sr-output" aria-live="polite" aria-label="نتيجة التقرير">
+              <div class="sr-output-placeholder">
+                <span class="t3d xl tone-info"><svg class="ic"><use href="#i-chart"/></svg></span>
+                <h4>مساحة التقرير</h4>
+                <p>اختر صفحة من التبويبات واضبط المدخلات. لن تظهر نتيجة أو رسالة نجاح قبل تنفيذ التقرير فعلياً.</p>
+              </div>
+            </main>
+          </div>
+        </section>
       </section>
 
       <!-- ---------- daily report ---------- -->
@@ -947,6 +996,7 @@
   <script src="js/production.js"></script>
   <script src="js/reportwindow.js"></script>
   <script src="js/docreports.js"></script>
+  <script src="js/smartreports.js"></script>
   <script src="js/daily.js"></script>
   <script src="js/settings.js"></script>
   <script src="js/guide.js"></script>

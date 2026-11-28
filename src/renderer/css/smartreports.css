@@ -1,0 +1,663 @@
+/* =====================================================================
+   Smart reports — Task 5 workspace shell and inputs.
+   Theme A is scoped to this workspace so existing report themes stay put.
+   ===================================================================== */
+
+#smartReports,
+.sr-modal {
+  --sr-navy: #13233d;
+  --sr-blue: #1d4ed8;
+  --sr-green: #059669;
+  --sr-amber: #d97706;
+  --sr-red: #dc2626;
+  --sr-canvas: #eef3f9;
+  --sr-line: #d7e1ee;
+  --sr-soft-blue: #eff6ff;
+  --sr-soft-green: #ecfdf5;
+  --sr-soft-amber: #fffbeb;
+  --sr-soft-red: #fef2f2;
+}
+
+#smartReports {
+  color: var(--sr-navy);
+  animation: sr-enter 180ms ease-out;
+}
+
+@keyframes sr-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+#v-reports.smart-active #btnSmartReports,
+#v-reports.smart-active .doc-report-action {
+  display: none !important;
+}
+
+#smartReports .sr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 13px 15px;
+  border: 1px solid var(--sr-line);
+  border-radius: 16px;
+  background:
+    radial-gradient(700px 180px at 0% 0%, rgba(29, 78, 216, .09), transparent 70%),
+    linear-gradient(135deg, #ffffff 0%, #f7faff 100%);
+  box-shadow: 0 8px 24px rgba(19, 35, 61, .07), inset 0 1px 0 #fff;
+}
+
+#smartReports .sr-head-title {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+#smartReports .sr-head-title h3 {
+  margin: 0;
+  color: var(--sr-navy);
+  font-size: 19px;
+  font-weight: 800;
+}
+
+#smartReports .sr-head-title p {
+  margin: 3px 0 0;
+  color: #526176;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+#smartReports .sr-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+#smartReports .sr-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 14px;
+  padding: 6px;
+  border: 1px solid var(--sr-line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .82);
+  box-shadow: 0 5px 18px rgba(19, 35, 61, .05);
+}
+
+#smartReports .sr-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: #3c4a60;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: transform 150ms ease, border-color 150ms ease, background 150ms ease, box-shadow 150ms ease;
+}
+
+#smartReports .sr-tab .t3d {
+  flex: none;
+  transition: transform 150ms ease, filter 150ms ease;
+}
+
+#smartReports .sr-tab:hover {
+  transform: translateY(-1px);
+  border-color: #bfdbfe;
+  background: var(--sr-soft-blue);
+  color: var(--sr-blue);
+}
+
+#smartReports .sr-tab:hover .t3d {
+  transform: translateY(-1px) rotate(-2deg);
+  filter: brightness(1.06);
+}
+
+#smartReports .sr-tab.on {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #ffffff 0%, #eaf2ff 100%);
+  color: var(--sr-blue);
+  box-shadow: 0 5px 13px rgba(29, 78, 216, .13), inset 0 1px 0 #fff;
+}
+
+#smartReports .sr-tab:focus-visible,
+#smartReports button:focus-visible,
+#smartReports input:focus-visible,
+#smartReports select:focus-visible,
+#smartReports textarea:focus-visible {
+  outline: 3px solid rgba(29, 78, 216, .24);
+  outline-offset: 2px;
+}
+
+/* Explicit grid areas keep the input panel on the right even if DOM order
+   changes later. The ltr grid is only geometry; both panels stay Arabic. */
+#smartReports .sr-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
+  grid-template-areas: "output inputs";
+  gap: 14px;
+  align-items: start;
+  direction: ltr;
+}
+
+#smartReports #srInputs {
+  grid-area: inputs;
+  direction: rtl;
+}
+
+#smartReports #srOutput {
+  grid-area: output;
+  direction: rtl;
+  min-width: 0;
+  min-height: 430px;
+}
+
+#smartReports.sr-inputs-collapsed .sr-layout {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "output";
+}
+
+#smartReports.sr-inputs-collapsed #srInputs {
+  display: none;
+}
+
+#smartReports .sr-panel {
+  border: 1px solid var(--sr-line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .96);
+  box-shadow: 0 8px 26px rgba(19, 35, 61, .07), inset 0 1px 0 #fff;
+  overflow: hidden;
+}
+
+#smartReports .sr-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--sr-line);
+  background: linear-gradient(180deg, #ffffff 0%, #f4f8fd 100%);
+}
+
+#smartReports .sr-panel-head h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--sr-navy);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+#smartReports #srInputBody {
+  display: grid;
+  gap: 13px;
+  padding: 13px;
+}
+
+#smartReports [hidden] {
+  display: none !important;
+}
+
+#smartReports .sr-section {
+  display: grid;
+  gap: 9px;
+  padding: 11px;
+  border: 1px solid var(--sr-line);
+  border-radius: 13px;
+  background: #fff;
+}
+
+#smartReports .sr-section-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--sr-navy);
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+#smartReports .sr-section-title .t3d {
+  flex: none;
+}
+
+#smartReports .sr-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+#smartReports .sr-field-grid .sr-span-2 {
+  grid-column: 1 / -1;
+}
+
+#smartReports .sr-hint,
+#smartReports .sr-muted {
+  color: #526176;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.55;
+}
+
+#smartReports .sr-periods,
+#smartReports .sr-segments,
+#smartReports .sr-horizons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+#smartReports .sr-periods button,
+#smartReports .sr-segments button,
+#smartReports .sr-horizons button {
+  min-height: 31px;
+  padding: 5px 10px;
+  border: 1px solid var(--sr-line);
+  border-radius: 9px;
+  background: #fff;
+  color: #3c4a60;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+#smartReports .sr-periods button:hover,
+#smartReports .sr-segments button:hover,
+#smartReports .sr-horizons button:hover {
+  border-color: #93c5fd;
+  background: var(--sr-soft-blue);
+  color: var(--sr-blue);
+}
+
+#smartReports .sr-periods button.on,
+#smartReports .sr-segments button.on,
+#smartReports .sr-horizons button.on {
+  border-color: var(--sr-blue);
+  background: var(--sr-blue);
+  color: #fff;
+  box-shadow: 0 3px 8px rgba(29, 78, 216, .18);
+}
+
+#smartReports .sr-date-error,
+#smartReports .sr-inline-error {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #fecaca;
+  border-radius: 9px;
+  background: var(--sr-soft-red);
+  color: var(--sr-red);
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1.5;
+}
+
+#smartReports .sr-date-error:empty,
+#smartReports .sr-inline-error:empty {
+  display: none;
+}
+
+#smartReports .sr-period-note {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 9px;
+  background: var(--sr-soft-blue);
+  color: #1e40af;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.55;
+}
+
+#smartReports .sr-period-note.wip {
+  border-color: #fde68a;
+  background: var(--sr-soft-amber);
+  color: #92400e;
+}
+
+#smartReports .sr-check-grid {
+  display: grid;
+  gap: 7px;
+}
+
+#smartReports .sr-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--sr-line);
+  border-radius: 9px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+#smartReports .sr-check input {
+  flex: none;
+  margin-top: 2px;
+  accent-color: var(--sr-blue);
+}
+
+#smartReports .sr-check:has(input:disabled) {
+  cursor: default;
+  opacity: .82;
+}
+
+#smartReports .sr-role-summary,
+#smartReports .sr-price-summary,
+#smartReports .sr-target-summary,
+#smartReports .sr-config-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#smartReports .sr-summary-row,
+#smartReports .sr-config-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 1px solid var(--sr-line);
+  border-radius: 9px;
+  background: #f8fafc;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+#smartReports .sr-summary-row b,
+#smartReports .sr-config-row b {
+  color: var(--sr-navy);
+  font-weight: 800;
+}
+
+#smartReports .sr-summary-row span:last-child,
+#smartReports .sr-config-row span:last-child {
+  color: #475569;
+  font-weight: 700;
+  text-align: end;
+}
+
+#smartReports .sr-empty {
+  padding: 10px;
+  border: 1px dashed #aebdd0;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #526176;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.55;
+}
+
+#smartReports .sr-config-list {
+  max-height: 180px;
+  overflow: auto;
+}
+
+#smartReports .sr-profile-manager {
+  display: grid;
+  gap: 10px;
+  padding: 13px;
+  border-top: 1px solid var(--sr-line);
+  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+}
+
+#smartReports .sr-manager-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+#smartReports .sr-manager-actions .sr-span-2 {
+  grid-column: 1 / -1;
+}
+
+#smartReports .sr-manager-note {
+  margin: 0;
+  color: #526176;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+#smartReports .sr-output-placeholder,
+#smartReports .sr-pending {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 390px;
+  padding: 28px;
+  text-align: center;
+}
+
+#smartReports .sr-output-placeholder h4,
+#smartReports .sr-pending h4 {
+  margin: 14px 0 6px;
+  color: var(--sr-navy);
+  font-size: 18px;
+  font-weight: 800;
+}
+
+#smartReports .sr-output-placeholder p,
+#smartReports .sr-pending p {
+  max-width: 540px;
+  margin: 0;
+  color: #526176;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.8;
+}
+
+#smartReports .sr-pending {
+  border: 1px dashed #93c5fd;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffffff, var(--sr-soft-blue));
+  color: var(--sr-blue);
+}
+
+/* Profile/price/target forms live in SamUI.modal, outside the workspace. */
+.sr-modal {
+  max-width: 960px;
+  color: var(--sr-navy);
+}
+
+.sr-modal .modal-body {
+  max-height: min(72vh, 720px);
+  overflow: auto;
+  direction: rtl;
+}
+
+.sr-modal .sr-form {
+  display: grid;
+  gap: 13px;
+}
+
+.sr-modal .sr-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sr-modal .sr-role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sr-modal .sr-role-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px;
+  gap: 8px;
+  align-items: end;
+  padding: 9px;
+  border: 1px solid var(--sr-line);
+  border-radius: 11px;
+  background: #f8fafc;
+}
+
+.sr-modal .sr-form-error {
+  display: none;
+  padding: 9px 11px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: var(--sr-soft-red);
+  color: var(--sr-red);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.55;
+}
+
+.sr-modal .sr-form-error.show {
+  display: block;
+}
+
+.sr-modal .sr-form-note {
+  margin: 0;
+  color: #526176;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.sr-modal .sr-config-list {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.sr-modal .sr-config-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+@media (max-width: 1180px) {
+  #smartReports .sr-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  #smartReports .sr-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 340px);
+  }
+}
+
+@media (max-width: 900px) {
+  #smartReports .sr-head {
+    align-items: flex-start;
+  }
+
+  #smartReports .sr-actions {
+    justify-content: flex-start;
+  }
+
+  #smartReports .sr-tabs {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  #smartReports .sr-tab {
+    flex: 0 0 210px;
+  }
+
+  #smartReports .sr-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "inputs" "output";
+  }
+
+  #smartReports.sr-inputs-collapsed .sr-layout {
+    grid-template-areas: "output";
+  }
+
+  #smartReports #srOutput {
+    min-height: 320px;
+  }
+
+  .sr-modal .sr-role-grid,
+  .sr-modal .sr-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 620px) {
+  #smartReports .sr-head-title p {
+    display: none;
+  }
+
+  #smartReports .sr-head-title h3 {
+    font-size: 16px;
+  }
+
+  #smartReports .sr-actions .btn-txt {
+    font-size: 11px;
+  }
+
+  #smartReports .sr-field-grid,
+  #smartReports .sr-manager-actions {
+    grid-template-columns: 1fr;
+  }
+
+  #smartReports .sr-manager-actions .sr-span-2,
+  #smartReports .sr-field-grid .sr-span-2 {
+    grid-column: auto;
+  }
+
+  .sr-modal .sr-role-editor {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #smartReports,
+  #smartReports .sr-tab,
+  #smartReports .sr-tab .t3d {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media print {
+  #smartReports .sr-head,
+  #smartReports .sr-tabs,
+  #smartReports #srInputs,
+  #smartReports #srProfileManager {
+    display: none !important;
+  }
+
+  #smartReports .sr-layout {
+    display: block !important;
+  }
+
+  #smartReports #srOutput {
+    min-height: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  #smartReports svg {
+    display: block !important;
+    break-inside: avoid;
+  }
+}

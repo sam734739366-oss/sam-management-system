@@ -78,7 +78,10 @@ const LOADERS = {
   transactions: () => window.SamDocs && window.SamDocs.load(),
   production: () => window.SamProd && window.SamProd.load(),
   daily: () => window.SamDaily && window.SamDaily.load(),
-  reports: () => window.SamDocReports && window.SamDocReports.load(),
+  reports: () => {
+    if (window.SamSmartReports && window.SamSmartReports.state.active) return window.SamSmartReports.load();
+    return window.SamDocReports && window.SamDocReports.load();
+  },
   settings: () => SamSettings.showTab('general'),
   dashboard: () => loadDashboard()
 };
@@ -90,7 +93,9 @@ const NEW_ACTIONS = {
   transactions: () => window.SamDocs && window.SamDocs.openEditor(null),
   production: () => window.SamProd && window.SamProd.newFromTab(),
   daily: () => window.SamDaily && window.SamDaily.run(),
-  reports: () => window.SamDocReports && window.SamDocReports.run()
+  reports: () => window.SamSmartReports && window.SamSmartReports.state.active
+    ? window.SamSmartReports.run()
+    : window.SamDocReports && window.SamDocReports.run()
 };
 
 /* ---------------- navigation ---------------- */
@@ -130,7 +135,13 @@ SamUI.pushKeys({
     if (!SamSession.can(currentView, 'add') && currentView !== 'reports' && currentView !== 'daily') return toast('لا تملك صلاحية الإضافة', 'bad');
     fn();
   },
-  refresh: () => { if (LOADERS[currentView]) LOADERS[currentView](); },
+  refresh: () => {
+    if (currentView === 'reports' && window.SamSmartReports && window.SamSmartReports.state.active) {
+      window.SamSmartReports.run();
+      return;
+    }
+    if (LOADERS[currentView]) LOADERS[currentView]();
+  },
   print: () => { if (window.SamPrintScreen) window.SamPrintScreen.print(currentView); }
 });
 
