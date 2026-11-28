@@ -534,6 +534,27 @@
   display: block;
 }
 
+.sr-modal .sr-save-progress {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.sr-modal .sr-save-progress[hidden] {
+  display: none;
+}
+
+#smartReports .sr-estimated {
+  color: #92400e;
+  font-size: 10px;
+  font-weight: 800;
+}
+
 .sr-modal .sr-form-note {
   margin: 0;
   color: #526176;

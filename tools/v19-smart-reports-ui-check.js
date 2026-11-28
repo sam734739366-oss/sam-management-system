@@ -217,9 +217,11 @@ async function run() {
 
   await js(`(() => {
     window.__smartCalls = [];
+    window.__smartPayloads = [];
     const original = SamDB.call.bind(SamDB);
     SamDB.call = async (name, ...args) => {
       window.__smartCalls.push(name);
+      window.__smartPayloads.push({ name, args });
       return original(name, ...args);
     };
   })()`);
@@ -306,6 +308,20 @@ async function run() {
     to.value = '2026-11-30'; to.dispatchEvent(new Event('change', { bubbles: true }));
     return SamSmartReports.state.period === 'custom' && SamSmartReports.state.dateFrom === '2026-11-01' && SamSmartReports.state.dateTo === '2026-11-30';
   })()`));
+  check('custom date changes repaint date-sensitive prices and target inputs', await js(`(() => {
+    const from = document.getElementById('srFrom');
+    const to = document.getElementById('srTo');
+    from.value = '2026-10-01'; from.dispatchEvent(new Event('change', { bubbles: true }));
+    to.value = '2026-10-15'; to.dispatchEvent(new Event('change', { bubbles: true }));
+    const absent = !document.getElementById('srPrices').textContent.includes('20')
+      && document.getElementById('srTargetNew').value === ''
+      && document.getElementById('srTargetReworked').value === '';
+    from.value = '2026-11-01'; from.dispatchEvent(new Event('change', { bubbles: true }));
+    to.value = '2026-11-15'; to.dispatchEvent(new Event('change', { bubbles: true }));
+    const present = document.getElementById('srPrices').textContent.includes('20 ريال يمني')
+      && document.getElementById('srTargetNew').value === '2';
+    return absent && present;
+  })()`));
   check('an inverted period shows an Arabic validation message', await js(`(() => {
     const from = document.getElementById('srFrom');
     from.value = '2026-12-01'; from.dispatchEvent(new Event('change', { bubbles: true }));
@@ -320,14 +336,53 @@ async function run() {
     document.querySelector('#srClosed [data-closed="false"]').click();
     return SamSmartReports.state.closed === false && document.getElementById('srPeriodNote').textContent.includes('قيد التشغيل');
   })()`));
-  check('currency and quality controls update state', await js(`(() => {
+  check('currency changes repaint configured prices without stale currency', await js(`(() => {
     const currency = document.getElementById('srCurrency');
-    currency.value = 'ريال يمني'; currency.dispatchEvent(new Event('change', { bubbles: true }));
+    currency.value = 'دولار'; currency.dispatchEvent(new Event('change', { bubbles: true }));
     const quality = document.getElementById('srShowQuality');
     quality.checked = false; quality.dispatchEvent(new Event('change', { bubbles: true }));
     const history = document.getElementById('srCompareHistory');
     history.checked = false; history.dispatchEvent(new Event('change', { bubbles: true }));
-    return SamSmartReports.state.currency === 'ريال يمني' && SamSmartReports.state.showQuality === false && SamSmartReports.state.compareHistory === false;
+    return SamSmartReports.state.currency === 'دولار' && SamSmartReports.state.showQuality === false
+      && SamSmartReports.state.compareHistory === false
+      && document.getElementById('srPrices').textContent.includes('20 دولار');
+  })()`));
+  check('current-price fallback repaints as estimated only when enabled', await js(`(() => {
+    const from = document.getElementById('srFrom');
+    const to = document.getElementById('srTo');
+    const fallback = document.getElementById('srCurrentPrice');
+    from.value = '2026-10-01'; from.dispatchEvent(new Event('change', { bubbles: true }));
+    to.value = '2026-10-15'; to.dispatchEvent(new Event('change', { bubbles: true }));
+    fallback.checked = true; fallback.dispatchEvent(new Event('change', { bubbles: true }));
+    const shown = document.getElementById('srPrices').textContent.includes('20 دولار')
+      && document.getElementById('srPrices').textContent.includes('تقديري');
+    fallback.checked = false; fallback.dispatchEvent(new Event('change', { bubbles: true }));
+    from.value = '2026-11-01'; from.dispatchEvent(new Event('change', { bubbles: true }));
+    to.value = '2026-11-15'; to.dispatchEvent(new Event('change', { bubbles: true }));
+    const validAgain = document.getElementById('srPrices').textContent.includes('20')
+      && !document.getElementById('srPrices').textContent.includes('تقديري');
+    return shown && validAgain;
+  })()`));
+  check('manual defect allocation validates non-negative numbers and builds numeric filters', await js(`(() => {
+    const ids = ['srAllocPreNew','srAllocPreReworked','srAllocPostNew','srAllocPostReworked'];
+    const inputs = ids.map(id => document.getElementById(id));
+    if (inputs.some(input => !input) || !document.getElementById('srAllocationNote')) return false;
+    const note = document.getElementById('srAllocationNote').textContent;
+    if (!note.includes('الجديد') || !note.includes('المحرز') || !note.includes('معاً')) return false;
+    if (inputs.some(input => input.value !== '' || input.min !== '0')) return false;
+    inputs[0].value = '-1'; inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
+    if (!document.getElementById('srAllocationError').textContent.includes('غير سالب')) return false;
+    const values = ['1','2','3','4'];
+    inputs.forEach((input, index) => {
+      input.value = values[index]; input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const result = SamSmartReports.run();
+    const allocation = result.filters && result.filters.defectAllocation;
+    inputs.forEach(input => { input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    const blank = SamSmartReports.run().filters.defectAllocation;
+    return result.code === 'pending'
+      && JSON.stringify(allocation) === JSON.stringify({ preNew: 1, preReworked: 2, postNew: 3, postReworked: 4 })
+      && JSON.stringify(blank) === JSON.stringify({ preNew: null, preReworked: null, postNew: null, postReworked: null });
   })()`));
 
   check('the profile manager renders its add action', await js(`!!document.getElementById('srAddProfile')`));
@@ -392,6 +447,59 @@ async function run() {
   const savedPrice = db.smartPricesList(newProfileId).find((price) => price.role === 'raw_new_cost');
   check('the new price is persisted with a numeric amount', savedPrice && savedPrice.amount === 12.5, savedPrice);
 
+  await js(`document.getElementById('srManagePrices').click()`);
+  await js(`(() => {
+    const modal = ${lastModal()};
+    modal.querySelector('#srPriceRole').value = 'good_sale_price';
+    modal.querySelector('#srPriceAmount').value = '77';
+    modal.querySelector('#srPriceFrom').value = '2026-11-01';
+    return true;
+  })()`);
+  await js(`(() => {
+    window.__smartSaveOriginal = SamDB.call;
+    const original = SamDB.call.bind(SamDB);
+    SamDB.call = (name, ...args) => {
+      if (name === 'smartPriceSave') {
+        return new Promise((resolve, reject) => {
+          window.__releaseSmartSave = () => original(name, ...args).then(resolve, reject);
+        });
+      }
+      return original(name, ...args);
+    };
+    return true;
+  })()`);
+  await clickModalSave();
+  await waitFor(() => js(`typeof window.__releaseSmartSave === 'function'`), 'delayed price save start');
+  const pendingSave = await js(`(() => {
+    const modal = ${lastModal()};
+    const overlay = modal && modal.closest('.overlay');
+    const cancel = modal && [...modal.querySelectorAll('.modal-foot button')]
+      .find(button => button.textContent.includes('إلغاء'));
+    const progress = modal && modal.querySelector('.sr-save-progress');
+    if (cancel) cancel.click();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    if (overlay) overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    return {
+      modalCount: document.querySelectorAll('.overlay .modal').length,
+      cancelDisabled: !!cancel && cancel.disabled,
+      progress: progress ? progress.textContent.trim() : '',
+      busy: !!modal && modal.getAttribute('aria-busy') === 'true'
+    };
+  })()`);
+  check('pending manager save shows Arabic progress and blocks cancel, Escape, and outside close',
+    pendingSave.modalCount === 1 && pendingSave.cancelDisabled && pendingSave.busy
+      && pendingSave.progress.includes('جارٍ الحفظ'), pendingSave);
+  await js(`window.__releaseSmartSave()`);
+  await waitFor(() => js(`document.querySelectorAll('.overlay .modal').length === 0`), 'delayed price save completion');
+  await js(`(() => {
+    SamDB.call = window.__smartSaveOriginal;
+    delete window.__smartSaveOriginal;
+    delete window.__releaseSmartSave;
+    return true;
+  })()`);
+  check('the blocked manager save persists only after its pending operation resolves',
+    db.smartPricesList(newProfileId).some((price) => price.role === 'good_sale_price' && price.amount === 77));
+
   await js(`document.getElementById('srManageTargets').click()`);
   eq('the target manager supports new and reworked',
     await js(`[...document.querySelectorAll('.overlay .modal #srTargetCondition option')].map(o => o.value)`), ['new', 'reworked']);
@@ -409,6 +517,42 @@ async function run() {
   }));
   const savedTarget = db.smartTargetsList(newProfileId).find((target) => target.condition === 'reworked');
   check('the reworked target is stored as a fraction', savedTarget && savedTarget.defect_rate === 0.04, savedTarget);
+
+  await js(`document.getElementById('srManageTargets').click()`);
+  const targetScope = await js(`(() => {
+    const select = ${lastModal()} && ${lastModal()}.querySelector('#srTargetItem');
+    return select ? [...select.options].map(option => ({ value: option.value, label: option.textContent.trim() })) : [];
+  })()`);
+  check('the target manager offers a profile-wide goal and real item-specific goals',
+    targetScope.length > 1 && targetScope[0].value === '' && targetScope[0].label === 'هدف عام للقالب'
+      && targetScope.some(option => option.label === 'خام جديد'), targetScope);
+  if (targetScope.length > 1) {
+    await js(`(() => {
+      const modal = ${lastModal()};
+      modal.querySelector('#srTargetCondition').value = 'new';
+      modal.querySelector('#srTargetItem').value = ${JSON.stringify(String(rawNew.id))};
+      modal.querySelector('#srTargetRate').value = '5';
+      modal.querySelector('#srTargetFrom').value = '2026-11-01';
+      return true;
+    })()`);
+    await clickModalSave();
+    await waitFor(() => js(`document.querySelectorAll('.overlay .modal').length === 0`), 'item-specific target save');
+    const itemTargetPayload = await js(`(() => {
+      const entry = window.__smartPayloads.filter(entry => entry.name === 'smartTargetSave').at(-1);
+      return entry ? entry.args[0] : null;
+    })()`);
+    check('item-specific target saves send item_id in smartTargetSave',
+      itemTargetPayload && itemTargetPayload.condition === 'new' && itemTargetPayload.item_id === rawNew.id,
+      itemTargetPayload);
+  } else {
+    await js(`(() => {
+      const modal = ${lastModal()};
+      const cancel = modal && [...modal.querySelectorAll('.modal-foot button')]
+        .find(button => button.textContent.includes('إلغاء'));
+      if (cancel) cancel.click();
+      return true;
+    })()`);
+  }
 
   check('manual target inputs save both conditions', await js(`(() => {
     document.getElementById('srTargetNew').value = '2.5';
@@ -456,12 +600,35 @@ async function run() {
     && Math.abs(narrow.inputWidth - narrow.outputWidth) < 2, narrow);
   check('the input panel can be collapsed', await js(`(() => {
     document.getElementById('srInputsToggle').click();
-    return document.getElementById('smartReports').classList.contains('sr-inputs-collapsed');
+    return document.getElementById('smartReports').classList.contains('sr-inputs-collapsed')
+      && getComputedStyle(document.getElementById('srInputs')).display === 'none';
   })()`));
-  check('the input panel can be reopened', await js(`(() => {
-    document.getElementById('srInputsToggle').click();
-    return !document.getElementById('smartReports').classList.contains('sr-inputs-collapsed');
-  })()`));
+  const reopenVisibility = await js(`(() => {
+    const button = document.getElementById('srInputsReopen');
+    const inputs = document.getElementById('srInputs');
+    if (!button || inputs.contains(button)) return { visible: false };
+    const style = getComputedStyle(button);
+    const rect = button.getBoundingClientRect();
+    const top = rect.width && rect.height
+      ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      : null;
+    return {
+      visible: style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0
+        && rect.top >= 0 && rect.bottom <= window.innerHeight && !!top && button.contains(top),
+      expanded: button.getAttribute('aria-expanded')
+    };
+  })()`);
+  check('a visible reopen control remains outside the collapsed input panel',
+    reopenVisibility.visible && reopenVisibility.expanded === 'false', reopenVisibility);
+  const reopened = reopenVisibility.visible && await js(`(() => {
+    document.getElementById('srInputsReopen').click();
+    return !document.getElementById('smartReports').classList.contains('sr-inputs-collapsed')
+      && getComputedStyle(document.getElementById('srInputs')).display !== 'none';
+  })()`);
+  check('the visible reopen control actually expands the input panel', reopened, reopened);
+  if (!reopenVisibility.visible) {
+    await js(`document.getElementById('srInputsToggle').click()`);
+  }
   win.setSize(1440, 900);
   await nextFrame();
 
@@ -485,9 +652,11 @@ async function run() {
   await waitFor(() => js(`!!document.querySelector('.nav-item[data-view="reports"]')`), 'reports-only renderer');
   await js(`(() => {
     window.__smartCalls = [];
+    window.__smartPayloads = [];
     const original = SamDB.call.bind(SamDB);
     SamDB.call = async (name, ...args) => {
       window.__smartCalls.push(name);
+      window.__smartPayloads.push({ name, args });
       return original(name, ...args);
     };
   })()`);
@@ -508,9 +677,15 @@ async function run() {
       && reportsOnly.profile.includes('قالب كبير للاختبار') && reportsOnly.calls.includes('smartReferences'), reportsOnly);
   check('reports-only users cannot invoke configuration saves from the UI',
     reportsOnly.canManage === false && reportsOnly.addDisabled && reportsOnly.pricesDisabled && reportsOnly.targetsDisabled, reportsOnly);
-  const realOptions = await comboOptions('#srItems');
+  const realItemOptions = await comboOptions('#srItems');
   check('the reports-only item list contains real items, not only «الكل»',
-    realOptions.includes('خام جديد') && realOptions.includes('منتج جاهز'), realOptions);
+    realItemOptions.length > 1 && realItemOptions.includes('خام جديد') && realItemOptions.includes('منتج جاهز'), realItemOptions);
+  const realPartyOptions = await comboOptions('#srParties');
+  check('the reports-only party list contains real option rows, not only «الكل»',
+    realPartyOptions.length > 1 && realPartyOptions.includes('عميل الاختبار') && realPartyOptions.includes('مورد الاختبار'), realPartyOptions);
+  const realWarehouseOptions = await comboOptions('#srWarehouses');
+  check('the reports-only warehouse list contains real option rows, not only «الكل»',
+    realWarehouseOptions.length > 1 && realWarehouseOptions.includes('المخزن الرئيسي') && realWarehouseOptions.includes('المخزن الفرعي'), realWarehouseOptions);
   const finalCalls = await js(`window.__smartCalls.slice()`);
   check('reports-only navigation calls no inventory mutation APIs',
     finalCalls.every((name) => !MUTATION_APIS.has(name)), finalCalls);

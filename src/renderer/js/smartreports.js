@@ -83,6 +83,7 @@
     compareTargets: true,
     showQuality: true,
     targets: { new: '', reworked: '' },
+    defectAllocation: { preNew: '', preReworked: '', postNew: '', postReworked: '' },
     note: '',
     result: null
   };
@@ -147,11 +148,19 @@
   }
 
   function priceFor(role) {
-    return state.prices.find((row) => row.role === role && validAt(row, state.dateTo)) || null;
+    const valid = state.prices.find((row) => row.role === role && validAt(row, state.dateTo));
+    if (valid) return { ...valid, estimated: false };
+    if (!state.allowCurrentPriceFallback) return null;
+    const current = state.prices
+      .filter((row) => row.role === role)
+      .sort((left, right) => String(right.valid_from).localeCompare(String(left.valid_from)) || Number(right.id) - Number(left.id))[0];
+    return current ? { ...current, estimated: true } : null;
   }
 
   function targetFor(condition) {
-    return state.savedTargets.find((row) => row.condition === condition && validAt(row, state.dateTo)) || null;
+    return state.savedTargets.find((row) => row.condition === condition
+      && (row.item_id == null || row.item_id === '')
+      && validAt(row, state.dateTo)) || null;
   }
 
   function syncTargetInputs() {
@@ -278,6 +287,10 @@
       const label = ui.inputsToggle.querySelector('.btn-txt');
       if (label) label.textContent = state.inputsCollapsed ? 'إظهار المدخلات' : 'إخفاء المدخلات';
     }
+    if (ui.inputsReopen) {
+      ui.inputsReopen.hidden = !state.inputsCollapsed;
+      ui.inputsReopen.setAttribute('aria-expanded', state.inputsCollapsed ? 'false' : 'true');
+    }
   }
 
   /* ---------------- input panel ---------------- */
@@ -356,6 +369,18 @@
         <p class="sr-inline-error" id="srTargetError" role="alert"></p>
       </section>
 
+      <section class="sr-section" id="srAllocationSection">
+        ${sectionTitle('i-scale', 'tone-adjust', 'توزيع التالف بين الجديد والمحرز')}
+        <p class="sr-hint" id="srAllocationNote">عند صرف الخام الجديد والمحرز معاً، لا يمكن استنتاج نصيب كل منهما من التالف دون ربط تشغيلة. أدخل التوزيع اليدوي إن كان معروفاً؛ اتركه فارغاً لإظهار النسب غير متاحة.</p>
+        <div class="sr-field-grid">
+          <label class="field"><span>تالف قبل الإنتاج — جديد</span><input type="number" id="srAllocPreNew" class="input" min="0" step="1" /></label>
+          <label class="field"><span>تالف قبل الإنتاج — محرز</span><input type="number" id="srAllocPreReworked" class="input" min="0" step="1" /></label>
+          <label class="field"><span>تالف بعد الإنتاج — جديد</span><input type="number" id="srAllocPostNew" class="input" min="0" step="1" /></label>
+          <label class="field"><span>تالف بعد الإنتاج — محرز</span><input type="number" id="srAllocPostReworked" class="input" min="0" step="1" /></label>
+        </div>
+        <p class="sr-inline-error" id="srAllocationError" role="alert"></p>
+      </section>
+
       <section class="sr-section" id="srOptionsSection">
         ${sectionTitle('i-gear', 'tone-plain', 'العملة وجودة البيانات')}
         <label class="field"><span>العملة</span><input type="text" id="srCurrency" class="input" value="ريال يمني" /></label>
@@ -387,6 +412,13 @@
     ui.targetReworked = document.getElementById('srTargetReworked');
     ui.saveTargets = document.getElementById('srSaveTargets');
     ui.targetError = document.getElementById('srTargetError');
+    ui.allocation = {
+      preNew: document.getElementById('srAllocPreNew'),
+      preReworked: document.getElementById('srAllocPreReworked'),
+      postNew: document.getElementById('srAllocPostNew'),
+      postReworked: document.getElementById('srAllocPostReworked')
+    };
+    ui.allocationError = document.getElementById('srAllocationError');
     ui.currency = document.getElementById('srCurrency');
     ui.excludeCustomerRaw = document.getElementById('srExcludeCustomerRaw');
     ui.currentPrice = document.getElementById('srCurrentPrice');
@@ -441,6 +473,15 @@
 
     ui.targetNew.addEventListener('input', () => { state.targets.new = ui.targetNew.value; ui.targetError.textContent = ''; });
     ui.targetReworked.addEventListener('input', () => { state.targets.reworked = ui.targetReworked.value; ui.targetError.textContent = ''; });
+    for (const [key, input] of Object.entries(ui.allocation)) {
+      if (!input) continue;
+      input.addEventListener('input', () => {
+        state.defectAllocation[key] = input.value;
+        validateAllocation();
+        state.result = null;
+        renderOutputPlaceholder();
+      });
+    }
     ui.currency.addEventListener('change', () => {
       state.currency = ui.currency.value.trim() || 'ريال يمني';
       ui.currency.value = state.currency;
@@ -553,7 +594,8 @@
       srHorizonSection: !plans,
       srRolesSection: !production,
       srPricesSection: !production,
-      srTargetsSection: !production
+      srTargetsSection: !production,
+      srAllocationSection: !production
     };
     for (const [id, hide] of Object.entries(hidden)) {
       const node = document.getElementById(id);
@@ -588,7 +630,7 @@
         state.dateTo = today;
       }
     }
-    filtersChanged();
+    filtersChanged({ syncTargets: true });
     paintPeriods();
     paintDates();
     writeStore();
@@ -597,9 +639,9 @@
   function setCustomDate(key, value) {
     state.period = 'custom';
     state[key] = value;
-    filtersChanged();
+    filtersChanged({ syncTargets: true });
     paintPeriods();
-    validateDates();
+    paintDates();
     writeStore();
   }
 
@@ -615,8 +657,26 @@
     return !message;
   }
 
-  function filtersChanged() {
+  function validateAllocation() {
+    if (!ui.allocationError) return true;
+    let message = '';
+    for (const [key, input] of Object.entries(ui.allocation)) {
+      if (!input || String(input.value).trim() === '') continue;
+      const value = Number(input.value);
+      if (!Number.isFinite(value) || value < 0) {
+        message = 'كميات توزيع التالف يجب أن تكون أرقاماً غير سالبة.';
+        break;
+      }
+    }
+    ui.allocationError.textContent = message;
+    return !message;
+  }
+
+  function filtersChanged({ syncTargets = false } = {}) {
     state.result = null;
+    paintPrices();
+    paintManager();
+    if (syncTargets) syncTargetInputs();
     renderOutputPlaceholder();
   }
 
@@ -741,7 +801,8 @@
     ui.prices.innerHTML = PRICE_DEFS.map((role) => {
       const price = priceFor(role.key);
       const value = price ? `${Number(price.amount).toLocaleString('en-US')} ${esc(state.currency)}` : '—';
-      return `<li class="sr-summary-row"><b>${esc(role.label)}</b><span>${value}</span></li>`;
+      const estimated = price && price.estimated ? ' <small class="sr-estimated">تقديري</small>' : '';
+      return `<li class="sr-summary-row"><b>${esc(role.label)}</b><span>${value}${estimated}</span></li>`;
     }).join('');
   }
 
@@ -791,6 +852,10 @@
     const error = el('div', 'sr-form-error');
     error.setAttribute('role', 'alert');
     body.appendChild(error);
+    const progress = el('div', 'sr-save-progress', 'جارٍ الحفظ…');
+    progress.hidden = true;
+    progress.setAttribute('role', 'status');
+    body.appendChild(progress);
     const promise = modal({
       title,
       body,
@@ -805,6 +870,28 @@
     save.type = 'button';
     if (foot) foot.prepend(save);
     let saved = false;
+    let saving = false;
+    const blockClose = (event) => {
+      if (!saving) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const startSaving = () => {
+      saving = true;
+      if (cancel) cancel.disabled = true;
+      if (box) box.setAttribute('aria-busy', 'true');
+      progress.hidden = false;
+      window.addEventListener('keydown', blockClose, true);
+      window.addEventListener('mousedown', blockClose, true);
+    };
+    const finishSaving = () => {
+      saving = false;
+      window.removeEventListener('keydown', blockClose, true);
+      window.removeEventListener('mousedown', blockClose, true);
+      if (box) box.setAttribute('aria-busy', 'false');
+      if (cancel) cancel.disabled = false;
+      progress.hidden = true;
+    };
     save.addEventListener('click', async () => {
       if (save.disabled) return;
       error.textContent = '';
@@ -813,12 +900,16 @@
       const label = save.querySelector('.btn-txt');
       const original = label ? label.textContent : saveLabel;
       if (label) label.textContent = 'جارٍ الحفظ…';
+      startSaving();
       try {
         await onSave();
         saved = true;
+        finishSaving();
         closeComboLists();
         if (cancel) cancel.click();
       } catch (failure) {
+        finishSaving();
+        if (cancel) cancel.disabled = false;
         const message = messageOf(failure);
         error.textContent = message;
         error.classList.add('show');
@@ -829,6 +920,7 @@
       }
     });
     const value = await promise;
+    finishSaving();
     return { value, saved };
   }
 
@@ -986,6 +1078,20 @@
       condition.appendChild(node);
     }
     condition.value = target ? target.condition : 'new';
+    const item = el('select', 'input');
+    item.id = 'srTargetItem';
+    const general = el('option', '', 'هدف عام للقالب');
+    general.value = '';
+    item.appendChild(general);
+    const seen = new Set();
+    for (const mapping of (currentProfile()?.items || [])) {
+      if (!['raw_new', 'raw_reworked'].includes(mapping.role) || seen.has(mapping.item_id)) continue;
+      seen.add(mapping.item_id);
+      const option = el('option', '', mapping.itemName || `صنف ${mapping.item_id}`);
+      option.value = String(mapping.item_id);
+      item.appendChild(option);
+    }
+    item.value = target && target.item_id != null ? String(target.item_id) : '';
     const rate = input({ id: 'srTargetRate', type: 'number', min: '0', max: '100', step: '0.1', value: target ? percentText(target.defect_rate) : '', placeholder: 'مثال: 2.5' });
     const from = input({ id: 'srTargetFrom', type: 'date', value: target ? target.valid_from : state.dateTo || localDate() });
     const to = input({ id: 'srTargetTo', type: 'date', value: target ? target.valid_to || '' : '' });
@@ -994,7 +1100,7 @@
     grid.append(field('حالة الخام', condition), field('نسبة التالف (%)', rate), field('بداية الصلاحية', from));
     body.appendChild(grid);
     const lower = el('div', 'sr-form-grid');
-    lower.append(field('نهاية الصلاحية (اختياري)', to), field('ملاحظة', note));
+    lower.append(field('نطاق الهدف', item), field('نهاية الصلاحية (اختياري)', to), field('ملاحظة', note));
     body.appendChild(lower);
     body.appendChild(el('p', 'sr-form-note', 'النسبة تُحفظ كقيمة بين ٠ و١؛ الشاشة تعرضها كنسبة مئوية. الخام الجديد والمحرز هدفان منفصلان.'));
 
@@ -1011,6 +1117,7 @@
         return SamDB.call('smartTargetSave', {
           id: target ? target.id : null,
           profile_id: state.profileId,
+          item_id: item.value ? Number(item.value) : null,
           condition: condition.value,
           defect_rate: percent / 100,
           valid_from: from.value,
@@ -1097,9 +1204,30 @@
     return { ok: false, code: 'pending', message };
   }
 
+  function reportFilters() {
+    const allocation = {};
+    for (const key of ['preNew', 'preReworked', 'postNew', 'postReworked']) {
+      const raw = state.defectAllocation[key];
+      allocation[key] = String(raw == null ? '' : raw).trim() === '' ? null : Number(raw);
+    }
+    return {
+      page: state.tab,
+      profileId: state.profileId,
+      dateFrom: state.dateFrom,
+      dateTo: state.dateTo,
+      warehouseIds: state.warehouseIds.slice(),
+      partyIds: state.partyIds.slice(),
+      itemIds: state.itemIds.slice(),
+      closed: state.closed,
+      allowCurrentPriceFallback: state.allowCurrentPriceFallback,
+      horizonDays: state.horizonDays,
+      defectAllocation: allocation
+    };
+  }
+
   function run() {
     state.result = null;
-    return pending('run');
+    return { ...pending('run'), filters: reportFilters() };
   }
 
   function print() {
@@ -1126,6 +1254,7 @@
     ui.output = document.getElementById('srOutput');
     ui.manager = document.getElementById('srProfileManager');
     ui.inputsToggle = document.getElementById('srInputsToggle');
+    ui.inputsReopen = document.getElementById('srInputsReopen');
     if (!ui.tabs || !ui.inputBody || !ui.output || !ui.manager) return;
     wired = true;
 
@@ -1138,6 +1267,7 @@
       if (button) selectTab(button.dataset.srTab);
     });
     if (ui.inputsToggle) ui.inputsToggle.addEventListener('click', toggleInputs);
+    if (ui.inputsReopen) ui.inputsReopen.addEventListener('click', toggleInputs);
 
     const actions = {
       btnSmartRun: run,
