@@ -114,7 +114,16 @@ const API = {
 
   /* V4 — the ready-made report catalogue and the dispatcher behind it */
   REPORTS: () => d.REPORTS,
-  runReport: (filters) => d.runReport(filters || {})
+  runReport: (filters) => d.runReport(filters || {}),
+
+  smartReferences: () => d.smartReferences(),
+  smartProfilesList: () => d.smartProfilesList(),
+  smartProfileSave: (p) => d.smartProfileSave(p),
+  smartPricesList: (id) => d.smartPricesList(id),
+  smartPriceSave: (p) => d.smartPriceSave(p),
+  smartTargetsList: (id) => d.smartTargetsList(id),
+  smartTargetSave: (p) => d.smartTargetSave(p),
+  smartReportRun: (f) => d.smartReportRun(f)
 };
 
 /** [screen, action] required per operation; a function gets the call arguments */
@@ -195,7 +204,15 @@ const PERMS = {
   customerRawArchive: ['transactions', 'view'],
   DOC_REPORT_KINDS: ['reports', 'view'],
   REPORTS: ['reports', 'view'],
-  runReport: ['reports', 'view']
+  runReport: ['reports', 'view'],
+  smartReferences: ['reports', 'view'],
+  smartProfilesList: ['reports', 'view'],
+  smartProfileSave: ['settings', 'manage'],
+  smartPricesList: ['reports', 'view'],
+  smartPriceSave: ['settings', 'manage'],
+  smartTargetsList: ['reports', 'view'],
+  smartTargetSave: ['settings', 'manage'],
+  smartReportRun: ['reports', 'view']
 };
 
 module.exports = function registerDbIpc() {

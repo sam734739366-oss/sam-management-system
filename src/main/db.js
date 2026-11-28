@@ -803,6 +803,7 @@ function init(userDataDir) {
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
   migrate();
+  require('./smart-reports').initSmart(db);
 
   const version = Number(db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()?.value || 0);
   if (version < 1) {
@@ -4471,6 +4472,14 @@ module.exports = {
   DOC_REPORT_KINDS,
   REPORTS,
   runReport,
+  smartReferences: (f) => require('./smart-reports').smartReferences(f || {}),
+  smartProfilesList: () => require('./smart-reports').listSmartProfiles(),
+  smartProfileSave: (p) => require('./smart-reports').saveSmartProfile(p || {}),
+  smartPricesList: (id) => require('./smart-reports').listSmartPrices(id),
+  smartPriceSave: (p) => require('./smart-reports').saveSmartPrice(p || {}),
+  smartTargetsList: (id) => require('./smart-reports').listSmartTargets(id),
+  smartTargetSave: (p) => require('./smart-reports').saveSmartTarget(p || {}),
+  smartReportRun: (f) => require('./smart-reports').runSmartReport(f || {}),
   productionGapReport,
   ALL_SCREENS,
   ALL_PERMS,
