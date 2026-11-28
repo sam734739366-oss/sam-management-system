@@ -8,6 +8,7 @@
 
 const path = require('path');
 const fs = require('fs');
+const { randomUUID } = require('crypto');
 const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -142,7 +143,16 @@ module.exports = function registerIpc(getWindow) {
         landscape: !!opts.landscape,
         marginType: 'none'
       });
-      fs.writeFileSync(filePath, data);
+      /* Never overwrite the chosen PDF directly: a failed disk write or
+         replace must leave the customer's existing file intact. */
+      const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        fs.writeFileSync(tmp, data);
+        fs.renameSync(tmp, filePath);
+      } catch (err) {
+        try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (cleanupError) { /* best effort */ }
+        throw err;
+      }
       return { ok: true, path: filePath };
     } catch (err) {
       return { ok: false, error: friendlyPrintError((err && err.message) || String(err)) };

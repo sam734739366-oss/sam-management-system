@@ -23,6 +23,7 @@
  */
 
 const fs = require('fs');
+const { randomUUID } = require('crypto');
 
 const BRAND = '2563EB';
 const BRAND_DARK = '1D4ED8';
@@ -35,6 +36,8 @@ const ROW_HEIGHT = 19;
 /** what Excel accepts as a sheet name */
 const MAX_SHEET_NAME = 31;
 const ILLEGAL_SHEET_CHARS = /[\\/?*:\[\]]/g;
+/** Excel cannot represent rows below this one-based limit */
+const MAX_EXCEL_ROWS = 1048576;
 /** from this many columns on the sheet is wide (landscape) */
 const WIDE_COLUMNS = 8;
 /** ... and the same when the columns are wide enough */
@@ -71,6 +74,47 @@ function safeSheetName(name, fallback = 'التقرير') {
   if (!s) s = fallback;
   if (s.length > MAX_SHEET_NAME) s = s.slice(0, MAX_SHEET_NAME).trim();
   return s || fallback;
+}
+
+/** Allocate a tab name after sanitation, because Excel treats names as
+ * case-insensitive and two report sections can collapse to the same title. */
+function uniqueSheetName(wb, name) {
+  const base = safeSheetName(name);
+  const used = new Set(wb.worksheets.map((sheet) => sheet.name.toLowerCase()));
+  if (!used.has(base.toLowerCase())) return base;
+  for (let number = 2; ; number += 1) {
+    const suffix = ` ${number}`;
+    const stem = base.slice(0, MAX_SHEET_NAME - suffix.length).trimEnd();
+    const candidate = `${stem}${suffix}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
+/** Multi-sheet input is explicit: reject malformed sections instead of
+ * silently turning them into an empty worksheet. Legacy flat input keeps its
+ * historical optional-field behaviour in writeSheet. */
+function validateSheets(sheets) {
+  if (!Array.isArray(sheets) || sheets.length === 0) {
+    throw new Error('يجب تحديد ورقة عمل واحدة على الأقل لتصدير Excel');
+  }
+  for (let index = 0; index < sheets.length; index += 1) {
+    const sheet = sheets[index];
+    const invalid = () => new Error(`مواصفات ورقة العمل ${index + 1} غير صالحة`);
+    if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) throw invalid();
+    if (!Array.isArray(sheet.columns) || !Array.isArray(sheet.rows)) throw invalid();
+    if (sheet.meta !== undefined && !Array.isArray(sheet.meta)) throw invalid();
+    if (sheet.totals !== undefined && !Array.isArray(sheet.totals)) throw invalid();
+    if (sheet.columns.some((column) => (
+      !column || typeof column !== 'object' || Array.isArray(column)
+      || typeof column.key !== 'string' || !column.key
+    ))) throw invalid();
+    if (sheet.rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) throw invalid();
+    if (sheet.meta && sheet.meta.some((pair) => !Array.isArray(pair) || pair.length < 2)) throw invalid();
+    if (sheet.totals && sheet.totals.some((total) => (
+      !total || typeof total !== 'object' || Array.isArray(total)
+      || typeof total.key !== 'string' || !total.key
+    ))) throw invalid();
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -155,17 +199,13 @@ function linesNeeded(text, width) {
  * @param {Array<{key:string,value:number|string,label?:string}>} [spec.totals]
  * @param {boolean} [spec.landscape]    force the orientation (default: a wide report is landscape)
  */
-async function writeWorkbook(spec) {
-  const ExcelJS = loadExcelJS();
+async function writeSheet(wb, spec) {
   const s = (spec && typeof spec === 'object') ? spec : {};
   const columns = Array.isArray(s.columns) ? s.columns : [];
   const rows = Array.isArray(s.rows) ? s.rows : [];
   const meta = Array.isArray(s.meta) ? s.meta : [];
   const totals = Array.isArray(s.totals) ? s.totals : [];
-  const target = String(s.filePath || '').trim();
-  if (!target) throw new Error('لم يُحدَّد مسار حفظ ملف Excel');
-
-  const sheetName = safeSheetName(s.sheetName, 'التقرير');
+  const sheetName = uniqueSheetName(wb, s.sheetName);
 
   /* ---- the layout is known before the sheet is created ---- */
   const hasTitle = !!s.title;
@@ -173,6 +213,16 @@ async function writeWorkbook(spec) {
   const brandRows = (hasTitle ? 1 : 0) + (hasSubtitle ? 1 : 0) + meta.length;
   /* the brand block, then one empty line, then the header */
   const headerRow = 1 + brandRows + (brandRows ? 1 : 0);
+
+  /* Count every generated Excel row, including the title/meta/header block,
+     the no-data message, and a separate totals caption when one is needed. */
+  const summed = new Set(totals.map((total) => total && total.key));
+  const captionCol = columns.findIndex((column) => !summed.has(column.key));
+  const totalRows = rows.length && totals.length ? (captionCol < 0 ? 2 : 1) : 0;
+  const outputRows = headerRow + rows.length + (rows.length ? totalRows : 1);
+  if (outputRows > MAX_EXCEL_ROWS) {
+    throw new Error(`يتجاوز عدد صفوف ورقة العمل الحد الأقصى لـ Excel (${MAX_EXCEL_ROWS} صف)`);
+  }
 
   /* ---- the widths, so the page can be prepared for them ---- */
   const widths = columns.map((col) => {
@@ -185,11 +235,6 @@ async function writeWorkbook(spec) {
   const wide = columns.length >= WIDE_COLUMNS || totalWidth > WIDE_WIDTH;
   const landscape = (s.landscape === undefined || s.landscape === null) ? wide : !!s.landscape;
   const onePage = totalWidth <= ONE_PAGE_WIDTH && !wide;
-
-  const wb = new ExcelJS.Workbook();
-  wb.creator = 'SAM Management System';
-  wb.company = 'SAM 775158678';
-  wb.created = new Date();
 
   const ws = wb.addWorksheet(sheetName, {
     /* the header row stays on the screen while the report scrolls */
@@ -307,10 +352,8 @@ async function writeWorkbook(spec) {
 
   /* ---- totals: only the columns the report actually shows ---- */
   if (totals.length && rows.length) {
-    const summed = new Set(totals.map((t) => t && t.key));
     /* the caption goes to the first column that does not carry a total,
        so it is never pushed out by the numbers */
-    let captionCol = columns.findIndex((c) => !summed.has(c.key));
     const caption = (totals.find((t) => t && t.label) || {}).label || 'الإجمالي';
     if (captionCol < 0) {
       /* every column is summed — the caption gets its own line above */
@@ -370,9 +413,33 @@ async function writeWorkbook(spec) {
     };
   }
 
-  /* ---- write it — through a temporary name, so a half-written workbook
-         is never left where the customer expects his file ---- */
-  const tmp = `${target}.part.tmp`;
+  return { name: sheetName, rows: rows.length, columns: columns.length };
+}
+
+/**
+ * Write a legacy flat sheet or an explicit non-empty `sheets` array. Worksheet
+ * painting happens in memory; the workbook is written once through a unique
+ * sibling temporary file and replaces the target only after a complete write.
+ */
+async function writeWorkbook(spec) {
+  const ExcelJS = loadExcelJS();
+  const s = (spec && typeof spec === 'object') ? spec : {};
+  const target = String(s.filePath || '').trim();
+  if (!target) throw new Error('لم يُحدَّد مسار حفظ ملف Excel');
+
+  const multiSheet = Object.prototype.hasOwnProperty.call(s, 'sheets');
+  const parts = multiSheet ? s.sheets : [s];
+  if (multiSheet) validateSheets(parts);
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'SAM Management System';
+  wb.company = 'SAM 775158678';
+  wb.created = new Date();
+
+  const sheets = [];
+  for (const part of parts) sheets.push(await writeSheet(wb, part));
+
+  const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
   try {
     await wb.xlsx.writeFile(tmp);
     fs.renameSync(tmp, target);
@@ -382,7 +449,19 @@ async function writeWorkbook(spec) {
     const reason = String((err && err.message) || err).split(tmp).join(target);
     throw new Error(`تعذّر حفظ ملف Excel: ${reason}`);
   }
-  return { path: target, size: fs.statSync(target).size, rows: rows.length, columns: columns.length };
+
+  const size = fs.statSync(target).size;
+  if (!multiSheet) {
+    return { path: target, size, rows: sheets[0].rows, columns: sheets[0].columns };
+  }
+  return {
+    path: target,
+    size,
+    rows: sheets.reduce((sum, sheet) => sum + sheet.rows, 0),
+    columns: sheets.reduce((max, sheet) => Math.max(max, sheet.columns), 0),
+    sheetCount: sheets.length,
+    sheets
+  };
 }
 
 module.exports = { writeWorkbook, safeSheetName, toNumber };
