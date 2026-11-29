@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS smart_periods (
   date_to TEXT NOT NULL,
   is_closed INTEGER NOT NULL DEFAULT 0,
   mapping_json TEXT,
+  allocation_json TEXT,
   note TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
@@ -69,6 +70,16 @@ const PROFILE_ROLES = new Set([
   'raw_new', 'raw_reworked', 'raw_return', 'good', 'defect_pre', 'defect_post', 'ready_made', 'excluded'
 ]);
 const SOURCE_KINDS = new Set(['prod_issue', 'prod_receipt', 'sale', 'sale_return']);
+const ROLE_SOURCES = {
+  raw_new: new Set(['prod_issue']),
+  raw_reworked: new Set(['prod_issue']),
+  raw_return: new Set(['prod_issue', 'prod_receipt']),
+  good: new Set(['prod_receipt']),
+  defect_pre: new Set(['prod_receipt']),
+  defect_post: new Set(['prod_receipt']),
+  ready_made: new Set(['sale', 'sale_return']),
+  excluded: SOURCE_KINDS
+};
 const PRICE_ROLES = new Set(['raw_new_cost', 'raw_reworked_cost', 'good_sale_price', 'ready_cost', 'ready_sale_price']);
 const TARGET_CONDITIONS = new Set(['new', 'reworked']);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -91,6 +102,7 @@ function initSmart(dbHandle) {
   }
   dbHandle.exec(SMART_SCHEMA);
   ensureSmartColumn(dbHandle, 'smart_periods', 'mapping_json', 'TEXT');
+  ensureSmartColumn(dbHandle, 'smart_periods', 'allocation_json', 'TEXT');
   ensureSmartColumn(dbHandle, 'smart_targets', 'item_id', 'INTEGER REFERENCES items(id) ON DELETE RESTRICT');
   db = dbHandle;
 }
@@ -181,12 +193,14 @@ function rolesConflict(left, right) {
 function validateProfileItems(items) {
   const seen = new Set();
   const rolesByItem = new Map();
+  const rolesByItemSource = new Map();
   const normalized = [];
   for (const mapping of items) {
     const role = text(mapping && mapping.role);
     const sourceKind = text(mapping && mapping.source_kind);
     if (!PROFILE_ROLES.has(role)) throw new Error('دور الصنف في القالب غير صالح');
     if (!SOURCE_KINDS.has(sourceKind)) throw new Error('نوع مستند الربط غير صالح');
+    if (!ROLE_SOURCES[role].has(sourceKind)) throw new Error('نوع مستند الربط غير متوافق مع دور الصنف');
     const itemId = positiveId(mapping && mapping.item_id, 'الصنف');
     const item = db.prepare('SELECT id FROM items WHERE id=?').get(itemId);
     if (!item) throw new Error('الصنف المرتبط بالقالب غير موجود');
@@ -197,6 +211,14 @@ function validateProfileItems(items) {
     }
     itemRoles.add(role);
     rolesByItem.set(itemId, itemRoles);
+
+    const sourceKey = JSON.stringify([itemId, sourceKind]);
+    const sourceRoles = rolesByItemSource.get(sourceKey) || new Set();
+    if (sourceRoles.size && !sourceRoles.has(role)) {
+      throw new Error('لا يمكن ربط الصنف نفسه ونوع المستند نفسه بأدوار مختلفة داخل القالب.');
+    }
+    sourceRoles.add(role);
+    rolesByItemSource.set(sourceKey, sourceRoles);
 
     const key = JSON.stringify([role, itemId, sourceKind]);
     if (seen.has(key)) continue;
@@ -372,11 +394,21 @@ function localToday() {
 }
 
 function productionDates(input) {
-  const today = localToday();
-  const dateTo = calendarDate(input.dateTo, 'تاريخ نهاية التقرير') || today;
-  const dateFrom = calendarDate(input.dateFrom, 'تاريخ بداية التقرير') || `${dateTo.slice(0, 7)}-01`;
-  if (dateFrom > dateTo) throw new Error('تاريخ بداية التقرير لا يمكن أن يسبق تاريخ نهايته');
+  const dateFrom = calendarDate(input.dateFrom, 'تاريخ بداية التقرير');
+  const dateTo = calendarDate(input.dateTo, 'تاريخ نهاية التقرير');
+  if (dateFrom && dateTo && dateFrom > dateTo) throw new Error('تاريخ بداية التقرير لا يمكن أن يسبق تاريخ نهايته');
   return { dateFrom, dateTo };
+}
+
+function periodSubtitle(dateFrom, dateTo) {
+  if (!dateFrom && !dateTo) return 'كل الفترات';
+  if (!dateFrom) return `حتى ${dateTo}`;
+  if (!dateTo) return `من ${dateFrom}`;
+  return `${dateFrom} — ${dateTo}`;
+}
+
+function reportCurrency(value) {
+  return optionalText(value) || 'ريال يمني';
 }
 
 function productionWarehouses(value) {
@@ -443,6 +475,17 @@ function productionMappingTable(profile) {
   return { resolved, roles, ignoredItems, invalid, ambiguous, complete };
 }
 
+function otherProfileProductionKeys(profileId) {
+  const rows = db.prepare(
+    `SELECT DISTINCT m.item_id,m.source_kind
+       FROM smart_profile_items m
+       JOIN smart_profiles p ON p.id=m.profile_id
+      WHERE p.active=1 AND p.id<>? AND m.active=1
+        AND m.role IN ('raw_new','raw_reworked','raw_return','good','defect_pre','defect_post','ready_made','excluded')`
+  ).all(profileId);
+  return new Set(rows.map((row) => `${row.item_id}|${row.source_kind}`));
+}
+
 function productionLines(profile, dateFrom, dateTo, warehouseIds) {
   const where = [
     "d.kind IN ('prod_issue','prod_receipt')",
@@ -450,11 +493,17 @@ function productionLines(profile, dateFrom, dateTo, warehouseIds) {
     `NOT EXISTS (
       SELECT 1 FROM stock_moves m
       WHERE m.doc_id=d.id AND m.doc_type=d.kind AND m.is_customer=1
-    )`,
-    'd.doc_date>=?',
-    'd.doc_date<=?'
+    )`
   ];
-  const params = [dateFrom, dateTo];
+  const params = [];
+  if (dateFrom) {
+    where.push('d.doc_date>=?');
+    params.push(dateFrom);
+  }
+  if (dateTo) {
+    where.push('d.doc_date<=?');
+    params.push(dateTo);
+  }
   if (warehouseIds.length) {
     where.push(`l.warehouse_id IN (${warehouseIds.map(() => '?').join(',')})`);
     params.push(...warehouseIds);
@@ -472,16 +521,20 @@ function productionLines(profile, dateFrom, dateTo, warehouseIds) {
 }
 
 function productionPrice(profileId, role, dateTo, allowFallback) {
+  const atDate = dateTo || localToday();
   const valid = db.prepare(
     `SELECT amount FROM smart_prices
      WHERE profile_id=? AND role=? AND valid_from<=? AND (valid_to IS NULL OR valid_to>=?)
      ORDER BY valid_from DESC,id DESC LIMIT 1`
-  ).get(profileId, role, dateTo, dateTo);
-  if (valid) return { amount: Number(valid.amount), estimated: false };
+  ).get(profileId, role, atDate, atDate);
+  if (valid) return { amount: Number(valid.amount), estimated: !dateTo };
   if (!allowFallback) return null;
+  const today = localToday();
   const current = db.prepare(
-    'SELECT amount FROM smart_prices WHERE profile_id=? AND role=? ORDER BY valid_from DESC,id DESC LIMIT 1'
-  ).get(profileId, role);
+    `SELECT amount FROM smart_prices
+     WHERE profile_id=? AND role=? AND valid_from<=? AND (valid_to IS NULL OR valid_to>=?)
+     ORDER BY valid_from DESC,id DESC LIMIT 1`
+  ).get(profileId, role, today, today);
   return current ? { amount: Number(current.amount), estimated: true } : null;
 }
 
@@ -523,22 +576,30 @@ function productionLedgerQuality(lines) {
 }
 
 function normalizeDefectAllocation(value, quantities) {
-  if (!value || typeof value !== 'object') return null;
+  if (value == null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('بيانات توزيع التالف غير صالحة.');
   const keys = ['preNew', 'preReworked', 'postNew', 'postReworked'];
-  if (!keys.every((key) => Object.prototype.hasOwnProperty.call(value, key))) return null;
+  const filled = (key) => value[key] != null && String(value[key]).trim() !== '';
+  if (!keys.some(filled)) return null;
+  if (!keys.every(filled)) throw new Error('أدخل كميات توزيع التالف الأربع كاملة.');
   const numbers = {};
   for (const key of keys) {
     const number = Number(value[key]);
-    if (!Number.isFinite(number) || number < 0) return null;
+    if (!Number.isFinite(number) || number < 0) throw new Error('كميات توزيع التالف يجب أن تكون أرقاماً غير سالبة.');
     numbers[key] = number;
   }
-  if (numbers.preNew + numbers.preReworked !== quantities.defectPre) return null;
-  if (numbers.postNew + numbers.postReworked !== quantities.defectPost) return null;
+  if (numbers.preNew + numbers.preReworked !== quantities.defectPre) {
+    throw new Error(`مجموع تالف قبل الإنتاج يجب أن يساوي ${quantities.defectPre}.`);
+  }
+  if (numbers.postNew + numbers.postReworked !== quantities.defectPost) {
+    throw new Error(`مجموع تالف بعد الإنتاج يجب أن يساوي ${quantities.defectPost}.`);
+  }
   return numbers;
 }
 
 function calculateProduction(profile, dateFrom, dateTo, warehouseIds, closed, allowFallback, includeCosts = true, defectAllocation = null) {
   const mapping = productionMappingTable(profile);
+  const otherProfileKeys = otherProfileProductionKeys(profile.id);
   const lines = productionLines(profile, dateFrom, dateTo, warehouseIds);
   const quantities = { issuedNew: 0, issuedReworked: 0, good: 0, defectPre: 0, defectPost: 0, rawReturn: 0 };
   const documents = new Map();
@@ -548,12 +609,13 @@ function calculateProduction(profile, dateFrom, dateTo, warehouseIds, closed, al
     const key = `${line.item_id}|${line.kind}`;
     const matched = mapping.resolved.get(key);
     const intentionallyIgnored = !matched && mapping.ignoredItems.has(line.item_id);
+    const belongsToOtherProfile = !matched && !intentionallyIgnored && otherProfileKeys.has(key);
     const doc = documents.get(line.id) || { lines: 0, matched: 0, unmapped: 0 };
     doc.lines += 1;
     documents.set(line.id, doc);
     if (matched) doc.matched += 1;
-    else if (!intentionallyIgnored) doc.unmapped += 1;
-    if (!matched || intentionallyIgnored) continue;
+    else if (!intentionallyIgnored && !belongsToOtherProfile) doc.unmapped += 1;
+    if (!matched || intentionallyIgnored || belongsToOtherProfile) continue;
     const pieces = Number(line.pieces);
     if (!Number.isFinite(pieces)) continue;
     if (matched.role === 'raw_new') quantities.issuedNew += pieces;
@@ -577,7 +639,7 @@ function calculateProduction(profile, dateFrom, dateTo, warehouseIds, closed, al
 
   const relevantMappings = [...mapping.resolved.values()];
   const units = productionUnitInfo(relevantMappings);
-  const mappingComplete = mapping.complete && unmappedLines === 0;
+  const mappingComplete = mapping.complete && unmappedLines === 0 && unmappedDocuments === 0;
   const canReconcile = mappingComplete && units.compatible;
   const issued = quantities.issuedNew + quantities.issuedReworked;
   const accounted = canReconcile ? quantities.good + quantities.defectPre + quantities.defectPost + quantities.rawReturn : null;
@@ -628,6 +690,12 @@ function calculateProduction(profile, dateFrom, dateTo, warehouseIds, closed, al
   const issuedConditions = activeConditions.filter((condition) =>
     (condition === 'new' ? quantities.issuedNew : quantities.issuedReworked) > 0);
   const allocation = normalizeDefectAllocation(defectAllocation, quantities);
+  const allocationSnapshot = allocation || (issuedConditions.length === 1 ? {
+    preNew: issuedConditions[0] === 'new' ? quantities.defectPre : 0,
+    preReworked: issuedConditions[0] === 'reworked' ? quantities.defectPre : 0,
+    postNew: issuedConditions[0] === 'new' ? quantities.defectPost : 0,
+    postReworked: issuedConditions[0] === 'reworked' ? quantities.defectPost : 0
+  } : null);
   const baseRow = (condition, rowIssued) => {
     const cost = condition === 'combined'
       ? combinedCost
@@ -712,6 +780,7 @@ function calculateProduction(profile, dateFrom, dateTo, warehouseIds, closed, al
     mapping,
     mappingComplete,
     quantities,
+    allocation: allocationSnapshot,
     unmappedLines,
     unmappedDocuments,
     ledger,
@@ -731,6 +800,7 @@ function quantile(sorted, position) {
 function productionBaseline(samples, condition) {
   const eligible = samples.filter((sample) => {
     if (condition === 'combined') return sample.combined.defectRate !== null;
+    if (!sample.allocation) return false;
     const row = sample.conditions.find((entry) => entry.condition === condition);
     return !!row && row.issued > 0 && row.defectRate !== null;
   });
@@ -745,23 +815,46 @@ function productionBaseline(samples, condition) {
   return { median: quantile(rates, 0.5), p75: quantile(rates, 0.75), periods: eligible.length, issued };
 }
 
-function historicalProductionSamples(profile, dateFrom, warehouseIds) {
+function historicalProductionSamples(profile, dateFrom, dateTo, warehouseIds) {
+  const where = [
+    'profile_id=?', 'is_closed=1', "mapping_json IS NOT NULL AND TRIM(mapping_json)<>''"
+  ];
+  const params = [profile.id];
+  if (dateFrom) {
+    where.push('date_to<?');
+    params.push(dateFrom);
+  }
+  if (dateTo) {
+    where.push('date_to<=?');
+    params.push(dateTo);
+  }
   const periods = db.prepare(
-    `SELECT date_from,date_to,mapping_json FROM smart_periods
-     WHERE profile_id=? AND is_closed=1 AND date_to<? AND mapping_json IS NOT NULL AND TRIM(mapping_json)<>''
+    `SELECT date_from,date_to,mapping_json,allocation_json FROM smart_periods
+     WHERE ${where.join(' AND ')}
      ORDER BY date_to,date_from,id`
-  ).all(profile.id, dateFrom);
+  ).all(...params);
   const samples = [];
   for (const period of periods) {
     let snapshot = null;
+    let allocation = null;
     try { snapshot = JSON.parse(period.mapping_json); } catch (e) { snapshot = null; }
+    try { allocation = period.allocation_json ? JSON.parse(period.allocation_json) : null; } catch (e) { allocation = null; }
     if (!Array.isArray(snapshot) || !snapshot.length) continue;
     const snapshotProfile = { ...profile, items: snapshot };
-    const calculation = calculateProduction(
-      snapshotProfile, period.date_from, period.date_to, warehouseIds, true, false, false
-    );
+    let calculation;
+    try {
+      calculation = calculateProduction(
+        snapshotProfile, period.date_from, period.date_to, warehouseIds, true, false, false, allocation
+      );
+    } catch (error) {
+      if (/توزيع التالف/.test(String(error && error.message || error))) continue;
+      throw error;
+    }
     if (!calculation.mappingComplete || !calculation.units.compatible || calculation.combined.defectRate === null) continue;
-    samples.push({ combined: calculation.combined, conditions: calculation.conditions });
+    samples.push({
+      combined: calculation.combined, conditions: calculation.conditions,
+      allocation: period.allocation_json ? allocation : null
+    });
   }
   return samples;
 }
@@ -795,7 +888,7 @@ function productionDefectStatus(actual, target, baseline) {
   return target !== null ? 'target_only' : 'no_data';
 }
 
-function productionSummary(row, closed) {
+function productionSummary(row, closed, currency) {
   const rateTone = row.defectRate == null ? 'warn' : row.defectRate === 0 ? 'ok' : 'warn';
   const differenceTone = row.difference == null ? 'warn' : row.difference === 0 ? 'ok' : closed ? 'bad' : 'warn';
   return [
@@ -804,13 +897,13 @@ function productionSummary(row, closed) {
     { key: 'difference', label: closed ? 'الفرق غير المفسّر' : 'الخام قيد التشغيل', value: row.difference, unit: row.unit, tone: differenceTone },
     { key: 'good', label: 'الإنتاج السليم', value: row.good, unit: row.unit, tone: 'ok' },
     { key: 'defect_rate', label: 'نسبة التالف', value: row.defectRate, unit: 'نسبة', tone: rateTone },
-    { key: 'raw_cost', label: 'تكلفة الخام', value: row.rawCost, unit: 'ريال', tone: row.rawCost == null ? 'warn' : 'info' },
-    { key: 'production_value', label: 'قيمة الإنتاج', value: row.productionValue, unit: 'ريال', tone: row.productionValue == null ? 'warn' : 'info' },
-    { key: 'margin', label: 'هامش الإنتاج التقديري', value: row.margin, unit: 'ريال', tone: row.margin == null ? 'warn' : row.margin < 0 ? 'bad' : 'ok' }
+    { key: 'raw_cost', label: 'تكلفة الخام', value: row.rawCost, unit: currency, tone: row.rawCost == null ? 'warn' : 'info' },
+    { key: 'production_value', label: 'قيمة الإنتاج', value: row.productionValue, unit: currency, tone: row.productionValue == null ? 'warn' : 'info' },
+    { key: 'margin', label: 'هامش الإنتاج التقديري', value: row.margin, unit: currency, tone: row.margin == null ? 'warn' : row.margin < 0 ? 'bad' : 'ok' }
   ];
 }
 
-function productionCharts(calculation) {
+function productionCharts(calculation, conditionRows, compareHistory, compareTargets) {
   const row = calculation.combined;
   const segments = row.accounted == null ? [] : [
     { key: 'good', label: 'سليم', value: row.good, color: PRODUCTION_COLORS.good },
@@ -822,13 +915,32 @@ function productionCharts(calculation) {
     segments.push({ key: 'difference', label: 'فرق غير مفسّر / قيد التشغيل', value: row.difference, color: PRODUCTION_COLORS.difference });
   }
   const total = row.accounted == null ? null : row.difference != null && row.difference >= 0 ? row.issued : row.accounted;
-  const conditions = calculation.conditions.filter((entry) => entry.defectRate != null);
+  const conditions = conditionRows.filter((entry) => entry.defectRate != null
+    || (compareTargets && entry.target != null)
+    || (compareHistory && (entry.baselineMedian != null || entry.baselineP75 != null)));
+  const series = [{
+    key: 'defect_rate', label: 'نسبة التالف', color: PRODUCTION_COLORS.defectPre,
+    values: conditions.map((entry) => entry.defectRate)
+  }];
+  if (compareTargets && conditions.some((entry) => entry.target != null)) series.push({
+    key: 'target', label: 'الهدف اليدوي', color: '#1d4ed8', values: conditions.map((entry) => entry.target)
+  });
+  if (compareHistory && conditions.some((entry) => entry.baselineMedian != null || entry.baselineP75 != null)) {
+    series.push({
+      key: 'baseline_median', label: 'الوسيط التاريخي', color: '#0891b2',
+      values: conditions.map((entry) => entry.baselineMedian)
+    });
+    series.push({
+      key: 'baseline_p75', label: 'P75 التاريخي', color: '#7c3aed',
+      values: conditions.map((entry) => entry.baselineP75)
+    });
+  }
   return [
     { type: 'stack', key: 'production_reconciliation', title: 'مطابقة الخام والمخرجات', total, segments },
     {
       type: 'bars', key: 'defects_by_condition', title: 'مقارنة التالف: جديد ومحرز',
       labels: conditions.map((entry) => entry.condition === 'new' ? 'خام جديد' : 'خام محرز'),
-      series: [{ key: 'defect_rate', label: 'نسبة التالف', color: PRODUCTION_COLORS.defectPre, values: conditions.map((entry) => entry.defectRate) }]
+      series
     }
   ];
 }
@@ -854,6 +966,7 @@ function salesFilters(payload) {
   return {
     dateFrom,
     dateTo,
+    currency: reportCurrency(payload.currency),
     warehouseIds: productionWarehouses(payload.warehouseIds),
     partyIds: salesIdList(payload.partyIds, 'معرّفات العملاء'),
     itemIds: salesIdList(payload.itemIds, 'معرّفات الأصناف'),
@@ -891,11 +1004,17 @@ function salesDocumentLines(filters) {
     `NOT EXISTS (
       SELECT 1 FROM stock_moves m
       WHERE m.doc_id=d.id AND m.doc_type=d.kind AND m.is_customer=1
-    )`,
-    'd.doc_date>=?',
-    'd.doc_date<=?'
+    )`
   ];
-  const params = [filters.dateFrom, filters.dateTo];
+  const params = [];
+  if (filters.dateFrom) {
+    where.push('d.doc_date>=?');
+    params.push(filters.dateFrom);
+  }
+  if (filters.dateTo) {
+    where.push('d.doc_date<=?');
+    params.push(filters.dateTo);
+  }
   if (filters.warehouseIds.length) {
     where.push(`l.warehouse_id IN (${filters.warehouseIds.map(() => '?').join(',')})`);
     params.push(...filters.warehouseIds);
@@ -1103,9 +1222,18 @@ function salesValueChart(documents) {
 }
 
 function customerShareChart(customers) {
-  const segments = customers.filter((row) => row.share !== null).map((row) => ({
+  const valued = customers.filter((row) => typeof row.share === 'number' && Number.isFinite(row.share) && row.share > 0)
+    .sort((left, right) => right.share - left.share || left.partyId - right.partyId);
+  const segments = valued.slice(0, 10).map((row) => ({
     key: String(row.partyId), label: row.partyName, value: row.share, color: '#1d4ed8'
   }));
+  if (valued.length > 10) {
+    segments.push({
+      key: 'other_customers', label: 'عملاء آخرون',
+      value: valued.slice(10).reduce((sum, row) => sum + row.share, 0),
+      color: '#94a3b8'
+    });
+  }
   return { type: 'donut', key: 'customer_share', title: 'حصة العملاء من صافي المبيعات', segments };
 }
 
@@ -1143,6 +1271,15 @@ const SALES_PROVENANCE = {
   source: 'documents/doc_lines/stock_moves/items/parties + smart_profiles/smart_profile_items/smart_prices'
 };
 
+function customerConcentration(rows) {
+  const valued = rows.filter((row) => typeof row.netValue === 'number' && Number.isFinite(row.netValue))
+    .sort((left, right) => right.netValue - left.netValue || left.partyId - right.partyId);
+  const total = valued.reduce((sum, row) => sum + row.netValue, 0);
+  if (total <= 0) return { top5: null, top10: null };
+  const share = (count) => valued.slice(0, count).reduce((sum, row) => sum + row.netValue, 0) / total;
+  return { top5: share(5), top10: share(10) };
+}
+
 function runCustomersReport(payload) {
   const filters = salesFilters(payload);
   const aggregation = aggregateSales(filters);
@@ -1151,20 +1288,24 @@ function runCustomersReport(payload) {
   const missingValueDocs = rows.reduce((sum, row) => sum + row.missingValueDocs, 0);
   const possiblyMixedValueDocs = [...aggregation.customers.values()].reduce((sum, row) => sum + row.mixedValueDocs, 0);
   const incompleteCustomers = rows.filter((row) => row.netValue === null).length;
+  const concentration = customerConcentration(rows);
   const activeCustomers = [...aggregation.customers.values()].filter((row) => row.saleDocuments > 0).length;
-  const multiItemCustomers = rows.filter((row) => row.distinctItems > 1).length;
+  const buyerRows = rows.filter((row) => aggregation.customers.get(row.partyId).saleDocuments > 0);
+  const multiItemCustomers = buyerRows.filter((row) => row.distinctItems > 1).length;
   const invoices = rows.reduce((sum, row) => sum + row.invoices, 0);
   return {
     page: 'customers',
     title: 'العملاء والمبيعات',
-    subtitle: `${filters.dateFrom} — ${filters.dateTo}`,
+    subtitle: periodSubtitle(filters.dateFrom, filters.dateTo),
     generatedAt: new Date().toISOString(),
     filters,
     summary: [
-      { key: 'net_value', label: 'صافي قيمة المبيعات', value: customerData.totalNetValue, unit: 'ريال', tone: customerData.totalNetValue === null ? 'warn' : 'info' },
+      { key: 'net_value', label: 'صافي قيمة المبيعات', value: customerData.totalNetValue, unit: filters.currency, tone: customerData.totalNetValue === null ? 'warn' : 'info' },
       { key: 'active_customers', label: 'العملاء المشترون', value: activeCustomers, unit: 'عميل', tone: 'info' },
       { key: 'invoices', label: 'الفواتير والمرتجعات', value: invoices, unit: 'مستند', tone: 'info' },
-      { key: 'multi_item_rate', label: 'نسبة العملاء متعددي الأصناف', value: rows.length ? multiItemCustomers / rows.length : null, unit: 'نسبة', tone: 'info' }
+      { key: 'multi_item_rate', label: 'نسبة العملاء متعددي الأصناف', value: buyerRows.length ? multiItemCustomers / buyerRows.length : null, unit: 'نسبة', tone: 'info' },
+      { key: 'top5_concentration', label: 'تركّز أكبر ٥ عملاء', value: concentration.top5, unit: 'نسبة', tone: 'info' },
+      { key: 'top10_concentration', label: 'تركّز أكبر ١٠ عملاء', value: concentration.top10, unit: 'نسبة', tone: 'info' }
     ],
     rows,
     totals: {
@@ -1175,7 +1316,8 @@ function runCustomersReport(payload) {
       missingValueDocs,
       possiblyMixedValueDocs,
       incompleteCustomers,
-      multiItemCustomers
+      multiItemCustomers,
+      concentration
     },
     charts: [salesValueChart(aggregation.documents), customerShareChart(rows)],
     quality: salesQuality(aggregation),
@@ -1229,19 +1371,60 @@ function inactiveRankingRows(filters, buyerIds) {
   const lastSales = db.prepare(
     `SELECT d.party_id,MAX(d.doc_date) AS last_purchase
      FROM documents d
-     WHERE d.kind='sale' AND d.doc_date<=? AND d.party_id IS NOT NULL AND d.batch_id IS NULL
+     WHERE d.kind='sale' AND d.party_id IS NOT NULL AND d.batch_id IS NULL
        AND NOT EXISTS (
          SELECT 1 FROM stock_moves m
          WHERE m.doc_id=d.id AND m.doc_type=d.kind AND m.is_customer=1
        )
+       ${filters.dateTo ? 'AND d.doc_date<=?' : ''}
      GROUP BY d.party_id`
-  ).all(filters.dateTo);
+  ).all(...(filters.dateTo ? [filters.dateTo] : []));
   const lastByParty = new Map(lastSales.map((row) => [row.party_id, row.last_purchase]));
   return parties.filter((party) => !buyerIds.has(party.id)).map((party) => ({
     section: 'inactive_customers', rank: null, entityType: 'customer', id: party.id, name: party.name, unit: null,
     netQty: null, netValue: null, invoices: 0, distinctItems: 0, share: null,
     lastPurchase: lastByParty.get(party.id) || null, basket: []
   }));
+}
+
+function zeroSaleProducts(filters, aggregation) {
+  const soldIds = new Set([...aggregation.products.values()]
+    .filter((product) => product.grossQty > 0 || product.returnQty > 0).map((product) => product.itemId));
+  const where = ['i.is_active=1'];
+  const params = [];
+  if (filters.itemIds.length) {
+    where.push(`i.id IN (${filters.itemIds.map(() => '?').join(',')})`);
+    params.push(...filters.itemIds);
+  }
+  if (filters.category) {
+    where.push('i.category=?');
+    params.push(filters.category);
+  }
+  where.push(`NOT EXISTS (
+    SELECT 1 FROM smart_profile_items m
+    WHERE m.item_id=i.id AND m.active=1
+      AND m.role IN ('raw_new','raw_reworked','raw_return','defect_pre','defect_post','excluded')
+  )`);
+  const items = db.prepare(
+    `SELECT i.id,i.name,i.base_unit FROM items i
+     WHERE ${where.join(' AND ')} ORDER BY i.name,i.id`
+  ).all(...params);
+  return items.filter((item) => !soldIds.has(item.id)).map((item) => productRankingRow(
+    'zero_sale_products', null,
+    {
+      itemId: item.id, itemName: item.name || '—', unit: text(item.base_unit) || UNDEFINED_UNIT,
+      netQty: 0, invoices: new Set(), lastPurchase: null
+    },
+    0
+  ));
+}
+
+function returnOnlyProducts(aggregation) {
+  return [...aggregation.products.values()]
+    .filter((product) => product.grossQty <= 0 && product.returnQty > 0)
+    .sort((left, right) => left.netQty - right.netQty
+      || left.itemName.localeCompare(right.itemName, 'ar') || left.itemId - right.itemId)
+    .map((product) => productRankingRow('return_only_products', null, product, 0));
 }
 
 function runRankingReport(payload) {
@@ -1261,7 +1444,10 @@ function runRankingReport(payload) {
   const bottomCustomers = [...completeBuyers].reverse().map((row, index) => customerRankingRow('bottom_customers', index + 1, row));
   const topProducts = productsByUnit.flatMap((group) => group.top);
   const bottomProducts = productsByUnit.flatMap((group) => group.bottom);
-  const rows = [...topProducts, ...bottomProducts, ...topCustomers, ...bottomCustomers, ...inactiveCustomers, ...incompleteCustomers];
+  const returnOnly = returnOnlyProducts(aggregation);
+  const zeroSale = zeroSaleProducts(filters, aggregation);
+  const concentration = customerConcentration(completeBuyers);
+  const rows = [...topProducts, ...bottomProducts, ...topCustomers, ...bottomCustomers, ...inactiveCustomers, ...incompleteCustomers, ...returnOnly, ...zeroSale];
   const charts = productsByUnit.map((group) => ({
     type: 'bars', key: `top_products_${group.unit}`, title: `الأكثر مبيعاً — ${group.unit}`,
     labels: group.top.map((row) => row.name),
@@ -1275,17 +1461,22 @@ function runRankingReport(payload) {
   return {
     page: 'ranking',
     title: 'الأكثر والأقل مبيعاً',
-    subtitle: `${filters.dateFrom} — ${filters.dateTo}`,
+    subtitle: periodSubtitle(filters.dateFrom, filters.dateTo),
     generatedAt: new Date().toISOString(),
     filters,
     summary: [
       { key: 'products', label: 'الأصناف المباعة', value: topProducts.length, unit: 'صنف', tone: 'info' },
       { key: 'buyers', label: 'العملاء المشترون', value: buyerIds.size, unit: 'عميل', tone: 'info' },
       { key: 'inactive', label: 'العملاء غير النشطين', value: inactiveCustomers.length, unit: 'عميل', tone: 'neutral' },
-      { key: 'incomplete', label: 'إيرادات العملاء غير المكتملة', value: incompleteCustomers.length, unit: 'عميل', tone: incompleteCustomers.length ? 'warn' : 'ok' }
+      { key: 'incomplete', label: 'إيرادات العملاء غير المكتملة', value: incompleteCustomers.length, unit: 'عميل', tone: incompleteCustomers.length ? 'warn' : 'ok' },
+      { key: 'top5_concentration', label: 'تركّز أكبر ٥ عملاء', value: concentration.top5, unit: 'نسبة', tone: 'info' },
+      { key: 'top10_concentration', label: 'تركّز أكبر ١٠ عملاء', value: concentration.top10, unit: 'نسبة', tone: 'info' }
     ],
     rows,
-    totals: { productsByUnit, topCustomers, bottomCustomers, inactiveCustomers, incompleteCustomers },
+    totals: {
+      productsByUnit, topCustomers, bottomCustomers, inactiveCustomers, incompleteCustomers,
+      returnOnlyProducts: returnOnly, zeroSaleProducts: zeroSale, concentration
+    },
     charts,
     quality: salesQuality(aggregation),
     provenance: SALES_PROVENANCE
@@ -1382,6 +1573,12 @@ function runReadyReport(payload) {
       ? { level: 'warn', code: 'ready_prices_missing', text: 'أسعار أو تكاليف بعض المنتجات الجاهزة غير متاحة؛ الإيراد والتكلفة والربح غير متاحة.' }
       : { level: 'ok', code: 'ready_prices_complete', text: 'أسعار وتكاليف المنتجات الجاهزة المطلوبة متاحة.' }
   ];
+  if (rows.some((row) => row.estimated)) quality.push({
+    level: 'warn', code: 'ready_prices_estimated',
+    text: filters.dateTo
+      ? 'استُخدم سعر حالٍ تقديرياً بموافقة المستخدم لبعض المنتجات الجاهزة.'
+      : 'الفترة مفتوحة أو كل الفترات؛ استُخدم سعر تاريخ اليوم تقديرياً لبعض المنتجات الجاهزة.'
+  });
   if (ready.ambiguous) quality.push({
     level: 'warn', code: 'ready_mapping_ambiguous',
     text: `يوجد ${ready.ambiguous} روابط جاهزة مكررة بين القوالب؛ استُخدم أول قالب نشط دون جمع الكميات.`
@@ -1392,14 +1589,14 @@ function runReadyReport(payload) {
   return {
     page: 'ready',
     title: 'المنتجات الجاهزة',
-    subtitle: `${filters.dateFrom} — ${filters.dateTo}`,
+    subtitle: periodSubtitle(filters.dateFrom, filters.dateTo),
     generatedAt: new Date().toISOString(),
     filters: { ...filters, profileId, allowCurrentPriceFallback: allowFallback },
     summary: [
       { key: 'ready_items', label: 'الأصناف الجاهزة', value: rows.length, unit: 'صنف', tone: 'info' },
       { key: 'net_qty', label: 'صافي الكمية', value: quantity, unit: netQtyByUnit.length === 1 ? netQtyByUnit[0].unit : 'وحدات متعددة', tone: 'info' },
-      { key: 'estimated_revenue', label: 'الإيراد التقديري', value: sum('estimatedRevenue'), unit: 'ريال', tone: pricesComplete ? 'info' : 'warn' },
-      { key: 'estimated_profit', label: 'الربح التقديري', value: sum('estimatedProfit'), unit: 'ريال', tone: pricesComplete ? 'info' : 'warn' }
+      { key: 'estimated_revenue', label: 'الإيراد التقديري', value: sum('estimatedRevenue'), unit: filters.currency, tone: pricesComplete ? 'info' : 'warn' },
+      { key: 'estimated_profit', label: 'الربح التقديري', value: sum('estimatedProfit'), unit: filters.currency, tone: pricesComplete ? 'info' : 'warn' }
     ],
     rows,
     totals: {
@@ -1683,7 +1880,8 @@ function runPlansReport(payload) {
     };
   }) : [];
   const filters = {
-    dateTo, horizonDays, warehouseIds: salesScope.warehouseIds,
+    dateTo, horizonDays, currency: salesScope.currency,
+    warehouseIds: salesScope.warehouseIds,
     partyIds: salesScope.partyIds, itemIds: salesScope.itemIds, category: salesScope.category
   };
   return {
@@ -1734,6 +1932,10 @@ function runProductionReport(input = {}) {
   const warehouseIds = productionWarehouses(payload.warehouseIds);
   const closed = payload.closed == null ? true : payload.closed !== false;
   const allowFallback = payload.allowCurrentPriceFallback === true;
+  const compareHistory = payload.compareHistory !== false;
+  const compareTargets = payload.compareTargets !== false;
+  const currency = reportCurrency(payload.currency);
+  const operationalNote = optionalText(payload.operationalNote ?? payload.note);
   let profileId = optionalId(payload.profileId, 'معرّف القالب');
   if (!profileId) {
     const first = db.prepare('SELECT id FROM smart_profiles WHERE active=1 ORDER BY id LIMIT 1').get();
@@ -1744,14 +1946,15 @@ function runProductionReport(input = {}) {
   if (!profile) throw new Error('قالب التقارير الذكية غير موجود');
 
   const calculation = calculateProduction(profile, dateFrom, dateTo, warehouseIds, closed, allowFallback, true, payload.defectAllocation || null);
-  const samples = historicalProductionSamples(profile, dateFrom, warehouseIds);
+  const samples = compareHistory ? historicalProductionSamples(profile, dateFrom, dateTo, warehouseIds) : [];
   const baselines = new Map();
   for (const condition of ['combined', 'new', 'reworked']) {
-    baselines.set(condition, productionBaseline(samples, condition));
+    baselines.set(condition, compareHistory ? productionBaseline(samples, condition) : null);
   }
   const rows = [calculation.combined, ...calculation.conditions].map((row) => {
     const baseline = baselines.get(row.condition);
-    const target = row.condition === 'combined' ? null : productionTarget(profile.id, row.condition, dateTo);
+    const target = compareTargets && row.condition !== 'combined'
+      ? productionTarget(profile.id, row.condition, dateTo || localToday()) : null;
     return {
       ...row,
       baselineMedian: baseline ? baseline.median : null,
@@ -1776,7 +1979,9 @@ function runProductionReport(input = {}) {
       ? { level: 'ok', code: 'ledger_consistent', text: 'كميات مستندات الإنتاج مطابقة لحركات دفتر المخزون.' }
       : { level: 'bad', code: 'ledger_mismatch', text: `يوجد ${calculation.ledger.mismatches} اختلافات بين مستندات الإنتاج ودفتر المخزون؛ راجع البيانات قبل الحكم.` },
     calculation.combined.estimated
-      ? { level: 'warn', code: 'prices_estimated', text: 'استُخدم سعر حالٍ تقديرياً بموافقة المستخدم.' }
+      ? { level: 'warn', code: 'prices_estimated', text: dateTo
+        ? 'استُخدم سعر حالٍ تقديرياً بموافقة المستخدم.'
+        : 'الفترة مفتوحة أو كل الفترات؛ استُخدم سعر تاريخ اليوم تقديرياً وقد يختلف عن أسعار أيام المستندات.' }
       : calculation.pricesMissing
         ? { level: 'warn', code: 'prices_missing', text: 'أسعار مطلوبة غير صالحة عند تاريخ نهاية الفترة؛ التكلفة والهامش غير متاحين.' }
         : { level: 'ok', code: 'prices_complete', text: 'الأسعار المطلوبة صالحة عند تاريخ نهاية الفترة.' }
@@ -1796,27 +2001,37 @@ function runProductionReport(input = {}) {
       text: `توجد ${calculation.unmappedLines} سطور أو ${calculation.unmappedDocuments} مستندات إنتاج غير مصنفة في القالب.`
     });
   }
-  if (calculation.conditions.some((row) => !baselines.get(row.condition))) {
-    quality.push({ level: 'warn', code: 'baseline_insufficient', text: 'لا يوجد خط أساس كافٍ؛ قارن بالهدف فقط عند توفره.' });
+  if (compareHistory && calculation.conditions.some((row) => !baselines.get(row.condition))) {
+    quality.push({ level: 'warn', code: 'baseline_insufficient', text: compareTargets
+      ? 'لا يوجد خط أساس كافٍ؛ قارن بالهدف فقط عند توفره.'
+      : 'لا يوجد خط أساس كافٍ؛ مقارنة السجل التاريخي غير متاحة.' });
   }
 
   const mappingSnapshot = JSON.stringify(profile.items.map((item) => ({
     role: item.role, item_id: item.item_id, source_kind: item.source_kind, baseUnit: item.baseUnit || ''
   })));
-  db.prepare(
-    `INSERT INTO smart_periods(profile_id,date_from,date_to,is_closed,mapping_json) VALUES(?,?,?,?,?)
-     ON CONFLICT(profile_id,date_from,date_to) DO UPDATE SET
-       is_closed=excluded.is_closed,mapping_json=excluded.mapping_json,updated_at=datetime('now','localtime')`
-  ).run(profile.id, dateFrom, dateTo, closed ? 1 : 0, mappingSnapshot);
+  const allocationSnapshot = calculation.allocation ? JSON.stringify(calculation.allocation) : null;
+  if (dateFrom && dateTo) {
+    db.prepare(
+      `INSERT INTO smart_periods(profile_id,date_from,date_to,is_closed,mapping_json,allocation_json,note)
+       VALUES(?,?,?,?,?,?,?)
+       ON CONFLICT(profile_id,date_from,date_to) DO UPDATE SET
+         is_closed=excluded.is_closed,note=excluded.note,updated_at=datetime('now','localtime')`
+    ).run(profile.id, dateFrom, dateTo, closed ? 1 : 0, mappingSnapshot, allocationSnapshot, operationalNote);
+  }
 
   const row = calculation.combined;
   return {
     page: 'production',
     title: 'مطابقة الإنتاج والتكاليف',
-    subtitle: `${profile.name} · ${dateFrom} — ${dateTo}`,
+    subtitle: `${profile.name} · ${periodSubtitle(dateFrom, dateTo)}`,
     generatedAt: new Date().toISOString(),
-    filters: { profileId: profile.id, dateFrom, dateTo, warehouseIds, closed, allowCurrentPriceFallback: allowFallback, defectAllocation: payload.defectAllocation || null },
-    summary: productionSummary(row, closed),
+    filters: {
+      profileId: profile.id, dateFrom, dateTo, warehouseIds, closed,
+      allowCurrentPriceFallback: allowFallback, compareHistory, compareTargets,
+      currency, operationalNote, defectAllocation: payload.defectAllocation || null
+    },
+    summary: productionSummary(row, closed, currency),
     rows,
     totals: {
       issued: row.issued,
@@ -1836,7 +2051,7 @@ function runProductionReport(input = {}) {
       mappingsComplete: calculation.mappingComplete,
       closed
     },
-    charts: productionCharts(calculation),
+    charts: productionCharts(calculation, rows, compareHistory, compareTargets),
     quality,
     provenance: {
       rules: [
@@ -1845,6 +2060,7 @@ function runProductionReport(input = {}) {
         'الأمبول يساوي العلبة 1:1 فقط؛ لا تُجمع وحدات مختلفة.',
         'تُستبعد دفعات العملاء والحركات المملوكة للعملاء.',
         'الفترة المفتوحة تعني خاماً تحت التشغيل وليس عجزاً.',
+        'لقطات الربط وتوزيع التالف للفترة التاريخية ثابتة ولا تُستبدل عند إعادة التشغيل.',
         'الأسعار صالحة عند تاريخ النهاية، وأي سعر حالي بديل موسوم تقديرياً.'
       ],
       source: 'documents/doc_lines/stock_moves + smart_profiles/smart_prices/smart_targets/smart_periods'

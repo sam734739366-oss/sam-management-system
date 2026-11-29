@@ -37,6 +37,12 @@ function rejects(name, fn) {
   check(name, !!message, { message });
 }
 
+function rejectsMessage(name, fn, pattern) {
+  let message = null;
+  try { fn(); } catch (error) { message = error && error.message ? error.message : String(error); }
+  check(name, !!message && pattern.test(message), { message });
+}
+
 function businessSnapshot(database = probe) {
   const out = {};
   for (const table of ['documents', 'doc_lines', 'stock_moves']) {
@@ -111,7 +117,7 @@ async function run() {
       ['id', 'INTEGER', 0, null, 1], ['profile_id', 'INTEGER', 1, null, 0],
       ['date_from', 'TEXT', 1, null, 0], ['date_to', 'TEXT', 1, null, 0],
       ['is_closed', 'INTEGER', 1, '0', 0], ['mapping_json', 'TEXT', 0, null, 0],
-      ['note', 'TEXT', 0, null, 0],
+      ['allocation_json', 'TEXT', 0, null, 0], ['note', 'TEXT', 0, null, 0],
       ['created_at', 'TEXT', 1, "datetime('now','localtime')", 0],
       ['updated_at', 'TEXT', 1, "datetime('now','localtime')", 0]
     ],
@@ -190,10 +196,12 @@ async function run() {
   const legacyPeriodColumns = legacy.prepare('PRAGMA table_info(smart_periods)').all().map((row) => row.name);
   const legacyTargetColumns = legacy.prepare('PRAGMA table_info(smart_targets)').all().map((row) => row.name);
   check('Task 1 databases gain period mapping snapshots idempotently', legacyPeriodColumns.includes('mapping_json'), legacyPeriodColumns);
+  check('Task 1 databases gain period allocation snapshots idempotently', legacyPeriodColumns.includes('allocation_json'), legacyPeriodColumns);
   check('Task 1 databases gain item-specific targets idempotently', legacyTargetColumns.includes('item_id'), legacyTargetColumns);
   smart.initSmart(legacy);
   check('reinitializing a migrated Task 1 database keeps one copy of each additive column',
     legacy.prepare('PRAGMA table_info(smart_periods)').all().filter((row) => row.name === 'mapping_json').length === 1
+    && legacy.prepare('PRAGMA table_info(smart_periods)').all().filter((row) => row.name === 'allocation_json').length === 1
     && legacy.prepare('PRAGMA table_info(smart_targets)').all().filter((row) => row.name === 'item_id').length === 1);
   legacy.close();
   smart.initSmart(writer);
@@ -322,6 +330,23 @@ async function run() {
   rejects('unknown source kind is rejected', () => smart.saveSmartProfile({
     name: 'ب', items: [{ role: 'raw_new', item_id: rawNew.id, source_kind: 'other' }]
   }));
+  for (const [role, sourceKind] of [
+    ['raw_new', 'prod_receipt'], ['raw_reworked', 'sale'], ['raw_return', 'sale_return'],
+    ['good', 'prod_issue'], ['defect_pre', 'sale'], ['defect_post', 'sale_return'],
+    ['ready_made', 'prod_receipt']
+  ]) {
+    rejects(`${role} rejects incompatible source ${sourceKind}`, () => smart.saveSmartProfile({
+      name: 'مصدر غير صالح', items: [{ role, item_id: rawNew.id, source_kind: sourceKind }]
+    }));
+  }
+  const validReturnProfile = smart.saveSmartProfile({
+    name: 'مرتجع صالح', items: [{ role: 'raw_return', item_id: rawNew.id, source_kind: 'prod_issue' }]
+  });
+  eq('raw_return accepts its production issue default', validReturnProfile.items[0].source_kind, 'prod_issue');
+  const validExcludedProfile = smart.saveSmartProfile({
+    name: 'مستبعد صالح', items: [{ role: 'excluded', item_id: rawNew.id, source_kind: 'sale_return' }]
+  });
+  eq('excluded accepts an allowed sales source', validExcludedProfile.items[0].source_kind, 'sale_return');
   rejects('missing item is rejected', () => smart.saveSmartProfile({
     name: 'ب', items: [{ role: 'raw_new', item_id: 999999, source_kind: 'prod_issue' }]
   }));
@@ -334,10 +359,25 @@ async function run() {
   rejects('raw return cannot hide conflicting new and reworked roles', () => smart.saveSmartProfile({
     name: 'ب', items: [
       { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
-      { role: 'raw_return', item_id: rawNew.id, source_kind: 'sale_return' },
+      { role: 'raw_return', item_id: rawNew.id, source_kind: 'prod_issue' },
       { role: 'raw_reworked', item_id: rawNew.id, source_kind: 'prod_issue' }
     ]
   }));
+  rejectsMessage('one item and document source cannot carry two production roles', () => smart.saveSmartProfile({
+    name: 'ربط غامض', items: [
+      { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
+      { role: 'raw_return', item_id: rawNew.id, source_kind: 'prod_issue' }
+    ]
+  }), /نوع المستند نفسه/);
+  const distinctSourceReturn = smart.saveSmartProfile({
+    name: 'مرتجع بمصدر مختلف', items: [
+      { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
+      { role: 'raw_return', item_id: rawNew.id, source_kind: 'prod_receipt' }
+    ]
+  });
+  eq('the same item can be new issue and return receipt without key ambiguity',
+    distinctSourceReturn.items.map((item) => [item.role, item.source_kind]),
+    [['raw_new', 'prod_issue'], ['raw_return', 'prod_receipt']]);
 
   for (const [label, amount] of [['negative', -1], ['infinite', Infinity], ['NaN', NaN], ['empty', '']]) {
     rejects(`${label} price amount is rejected`, () => smart.saveSmartPrice({
@@ -451,7 +491,7 @@ async function run() {
         { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
         { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
         { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' },
-        { role: 'ready_made', item_id: ready.id, source_kind: 'prod_receipt' }
+        { role: 'ready_made', item_id: ready.id, source_kind: 'sale' }
       ]
     });
     db.saveDocument({
@@ -691,6 +731,73 @@ async function run() {
       newBaseline: sharedCondition.rows.find((row) => row.condition === 'new').baselineMedian,
       reworkedBaseline: sharedCondition.rows.find((row) => row.condition === 'reworked').baselineMedian
     }, { combined: 0.05, newBaseline: null, reworkedBaseline: null });
+    const sharedStored = probe.prepare(
+      'SELECT allocation_json FROM smart_periods WHERE profile_id=? AND date_from=? AND date_to=?'
+    ).get(sharedConditionProfile.id, '2026-01-01', '2026-01-31');
+    eq('shared-output periods without allocation keep a null allocation snapshot', sharedStored.allocation_json, null);
+
+    const manualHistoryProfile = smart.saveSmartProfile({
+      name: 'تاريخ بتوزيع يدوي', tolerance: 0,
+      items: [
+        { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
+        { role: 'raw_reworked', item_id: rawRework.id, source_kind: 'prod_issue' },
+        { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
+        { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
+        { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' }
+      ]
+    });
+    const manualAllocation = { preNew: 4, preReworked: 6, postNew: 0, postReworked: 0 };
+    for (const [dateFrom, dateTo] of [
+      ['2027-01-01', '2027-01-31'], ['2027-02-01', '2027-02-28'],
+      ['2027-03-01', '2027-03-31'], ['2027-04-01', '2027-04-30'], ['2027-05-01', '2027-05-31']
+    ]) {
+      db.saveDocument({
+        kind: 'prod_issue', doc_date: dateFrom, warehouse_id: historyWarehouse.id,
+        lines: [
+          { item_id: rawNew.id, warehouse_id: historyWarehouse.id, pieces: 200 },
+          { item_id: rawRework.id, warehouse_id: historyWarehouse.id, pieces: 200 }
+        ]
+      });
+      db.saveDocument({
+        kind: 'prod_receipt', doc_date: dateTo, warehouse_id: historyWarehouse.id,
+        lines: [
+          { item_id: good.id, warehouse_id: historyWarehouse.id, pieces: 380, bucket: 'good' },
+          { item_id: defectPre.id, warehouse_id: historyWarehouse.id, pieces: 10, bucket: 'defect' }
+        ]
+      });
+      smart.runSmartReport({
+        page: 'production', profileId: manualHistoryProfile.id, dateFrom, dateTo,
+        warehouseIds: [historyWarehouse.id], closed: true, defectAllocation: manualAllocation
+      });
+    }
+    db.saveDocument({
+      kind: 'prod_issue', doc_date: '2027-06-05', warehouse_id: historyWarehouse.id,
+      lines: [
+        { item_id: rawNew.id, warehouse_id: historyWarehouse.id, pieces: 200 },
+        { item_id: rawRework.id, warehouse_id: historyWarehouse.id, pieces: 200 }
+      ]
+    });
+    db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2027-06-20', warehouse_id: historyWarehouse.id,
+      lines: [
+        { item_id: good.id, warehouse_id: historyWarehouse.id, pieces: 380, bucket: 'good' },
+        { item_id: defectPre.id, warehouse_id: historyWarehouse.id, pieces: 10, bucket: 'defect' }
+      ]
+    });
+    const manualBaseline = smart.runSmartReport({
+      page: 'production', profileId: manualHistoryProfile.id, dateFrom: '2027-06-01', dateTo: '2027-06-30',
+      warehouseIds: [historyWarehouse.id], closed: true, defectAllocation: manualAllocation
+    });
+    eq('stored manual allocations reproduce condition-specific historical baselines', {
+      newMedian: manualBaseline.rows.find((row) => row.condition === 'new').baselineMedian,
+      reworkedMedian: manualBaseline.rows.find((row) => row.condition === 'reworked').baselineMedian,
+      newP75: manualBaseline.rows.find((row) => row.condition === 'new').baselineP75,
+      reworkedP75: manualBaseline.rows.find((row) => row.condition === 'reworked').baselineP75
+    }, { newMedian: 0.02, reworkedMedian: 0.03, newP75: 0.02, reworkedP75: 0.03 });
+    const manualStored = probe.prepare(
+      'SELECT allocation_json FROM smart_periods WHERE profile_id=? AND date_from=? AND date_to=?'
+    ).get(manualHistoryProfile.id, '2027-01-01', '2027-01-31');
+    eq('manual allocation snapshots are persisted as JSON', JSON.parse(manualStored.allocation_json), manualAllocation);
 
     const ledgerProfile = smart.saveSmartProfile({
       name: 'دفتر مخزون', tolerance: 0,
@@ -711,8 +818,8 @@ async function run() {
     });
     writer.prepare("UPDATE stock_moves SET piece_delta=89 WHERE doc_id=? AND doc_type='prod_receipt'").run(ledgerReceipt.id);
 
-    const productionBusinessSnapshot = businessSnapshot();
-    const productionStockSnapshot = stockSnapshot();
+    let productionBusinessSnapshot = businessSnapshot();
+    let productionStockSnapshot = stockSnapshot();
     beforeBusinessWrites = productionBusinessSnapshot;
     const productionFilter = {
       page: 'production', profileId: p.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
@@ -759,23 +866,23 @@ async function run() {
       Math.abs(allocated.rows[1].defectRate - 1100 / 10800) < 1e-9, allocated.rows[1].defectRate);
     check('manual allocation calculates the reworked-condition defect rate',
       Math.abs(allocated.rows[2].defectRate - 1400 / 10800) < 1e-9, allocated.rows[2].defectRate);
-    for (const [label, defectAllocation] of [
-      ['missing field', { preNew: 200, preReworked: 400, postNew: 900 }],
-      ['wrong pre sum', { preNew: 201, preReworked: 400, postNew: 900, postReworked: 1000 }],
-      ['wrong post sum', { preNew: 200, preReworked: 400, postNew: 900, postReworked: 1001 }],
-      ['negative quantity', { preNew: -1, preReworked: 601, postNew: 900, postReworked: 1000 }]
+    for (const [label, defectAllocation, expected] of [
+      ['missing field', { preNew: 200, preReworked: 400, postNew: 900 }, /أدخل كميات توزيع التالف الأربع كاملة/],
+      ['wrong pre sum', { preNew: 201, preReworked: 400, postNew: 900, postReworked: 1000 }, /مجموع تالف قبل الإنتاج/],
+      ['wrong post sum', { preNew: 200, preReworked: 400, postNew: 900, postReworked: 1001 }, /مجموع تالف بعد الإنتاج/],
+      ['negative quantity', { preNew: -1, preReworked: 601, postNew: 900, postReworked: 1000 }, /أرقاماً غير سالبة/]
     ]) {
-      const invalid = smart.runSmartReport({ ...productionFilter, defectAllocation }).rows.slice(1);
-      check(`manual allocation with ${label} leaves condition attribution unavailable`,
-        invalid.every((row) => row.defectRate === null && row.attribution === 'unavailable'));
+      rejectsMessage(`manual allocation with ${label} returns a specific Arabic error`,
+        () => smart.runSmartReport({ ...productionFilter, defectAllocation }), expected);
     }
     const storedPeriod = probe.prepare(
       'SELECT * FROM smart_periods WHERE profile_id=? AND date_from=? AND date_to=?'
     ).get(p.id, productionFilter.dateFrom, productionFilter.dateTo);
     const storedMapping = typeof storedPeriod.mapping_json === 'string' ? JSON.parse(storedPeriod.mapping_json) : null;
-    eq('each run stores the active mapping snapshot in its smart period', storedMapping?.map((row) => row.role).sort(), [
-      'defect_post', 'defect_pre', 'good', 'raw_new', 'raw_return', 'raw_reworked', 'ready_made'
+    eq('the first run stores the active mapping snapshot in its smart period', storedMapping?.map((row) => row.role).sort(), [
+      'defect_post', 'defect_pre', 'good', 'raw_new', 'raw_reworked'
     ]);
+    eq('rerunning an existing unallocated period does not replace its allocation snapshot', storedPeriod.allocation_json, null);
     eq('batch-linked documents are excluded even without customer-flagged moves', r.rows[0].issued, 21600);
     eq('customer-flagged ledger documents are excluded without a batch', r.rows[0].good, 14600);
     eq('ready-made receipts never enter production output', r.rows[0].good, 14600);
@@ -847,12 +954,57 @@ async function run() {
       margin: noCurrentPrice.rows[0].margin, estimated: noCurrentPrice.rows[0].estimated
     }, { rawCost: null, productionValue: null, margin: null, estimated: false });
     const fallback = smart.runSmartReport({ ...productionFilter, allowCurrentPriceFallback: true });
-    eq('explicit current-price fallback calculates and marks estimated values', {
+    eq('future-only prices are not used as current-price fallback', {
       rawCost: fallback.rows[0].rawCost, productionValue: fallback.rows[0].productionValue,
       margin: fallback.rows[0].margin, estimated: fallback.rows[0].estimated
-    }, { rawCost: 54000, productionValue: 73000, margin: 19000, estimated: true });
-    check('fallback use is reported as a quality warning', fallback.quality.some((entry) => entry.code === 'prices_estimated'));
+    }, { rawCost: null, productionValue: null, margin: null, estimated: false });
+    check('future-only fallback is not reported as estimated', !fallback.quality.some((entry) => entry.code === 'prices_estimated'));
 
+    const fallbackWarehouse = db.addWarehouse({ code: 'W-PRICE-FALLBACK', name: 'مخزن السعر الحالي', location: 'صنعاء' });
+    const fallbackProfile = smart.saveSmartProfile({
+      name: 'سعر حالي صالح', tolerance: 0,
+      items: [
+        { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
+        { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
+        { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
+        { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' }
+      ]
+    });
+    db.saveDocument({
+      kind: 'prod_issue', doc_date: '2026-09-05', warehouse_id: fallbackWarehouse.id,
+      lines: [{ item_id: rawNew.id, warehouse_id: fallbackWarehouse.id, pieces: 100 }]
+    });
+    db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-09-20', warehouse_id: fallbackWarehouse.id,
+      lines: [{ item_id: good.id, warehouse_id: fallbackWarehouse.id, pieces: 90, bucket: 'good' }]
+    });
+    const today = new Date();
+    const localToday = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    smart.saveSmartPrice({ profile_id: fallbackProfile.id, role: 'raw_new_cost', amount: 99, valid_from: '2026-01-01', valid_to: '2026-08-31' });
+    smart.saveSmartPrice({ profile_id: fallbackProfile.id, role: 'raw_new_cost', amount: 88, valid_from: '2099-01-01' });
+    smart.saveSmartPrice({ profile_id: fallbackProfile.id, role: 'raw_new_cost', amount: 2, valid_from: localToday });
+    smart.saveSmartPrice({ profile_id: fallbackProfile.id, role: 'good_sale_price', amount: 5, valid_from: localToday });
+    const validCurrentFallback = smart.runSmartReport({
+      page: 'production', profileId: fallbackProfile.id, dateFrom: '2026-09-01', dateTo: '2026-09-30',
+      warehouseIds: [fallbackWarehouse.id], allowCurrentPriceFallback: true
+    });
+    eq('current-price fallback chooses the row valid today and marks it estimated', {
+      rawCost: validCurrentFallback.rows[0].rawCost, productionValue: validCurrentFallback.rows[0].productionValue,
+      margin: validCurrentFallback.rows[0].margin, estimated: validCurrentFallback.rows[0].estimated
+    }, { rawCost: 200, productionValue: 450, margin: 250, estimated: true });
+    check('valid current fallback is reported as a quality warning', validCurrentFallback.quality.some((entry) => entry.code === 'prices_estimated'));
+    const openEndedPrice = smart.runSmartReport({
+      page: 'production', profileId: fallbackProfile.id, warehouseIds: [fallbackWarehouse.id]
+    });
+    eq('open-ended and all-period valuations mark today price as estimated', {
+      rawCost: openEndedPrice.rows[0].rawCost, productionValue: openEndedPrice.rows[0].productionValue,
+      margin: openEndedPrice.rows[0].margin, estimated: openEndedPrice.rows[0].estimated
+    }, { rawCost: 200, productionValue: 450, margin: 250, estimated: true });
+    check('open-ended estimated pricing is disclosed even without fallback opt-in',
+      openEndedPrice.quality.some((entry) => entry.code === 'prices_estimated'));
+
+    productionBusinessSnapshot = businessSnapshot();
+    productionStockSnapshot = stockSnapshot();
     const oneWarehouse = smart.runSmartReport({
       ...productionFilter, dateFrom: '2026-11-30', dateTo: '2026-11-30', warehouseIds: [otherWarehouse.id]
     });
@@ -866,6 +1018,13 @@ async function run() {
     eq('a mapped but unissued raw condition has no attributed defect rate', {
       defectRate: oneWarehouse.rows[2].defectRate, attribution: oneWarehouse.rows[2].attribution
     }, { defectRate: null, attribution: 'unavailable' });
+    const blankAllocation = smart.runSmartReport({
+      ...productionFilter, dateFrom: '2026-11-30', dateTo: '2026-11-30', warehouseIds: [otherWarehouse.id],
+      defectAllocation: { preNew: null, preReworked: null, postNew: null, postReworked: null }
+    });
+    eq('blank allocation inputs mean no manual allocation and keep automatic attribution',
+      { attribution: blankAllocation.rows[1].attribution, defectRate: blankAllocation.rows[1].defectRate },
+      { attribution: 'automatic', defectRate: 0 });
     const twoWarehouses = smart.runSmartReport({ ...productionFilter, warehouseIds: [warehouse.id, otherWarehouse.id] });
     eq('multiple warehouse filters include both selected warehouses', {
       issued: twoWarehouses.rows[0].issued, accounted: twoWarehouses.rows[0].accounted
@@ -907,6 +1066,13 @@ async function run() {
     eq('a missing required production role makes reconciliation incomplete', {
       status: missingRole.status, accounted: missingRole.accounted, difference: missingRole.difference
     }, { status: 'incomplete', accounted: null, difference: null });
+    const unknownProduction = db.addItem({ code: 'UNMAPPED-PRODUCTION', name: 'إنتاج غير مرتبط بأي قالب', base_unit: 'علبة', category: 'منتج تام' });
+    db.saveDocument({
+      kind: 'prod_receipt', doc_date: '2026-11-24', warehouse_id: warehouse.id,
+      lines: [{ item_id: unknownProduction.id, warehouse_id: warehouse.id, pieces: 7, bucket: 'good' }]
+    });
+    productionBusinessSnapshot = businessSnapshot();
+    productionStockSnapshot = stockSnapshot();
     const unmappedProfile = smart.saveSmartProfile({
       name: 'سطر غير مصنف', tolerance: 0,
       items: [
@@ -918,7 +1084,7 @@ async function run() {
       ]
     });
     const unmapped = smart.runSmartReport({
-      page: 'production', profileId: unmappedProfile.id, dateFrom: '2026-11-25', dateTo: '2026-11-25',
+      page: 'production', profileId: unmappedProfile.id, dateFrom: '2026-11-24', dateTo: '2026-11-24',
       warehouseIds: [warehouse.id], closed: true
     });
     eq('any unmapped production line nulls reconciliation totals', {
@@ -926,10 +1092,25 @@ async function run() {
     }, { status: 'incomplete', accounted: null, difference: null });
     check('unmapped production lines are reported as a quality warning', unmapped.quality.some((entry) =>
       entry.code === 'unmapped_production_lines'));
+    const mixedMappedUnmapped = smart.runSmartReport({
+      page: 'production', profileId: unmappedProfile.id, dateFrom: '2026-11-20', dateTo: '2026-11-24',
+      warehouseIds: [warehouse.id], closed: true
+    });
+    eq('a wholly unmapped document invalidates an otherwise mapped reconciliation', {
+      status: mixedMappedUnmapped.rows[0].status, accounted: mixedMappedUnmapped.rows[0].accounted,
+      difference: mixedMappedUnmapped.rows[0].difference
+    }, { status: 'incomplete', accounted: null, difference: null });
 
     const priorPeriods = probe.prepare(
       'SELECT * FROM smart_periods WHERE profile_id=? AND date_to<? ORDER BY id'
     ).all(historyProfile.id, '2026-11-01');
+    smart.runSmartReport({
+      page: 'production', profileId: historyProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true
+    });
+    const immutablePeriodBefore = probe.prepare(
+      'SELECT mapping_json,allocation_json FROM smart_periods WHERE profile_id=? AND date_from=? AND date_to=?'
+    ).get(historyProfile.id, '2026-11-01', '2026-11-30');
     const alternateGood = db.addItem({ code: 'HIST-GOOD-ALT', name: 'سليم بديل', base_unit: 'علبة', category: 'منتج تام' });
     smart.saveSmartProfile({
       id: historyProfile.id, name: 'تاريخ كافٍ', tolerance: 0,
@@ -937,13 +1118,24 @@ async function run() {
     });
     const changedMapping = smart.runSmartReport({
       page: 'production', profileId: historyProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
-      warehouseIds: [historyWarehouse.id], closed: true
+      warehouseIds: [historyWarehouse.id], closed: true, operationalNote: 'ملاحظة إعادة التشغيل'
     });
+    const immutablePeriodAfter = probe.prepare(
+      'SELECT mapping_json,allocation_json,is_closed,note FROM smart_periods WHERE profile_id=? AND date_from=? AND date_to=?'
+    ).get(historyProfile.id, '2026-11-01', '2026-11-30');
+    eq('same-period rerun after profile edit preserves both immutable snapshots', {
+      mapping_json: immutablePeriodAfter.mapping_json,
+      allocation_json: immutablePeriodAfter.allocation_json
+    }, immutablePeriodBefore);
+    eq('same-period rerun updates closure and operational note only', {
+      is_closed: immutablePeriodAfter.is_closed, note: immutablePeriodAfter.note
+    }, { is_closed: 1, note: 'ملاحظة إعادة التشغيل' });
+    eq('operational note is returned in report filter metadata', changedMapping.filters.operationalNote, 'ملاحظة إعادة التشغيل');
     eq('current mapping changes cannot rewrite historical baseline snapshots', {
       status: changedMapping.rows[0].status,
       baselineMedian: changedMapping.rows.find((row) => row.condition === 'new').baselineMedian,
       baselineP75: changedMapping.rows.find((row) => row.condition === 'new').baselineP75
-    }, { status: 'incomplete', baselineMedian: 0.06, baselineP75: 0.08 });
+    }, { status: 'shortage', baselineMedian: 0.06, baselineP75: 0.08 });
     eq('historical recomputation never mutates prior closed periods', probe.prepare(
       'SELECT * FROM smart_periods WHERE profile_id=? AND date_to<? ORDER BY id'
     ).all(historyProfile.id, '2026-11-01'), priorPeriods);
@@ -957,6 +1149,40 @@ async function run() {
       baselineMedian: historicalNew.baselineMedian, baselineP75: historicalNew.baselineP75,
       target: historicalNew.target, defectStatus: historicalNew.defectStatus
     }, { baselineMedian: 0.06, baselineP75: 0.08, target: 0.05, defectStatus: 'above_target' });
+    const boundedHistory = smart.runSmartReport({
+      page: 'production', profileId: historyProfile.id, dateTo: '2026-10-31',
+      warehouseIds: [historyWarehouse.id], closed: true
+    }).rows.find((row) => row.condition === 'new');
+    eq('a historical end date excludes later saved periods from the baseline', {
+      baselineMedian: boundedHistory.baselineMedian, baselineP75: boundedHistory.baselineP75
+    }, { baselineMedian: 0.06, baselineP75: 0.08 });
+    const withoutHistory = smart.runSmartReport({
+      page: 'production', profileId: historyProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true, compareHistory: false
+    });
+    eq('compareHistory false removes baseline fields and chart series', {
+      median: withoutHistory.rows.find((row) => row.condition === 'new').baselineMedian,
+      p75: withoutHistory.rows.find((row) => row.condition === 'new').baselineP75,
+      series: withoutHistory.charts.find((chart) => chart.key === 'defects_by_condition').series.map((series) => series.key),
+      flag: withoutHistory.filters.compareHistory
+    }, { median: null, p75: null, series: ['defect_rate', 'target'], flag: false });
+    const withoutTargets = smart.runSmartReport({
+      page: 'production', profileId: historyProfile.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [historyWarehouse.id], closed: true, compareTargets: false
+    });
+    eq('compareTargets false removes target fields and chart series', {
+      target: withoutTargets.rows.find((row) => row.condition === 'new').target,
+      series: withoutTargets.charts.find((chart) => chart.key === 'defects_by_condition').series.map((series) => series.key),
+      flag: withoutTargets.filters.compareTargets
+    }, { target: null, series: ['defect_rate', 'baseline_median', 'baseline_p75'], flag: false });
+    const alternateCurrency = smart.runSmartReport({
+      page: 'production', profileId: p.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
+      warehouseIds: [warehouse.id], currency: 'دولار'
+    });
+    eq('selected currency reaches production KPI units and metadata', {
+      currency: alternateCurrency.filters.currency,
+      moneyUnits: alternateCurrency.summary.filter((entry) => ['raw_cost', 'production_value', 'margin'].includes(entry.key)).map((entry) => entry.unit)
+    }, { currency: 'دولار', moneyUnits: ['دولار', 'دولار', 'دولار'] });
     const historyItemTarget = smart.saveSmartTarget({
       profile_id: historyProfile.id, item_id: historyRaw.id, condition: 'new', defect_rate: 0.09,
       valid_from: '2026-11-01'
@@ -1198,6 +1424,14 @@ async function run() {
       kind: 'sale', doc_date: '2026-12-01', party_id: c1.id, warehouse_id: salesWarehouse.id,
       invoice_value: '10,000', lines: [{ item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 100 }]
     });
+    for (let index = 1; index <= 12; index += 1) {
+      const party = db.addParty({ name: `عميل تشارك ${index}`, type: 'customer' });
+      db.saveDocument({
+        kind: 'sale', doc_date: '2027-01-15', party_id: party.id, warehouse_id: salesWarehouse.id,
+        invoice_value: String(index * 1000),
+        lines: [{ item_id: salesOther.id, warehouse_id: salesWarehouse.id, pieces: index }]
+      });
+    }
 
     const salesBusinessSnapshot = businessSnapshot();
     const salesStockSnapshot = stockSnapshot();
@@ -1234,6 +1468,10 @@ async function run() {
           { itemId: ready.id, itemName: 'منتج جاهز', unit: 'علبة', netQty: 500 }
         ]
       });
+      const buyerRows = customers.rows.filter((row) => row.lastPurchase !== null);
+      eq('multi-item customer rate uses actual buyers as its denominator',
+        customers.summary.find((entry) => entry.key === 'multi_item_rate').value,
+        buyerRows.filter((row) => row.distinctItems > 1).length / buyerRows.length);
       eq('Arabic formatted invoice text is parsed once for a multi-line document',
         customers.rows.find((row) => row.partyId === cArabic.id).netValue, 40000);
       eq('missing invoice value makes customer revenue and share incomplete',
@@ -1280,9 +1518,18 @@ async function run() {
     const ranking = salesReport('ranking page executes', { page: 'ranking', dateFrom: '2026-11-01', dateTo: '2026-11-30' });
     if (ranking) {
       eq('ranking totals expose separate product and customer sections', Object.keys(ranking.totals), [
-        'productsByUnit', 'topCustomers', 'bottomCustomers', 'inactiveCustomers', 'incompleteCustomers'
+        'productsByUnit', 'topCustomers', 'bottomCustomers', 'inactiveCustomers', 'incompleteCustomers',
+        'returnOnlyProducts', 'zeroSaleProducts', 'concentration'
       ]);
       const topIds = ranking.totals.topCustomers.map((row) => row.id);
+      check('top five and top ten customer concentration use complete buyers only', (() => {
+        const concentration = ranking.totals.concentration;
+        return concentration && Math.abs(concentration.top5 - 770 / 789) < 1e-12
+          && Math.abs(concentration.top10 - 1) < 1e-12;
+      })(), ranking.totals.concentration);
+      check('zero-sale products are listed separately from actual-sale rankings',
+        ranking.totals.zeroSaleProducts.some((row) => row.id === salesUnsold.id && row.section === 'zero_sale_products')
+        && !ranking.totals.zeroSaleProducts.some((row) => row.id === good.id));
       eq('ranking buyers KPI counts only customers with sale documents',
         ranking.summary.find((entry) => entry.key === 'buyers').value, 10);
       eq('top customers rank actual complete buyers by net value', topIds.slice(0, 3), [c1.id, c2.id, c3.id]);
@@ -1314,18 +1561,25 @@ async function run() {
       eq('mixed units form independent product groups', {
         units: bagProducts.top.map((row) => row.id), quantities: bagProducts.top.map((row) => row.netQty)
       }, { units: [salesBag.id], quantities: [20] });
-      const productRows = ranking.rows.filter((row) => row.entityType === 'item');
+      const productRows = ranking.rows.filter((row) => row.entityType === 'item'
+        && ['top_products', 'bottom_products'].includes(row.section));
       check('product ranking rows use an empty basket array', productRows.every((row) =>
         Array.isArray(row.basket) && row.basket.length === 0));
-      check('unsold and return-only products do not enter actual-sale rankings',
-        !productRows.some((row) => row.id === salesUnsold.id || row.id === salesReturnOnly.id));
+      check('unsold products stay in the zero-sale list while return-only products keep their negative net quantity',
+        !productRows.some((row) => row.id === salesUnsold.id || row.id === salesReturnOnly.id)
+        && ranking.totals.zeroSaleProducts.some((row) => row.id === salesUnsold.id)
+        && !ranking.totals.zeroSaleProducts.some((row) => row.id === salesReturnOnly.id));
+      eq('return-only products are labeled separately with their real net returns',
+        ranking.totals.returnOnlyProducts.map((row) => ({ id: row.id, section: row.section, netQty: row.netQty, invoices: row.invoices })),
+        [{ id: salesReturnOnly.id, section: 'return_only_products', netQty: -7, invoices: 1 }]);
       check('ready-made items enter ordinary product rankings', productRows.some((row) => row.id === ready.id));
       eq('ranking row has the exact flattened contract fields', Object.keys(ranking.rows[0]), [
         'section', 'rank', 'entityType', 'id', 'name', 'unit', 'netQty', 'netValue', 'invoices',
         'distinctItems', 'share', 'lastPurchase', 'basket'
       ]);
       eq('ranking rows use every contract section', [...new Set(ranking.rows.map((row) => row.section))], [
-        'top_products', 'bottom_products', 'top_customers', 'bottom_customers', 'inactive_customers', 'incomplete_customers'
+        'top_products', 'bottom_products', 'top_customers', 'bottom_customers', 'inactive_customers',
+        'incomplete_customers', 'return_only_products', 'zero_sale_products'
       ]);
       check('ranking chart series are aligned finite numeric arrays', ranking.charts.every((chart) =>
         chart.series.every((series) => series.values.length === chart.labels.length
@@ -1335,6 +1589,18 @@ async function run() {
       });
       check('ranking omits the customer value chart when no complete buyers exist',
         !incompleteRanking.charts.some((chart) => chart.key === 'top_customers_value'));
+    }
+
+    const manyCustomers = salesReport('many customer shares execute', {
+      page: 'customers', dateFrom: '2027-01-01', dateTo: '2027-01-31'
+    });
+    if (manyCustomers) {
+      const shareChart = manyCustomers.charts.find((chart) => chart.key === 'customer_share');
+      eq('large customer share charts keep ten named customers and aggregate the rest',
+        shareChart.segments.length, 11);
+      eq('the aggregated customer chart remains labeled', shareChart.segments.at(-1).label, 'عملاء آخرون');
+      check('capped customer shares still sum to one',
+        Math.abs(shareChart.segments.reduce((sum, segment) => sum + segment.value, 0) - 1) < 1e-12);
     }
 
     const readyReport = salesReport('ready page executes', { page: 'ready', dateFrom: '2026-11-01', dateTo: '2026-11-30' });
@@ -1369,6 +1635,15 @@ async function run() {
       eq('ready chart omits entirely unavailable estimate series and labels', {
         labels: unpricedReadyChart.labels, series: unpricedReadyChart.series.map((series) => series.key)
       }, { labels: [], series: [] });
+      const openReady = salesReport('open-ended ready valuations execute', {
+        page: 'ready', warehouseIds: [salesWarehouse.id]
+      });
+      if (openReady) {
+        check('open-ended ready valuations mark current prices as estimates',
+          openReady.rows.find((row) => row.itemId === ready.id).estimated === true);
+        check('open-ended ready estimates are explicitly disclosed',
+          openReady.quality.some((row) => row.code === 'ready_prices_estimated'));
+      }
     }
 
     rejects('sales analytics reject invalid warehouse IDs', () => smart.runSmartReport({
@@ -1730,6 +2005,76 @@ async function run() {
     eq('all plan runs leave stock moves untouched', businessSnapshot().stock_moves, plansBusinessSnapshot.stock_moves);
     eq('all plan runs preserve document/line/move counts and piece sum', stockSnapshot(), plansStockSnapshot);
 
+    const allTimeWarehouse = db.addWarehouse({ code: 'W-ALL-TIME', name: 'مخزن كل الفترات', location: 'صنعاء' });
+    const allTimeRaw = db.addItem({ code: 'ALL-TIME-RAW', name: 'خام كل الفترات', base_unit: 'أمبول', category: 'خام' });
+    const allTimeGood = db.addItem({ code: 'ALL-TIME-GOOD', name: 'سليم كل الفترات', base_unit: 'علبة', category: 'منتج تام' });
+    const allTimeProfile = smart.saveSmartProfile({
+      name: 'كل الفترات', tolerance: 0,
+      items: [
+        { role: 'raw_new', item_id: allTimeRaw.id, source_kind: 'prod_issue' },
+        { role: 'good', item_id: allTimeGood.id, source_kind: 'prod_receipt' },
+        { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
+        { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' }
+      ]
+    });
+    for (const [date, issued, goodPieces] of [['2025-12-31', 100, 30], ['2026-01-01', 200, 40]]) {
+      db.saveDocument({
+        kind: 'prod_issue', doc_date: date, warehouse_id: allTimeWarehouse.id,
+        lines: [{ item_id: allTimeRaw.id, warehouse_id: allTimeWarehouse.id, pieces: issued }]
+      });
+      db.saveDocument({
+        kind: 'prod_receipt', doc_date: date, warehouse_id: allTimeWarehouse.id,
+        lines: [{ item_id: allTimeGood.id, warehouse_id: allTimeWarehouse.id, pieces: goodPieces, bucket: 'good' }]
+      });
+    }
+    const allTimeProduction = smart.runSmartReport({
+      page: 'production', profileId: allTimeProfile.id, dateFrom: '', dateTo: '',
+      warehouseIds: [allTimeWarehouse.id], closed: true
+    });
+    eq('blank production dates query all dates across month and year boundaries', {
+      issued: allTimeProduction.rows[0].issued, good: allTimeProduction.rows[0].good,
+      dateFrom: allTimeProduction.filters.dateFrom, dateTo: allTimeProduction.filters.dateTo
+    }, { issued: 300, good: 70, dateFrom: null, dateTo: null });
+
+    const allTimeSaleItem = db.addItem({ code: 'ALL-TIME-SALE', name: 'مبيعات كل الفترات', base_unit: 'علبة', category: 'منتج تام' });
+    const allTimeReady = db.addItem({ code: 'ALL-TIME-READY', name: 'جاهز كل الفترات', base_unit: 'علبة', category: 'منتج جاهز' });
+    const allTimeParty = db.addParty({ name: 'عميل كل الفترات', type: 'customer' });
+    smart.saveSmartProfile({
+      name: 'جاهز كل الفترات', items: [{ role: 'ready_made', item_id: allTimeReady.id, source_kind: 'sale' }]
+    });
+    for (const [date, value] of [['2025-12-31', '100'], ['2026-01-01', '200']]) {
+      db.saveDocument({
+        kind: 'sale', doc_date: date, party_id: allTimeParty.id, warehouse_id: allTimeWarehouse.id,
+        invoice_value: value,
+        lines: [
+          { item_id: allTimeSaleItem.id, warehouse_id: allTimeWarehouse.id, pieces: Number(value) },
+          { item_id: allTimeReady.id, warehouse_id: allTimeWarehouse.id, pieces: Number(value) }
+        ]
+      });
+    }
+    const allTimeCustomers = smart.runSmartReport({
+      page: 'customers', dateFrom: '', dateTo: '', warehouseIds: [allTimeWarehouse.id], currency: 'دولار'
+    });
+    eq('blank customer dates query all dates and keep selected currency metadata', {
+      netValue: allTimeCustomers.rows[0].netValue,
+      dateFrom: allTimeCustomers.filters.dateFrom, dateTo: allTimeCustomers.filters.dateTo,
+      currency: allTimeCustomers.filters.currency,
+      moneyUnit: allTimeCustomers.summary.find((entry) => entry.key === 'net_value').unit
+    }, { netValue: 300, dateFrom: null, dateTo: null, currency: 'دولار', moneyUnit: 'دولار' });
+    const allTimeRanking = smart.runSmartReport({
+      page: 'ranking', dateFrom: '', dateTo: '', warehouseIds: [allTimeWarehouse.id]
+    });
+    check('blank ranking dates include cross-year products and customers',
+      allTimeRanking.totals.topCustomers.some((row) => row.id === allTimeParty.id)
+      && allTimeRanking.totals.productsByUnit.some((group) => group.top.some((row) => row.id === allTimeSaleItem.id)));
+    const allTimeReadyReport = smart.runSmartReport({
+      page: 'ready', dateFrom: '', dateTo: '', warehouseIds: [allTimeWarehouse.id], itemIds: [allTimeReady.id]
+    });
+    eq('blank ready dates query all dates across the year boundary', {
+      netQty: allTimeReadyReport.rows[0].netQty,
+      dateFrom: allTimeReadyReport.filters.dateFrom, dateTo: allTimeReadyReport.filters.dateTo
+    }, { netQty: 300, dateFrom: null, dateTo: null });
+
     rejects('production rejects an unsupported page', () => smart.runSmartReport({ page: 'unsupported' }));
     rejects('production rejects reversed dates', () => smart.runSmartReport({
       page: 'production', profileId: p.id, dateFrom: '2026-11-30', dateTo: '2026-11-01'
@@ -1739,6 +2084,7 @@ async function run() {
     }));
   }
 
+  beforeBusinessWrites = businessSnapshot();
   const dbApiNames = [
     'smartReferences', 'smartProfilesList', 'smartProfileSave', 'smartPricesList', 'smartPriceSave',
     'smartTargetsList', 'smartTargetSave', 'smartReportRun'

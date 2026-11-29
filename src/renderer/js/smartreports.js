@@ -22,7 +22,7 @@
   const ROLE_DEFS = [
     { key: 'raw_new', label: 'خام جديد', source: 'prod_issue' },
     { key: 'raw_reworked', label: 'خام محرز', source: 'prod_issue' },
-    { key: 'raw_return', label: 'خام مرتجع للمخزن', source: 'sale_return' },
+    { key: 'raw_return', label: 'خام مرتجع للمخزن', source: 'prod_issue' },
     { key: 'good', label: 'منتج سليم', source: 'prod_receipt' },
     { key: 'defect_pre', label: 'تالف قبل الإنتاج', source: 'prod_receipt' },
     { key: 'defect_post', label: 'تالف بعد الإنتاج', source: 'prod_receipt' },
@@ -36,6 +36,17 @@
     { key: 'sale', label: 'فاتورة مبيعات' },
     { key: 'sale_return', label: 'مرتجع مبيعات' }
   ];
+
+  const ROLE_SOURCE_KEYS = {
+    raw_new: ['prod_issue'],
+    raw_reworked: ['prod_issue'],
+    raw_return: ['prod_issue', 'prod_receipt'],
+    good: ['prod_receipt'],
+    defect_pre: ['prod_receipt'],
+    defect_post: ['prod_receipt'],
+    ready_made: ['sale', 'sale_return'],
+    excluded: ['prod_issue', 'prod_receipt', 'sale', 'sale_return']
+  };
 
   const PRICE_DEFS = [
     { key: 'raw_new_cost', label: 'تكلفة الخام الجديد' },
@@ -162,10 +173,10 @@
 
   function priceFor(role) {
     const valid = state.prices.find((row) => row.role === role && validAt(row, state.dateTo));
-    if (valid) return { ...valid, estimated: false };
+    if (valid) return { ...valid, estimated: !state.dateTo };
     if (!state.allowCurrentPriceFallback) return null;
     const current = state.prices
-      .filter((row) => row.role === role)
+      .filter((row) => row.role === role && validAt(row, SamUI.today()))
       .sort((left, right) => String(right.valid_from).localeCompare(String(left.valid_from)) || Number(right.id) - Number(left.id))[0];
     return current ? { ...current, estimated: true } : null;
   }
@@ -505,7 +516,11 @@
     ui.currentPrice.addEventListener('change', () => { state.allowCurrentPriceFallback = ui.currentPrice.checked; filtersChanged(); writeStore(); });
     ui.compareHistory.addEventListener('change', () => { state.compareHistory = ui.compareHistory.checked; filtersChanged(); writeStore(); });
     ui.compareTargets.addEventListener('change', () => { state.compareTargets = ui.compareTargets.checked; filtersChanged(); writeStore(); });
-    ui.showQuality.addEventListener('change', () => { state.showQuality = ui.showQuality.checked; filtersChanged(); writeStore(); });
+    ui.showQuality.addEventListener('change', () => {
+      state.showQuality = ui.showQuality.checked;
+      if (state.result) renderResult(state.result);
+      writeStore();
+    });
     ui.note.addEventListener('input', () => { state.note = ui.note.value; writeStore(); });
   }
 
@@ -540,6 +555,7 @@
     paintDates();
     paintClosed();
     paintHorizons();
+    paintPreferences();
     paintContext();
     fillCombos();
     paintProfile();
@@ -591,6 +607,17 @@
       button.classList.toggle('on', on);
       button.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
+  }
+
+  function paintPreferences() {
+    if (!ui.currency) return;
+    ui.currency.value = state.currency;
+    ui.excludeCustomerRaw.checked = true;
+    ui.currentPrice.checked = state.allowCurrentPriceFallback;
+    ui.compareHistory.checked = state.compareHistory;
+    ui.compareTargets.checked = state.compareTargets;
+    ui.showQuality.checked = state.showQuality;
+    ui.note.value = state.note;
   }
 
   function paintContext() {
@@ -967,12 +994,15 @@
       });
       const source = el('select', 'input');
       source.id = `srSource_${role.key}`;
+      const allowedSources = ROLE_SOURCE_KEYS[role.key];
       for (const option of SOURCE_DEFS) {
+        if (!allowedSources.includes(option.key)) continue;
         const node = el('option', '', esc(option.label));
         node.value = option.key;
         source.appendChild(node);
       }
-      source.value = mappings[0]?.source_kind || role.source;
+      const storedSource = mappings[0]?.source_kind;
+      source.value = allowedSources.includes(storedSource) ? storedSource : role.source;
       sourceSelects[role.key] = source;
       const editor = el('div', 'sr-role-editor');
       editor.append(field(role.label, host), field('نوع المستند', source));
@@ -1213,11 +1243,13 @@
     top_customers: { title: 'العملاء الأكثر شراءً', icon: 'i-users', tone: 'tone-info' },
     bottom_customers: { title: 'العملاء الأقل شراءً', icon: 'i-users', tone: 'tone-adjust' },
     inactive_customers: { title: 'العملاء غير النشطين', icon: 'i-user', tone: 'tone-plain' },
-    incomplete_customers: { title: 'عملاء ببيانات ناقصة', icon: 'i-info', tone: 'tone-warn' }
+    incomplete_customers: { title: 'عملاء ببيانات ناقصة', icon: 'i-info', tone: 'tone-warn' },
+    return_only_products: { title: 'أصناف بمرتجعات صافية فقط', icon: 'i-return', tone: 'tone-warn' },
+    zero_sale_products: { title: 'أصناف لم تُباع خلال الفترة', icon: 'i-box', tone: 'tone-plain' }
   };
   const PERCENT_KEYS = new Set([
-    'defect_rate', 'defectRate', 'yieldRate', 'baselineMedian', 'baselineP75', 'target',
-    'share', 'wape'
+    'defect_rate', 'defectRate', 'yieldRate', 'baselineMedian', 'baselineP75', 'baseline_median', 'baseline_p75', 'target',
+    'share', 'wape', 'multi_item_rate', 'top5_concentration', 'top10_concentration'
   ]);
   const MONEY_KEYS = new Set([
     'rawCost', 'raw_cost', 'productionValue', 'production_value', 'margin',
@@ -1346,7 +1378,7 @@
   /* ---------------- dependency-free inline SVG charts ---------------- */
   function svgFrame(key, title, width, height, content, description) {
     const id = `sr-chart-${String(key || 'chart').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-    return `<svg class="sr-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"
+    return `<svg class="sr-svg" style="display:block;width:100%;height:auto;background:#fff" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"
       role="img" aria-labelledby="${id}-title ${id}-desc">
       <title id="${id}-title">${esc(title)}</title><desc id="${id}-desc">${esc(description || title)}</desc>${content}</svg>`;
   }
@@ -1396,6 +1428,7 @@
     let min = Math.min(0, ...numbers);
     let max = Math.max(0, ...numbers);
     if (min === max) max = min + 1;
+    const percentAxis = series.length > 0 && series.every((item) => PERCENT_KEYS.has(item.key));
     const left = 58, top = 42, width = 626, height = 174, bottom = top + height;
     const yOf = (value) => top + (max - value) / (max - min) * height;
     const zero = yOf(0);
@@ -1403,7 +1436,7 @@
       const value = min + (max - min) * index / 4;
       const y = yOf(value);
       return `<line x1="${left}" y1="${y.toFixed(2)}" x2="${left + width}" y2="${y.toFixed(2)}" stroke="#e2e8f0"/>
-        <text x="${left - 8}" y="${(y + 4).toFixed(2)}" text-anchor="end" direction="ltr" font-size="11" fill="#64748b">${esc(numberText(value))}</text>`;
+        <text x="${left - 8}" y="${(y + 4).toFixed(2)}" text-anchor="end" direction="ltr" font-size="11" fill="#64748b">${esc(percentAxis ? `${numberText(value * 100)}%` : numberText(value))}</text>`;
     }).join('');
     const groupWidth = width / labels.length;
     const slot = Math.max(10, (groupWidth - 12) / Math.max(1, series.length));
@@ -1529,31 +1562,31 @@
   function rankingBasketCharts(result) {
     let customers = array(result.rows).filter((row) => row.section === 'top_customers' && array(row.basket).length);
     if (!customers.length) customers = array(result.totals?.topCustomers).filter((row) => array(row.basket).length);
-    const units = new Map();
+    const charts = [];
     for (const customer of customers) {
+      const units = new Map();
       for (const entry of array(customer.basket)) {
         if (missing(entry.netQty) || !Number.isFinite(Number(entry.netQty)) || Number(entry.netQty) < 0) continue;
         const unit = entry.unit || customer.unit || 'وحدة غير محددة';
-        if (!units.has(unit)) units.set(unit, new Map());
-        const items = units.get(unit);
-        const itemKey = entry.itemId ?? entry.itemName;
-        if (itemKey == null || itemKey === '') continue;
-        const label = entry.itemName || `صنف ${itemKey}`;
-        const current = items.get(itemKey) || { key: `item_${itemKey}`, label, value: 0 };
-        current.value += Number(entry.netQty);
-        items.set(itemKey, current);
+        if (!units.has(unit)) units.set(unit, []);
+        units.get(unit).push(entry);
+      }
+      for (const [unit, entries] of [...units.entries()].sort(([left], [right]) => left.localeCompare(right, 'ar'))) {
+        const segments = entries.map((entry, index) => ({
+          key: `customer_${customer.partyId ?? customer.id}_item_${entry.itemId ?? entry.itemName}`,
+          label: entry.itemName || `صنف ${entry.itemId}`,
+          value: Number(entry.netQty),
+          color: CHART_COLORS[index % CHART_COLORS.length]
+        })).sort((left, right) => right.value - left.value || String(left.label).localeCompare(String(right.label), 'ar'));
+        if (!segments.length) continue;
+        charts.push({
+          type: 'stack', key: `customer_basket_${customer.partyId ?? customer.id}_${unit}`,
+          title: `سلة ${customer.partyName || customer.name || 'عميل'} — ${unit}`,
+          total: segments.reduce((sum, segment) => sum + segment.value, 0), segments
+        });
       }
     }
-    return [...units.entries()].map(([unit, items], unitIndex) => {
-      const segments = [...items.values()].sort((left, right) => right.value - left.value
-        || String(left.label).localeCompare(String(right.label), 'ar'));
-      segments.forEach((segment, index) => { segment.color = CHART_COLORS[index % CHART_COLORS.length]; });
-      return {
-        type: 'stack', key: `customer_baskets_unit_${unitIndex}`,
-        title: `سلال العملاء الأكثر شراءً — ${unit}`,
-        total: segments.reduce((sum, segment) => sum + segment.value, 0), segments
-      };
-    });
+    return charts;
   }
 
   function chartsForResult(result) {
@@ -1588,6 +1621,15 @@
     return `<section class="sr-chart-grid" aria-label="الرسوم البيانية">${charts.map((chart) => `
       <figure class="sr-chart sr-chart-${esc(chart.type)}">
         <figcaption>${esc(chart.title || '')}</figcaption>${chartSvg(chart)}${chartLegend(chart)}
+      </figure>`).join('')}</section>`;
+  }
+
+  function printChartsHtml(result) {
+    const charts = chartsForResult(result);
+    if (!charts.length) return '';
+    return `<section class="sr-chart-grid" style="display:block;margin:0 0 4mm" aria-label="الرسوم البيانية">${charts.map((chart) => `
+      <figure class="sr-chart sr-chart-${esc(chart.type)}" style="margin:0 0 4mm;padding:3mm;border:1px solid #d7e1ee;border-radius:2mm;background:#fff;break-inside:avoid">
+        <figcaption style="margin:0 0 2mm;color:#13233d;font-size:12pt;font-weight:800">${esc(chart.title || '')}</figcaption>${chartSvg(chart)}${chartLegend(chart)}
       </figure>`).join('')}</section>`;
   }
 
@@ -1704,7 +1746,7 @@
       const group = rows.filter((row) => row.section === key);
       const meta = SECTION_META[key];
       let content;
-      if (key === 'top_products' || key === 'bottom_products') content = rankingProductTables(group);
+      if (key === 'top_products' || key === 'bottom_products' || key === 'return_only_products' || key === 'zero_sale_products') content = rankingProductTables(group);
       else if (key === 'top_customers' || key === 'bottom_customers') content = rankingCustomerTable(group);
       else content = `<ul class="sr-ranking-list">${group.length ? group.map((row) => `
         <li><b>${esc(row.name)}</b><span>آخر شراء: ${esc(dateText(row.lastPurchase))}</span>
@@ -1909,9 +1951,12 @@
   }
 
   function exportMeta(result) {
+    const currency = result.filters?.currency || state.currency;
     return [
       ['وقت الإنشاء', result.generatedAt || null],
+      ['العملة', currency],
       ['فلاتر التقرير', JSON.stringify(result.filters || {})],
+      ['ملاحظة تشغيلية', result.filters?.operationalNote || null],
       ['مصدر البيانات', result.provenance?.source || null]
     ];
   }
@@ -1944,26 +1989,35 @@
     return rows;
   }
 
+  function summaryExportColumn(item, currency) {
+    const pct = PERCENT_KEYS.has(item.key) || item.unit === 'نسبة';
+    const money = MONEY_KEYS.has(item.key) || item.unit === currency;
+    const numeric = typeof item.value === 'number' || item.value === null || pct || money;
+    return exportColumn(item.key, {
+      header: money ? `${item.label} (${currency})` : item.label,
+      num: numeric, money, pct, width: money || pct ? 20 : 18
+    });
+  }
+
   function deriveExportSheets(result) {
     if (!result || typeof result !== 'object') return [];
     const detailsColumns = exportColumns(result);
     const totals = result.totals && typeof result.totals === 'object' ? result.totals : {};
     const printColumnKeys = detailsColumns.filter((column) => FIELD_META[column.key]?.print !== false
       && !(totals[column.key] && typeof totals[column.key] === 'object')).map((column) => column.key);
+    const summaryItems = array(result.summary);
+    const summaryCurrency = result.filters?.currency || state.currency;
+    const summaryColumns = summaryItems.length
+      ? summaryItems.map((item) => summaryExportColumn(item, summaryCurrency))
+      : [exportColumn('label', { header: 'المؤشر', width: 30 })];
+    const summaryRow = {};
+    for (const item of summaryItems) summaryRow[item.key] = exportValue(item.key, item.value);
     const sheets = [
       {
         id: 'summary', sheetName: 'الملخص', title: `${result.title} — الملخص`, subtitle: result.subtitle,
-        meta: exportMeta(result),
-        columns: [
-          exportColumn('key', { header: 'المفتاح' }), exportColumn('label', { header: 'المؤشر', width: 30 }),
-          exportColumn('value', { header: 'القيمة', width: 18, num: true }), exportColumn('unit', { header: 'الوحدة', width: 16 }),
-          exportColumn('tone', { header: 'الحالة', width: 14 })
-        ],
-        rows: array(result.summary).map((item) => ({
-          key: exportValue('key', item.key), label: exportValue('label', item.label), value: exportValue('value', item.value),
-          unit: exportValue('unit', item.unit), tone: exportValue('tone', item.tone)
-        })),
-        totals: [], printColumnKeys: ['key', 'label', 'value', 'unit', 'tone']
+        meta: exportMeta(result), columns: summaryColumns,
+        rows: summaryItems.length ? [summaryRow] : [], totals: [],
+        printColumnKeys: summaryColumns.map((column) => column.key)
       },
       {
         id: 'details', sheetName: 'التفاصيل', title: `${result.title} — التفاصيل`, subtitle: result.subtitle,
@@ -2040,6 +2094,24 @@
     return exportError(kind, 'canceled', message, 'warn', { canceled: true });
   }
 
+  function setExportProgress(kind, busy) {
+    const labels = {
+      print: 'جارٍ تجهيز الطباعة…',
+      pdf: 'جارٍ تجهيز ملف PDF…',
+      excel: 'جارٍ تجهيز ملف Excel…'
+    };
+    const status = document.getElementById('srExportStatus');
+    if (status) {
+      status.textContent = busy ? labels[kind] : '';
+      status.hidden = !busy;
+      status.setAttribute('aria-busy', busy ? 'true' : 'false');
+    }
+    for (const id of ['btnSmartPrint', 'btnSmartPdf', 'btnSmartExcel']) {
+      const button = document.getElementById(id);
+      if (button) button.disabled = busy;
+    }
+  }
+
   function serializeExport(kind, action) {
     if (exportBusy) {
       return Promise.resolve(exportError(kind, 'busy', 'يوجد تصدير قيد التنفيذ؛ انتظر اكتماله قبل المحاولة مرة أخرى.', 'warn'));
@@ -2053,17 +2125,23 @@
       return Promise.resolve(exportError(kind, 'missing_result', 'لا توجد نتيجة تقرير جاهزة للتصدير؛ شغّل التقرير أولاً.'));
     }
     exportBusy = true;
+    setExportProgress(kind, true);
     return Promise.resolve()
       .then(() => action(result, sheets))
       .catch((error) => exportFailure(kind, error))
-      .finally(() => { exportBusy = false; });
+      .finally(() => {
+        exportBusy = false;
+        setExportProgress(kind, false);
+      });
   }
 
   function exportGeometry() {
     /* Smart reports default to A4 portrait. If the existing paper controls
        are present, their one selected size/orientation governs the whole job. */
-    const paperChoice = document.querySelector('#srPaper [data-paper].on, #drPaper [data-paper].on');
-    const orientChoice = document.querySelector('#srOrient [data-orient].on, #drPaper [data-orient].on');
+    const paperChoice = document.querySelector('#srPaper [data-paper].on')
+      || document.querySelector('#drPaper [data-paper].on');
+    const orientChoice = document.querySelector('#srOrient [data-orient].on')
+      || document.querySelector('#drPaper [data-orient].on');
     return {
       paper: paperChoice && paperChoice.dataset.paper === 'a5' ? 'a5' : 'a4',
       landscape: !!(orientChoice && orientChoice.dataset.orient === 'landscape')
@@ -2129,12 +2207,13 @@
         k: missing(pair[0]) ? '—' : String(pair[0]),
         v: missing(pair[1]) ? '—' : String(pair[1])
       })),
-      bodyHtml: disclosure + printTable(sheet, columns),
+      bodyHtml: disclosure + (sheet.id === 'summary' ? printChartsHtml(result) : '') + printTable(sheet, columns),
       dense: columns.length > 8,
       landscape: !!geometry.landscape,
       paper: geometry.paper === 'a5' ? 'a5' : 'a4',
       footer,
       signatures: [],
+      sheetClass: 'smart-report-sheet',
       kind: 'report'
     };
   }
@@ -2198,6 +2277,10 @@
       itemIds: state.itemIds.slice(),
       closed: state.closed,
       allowCurrentPriceFallback: state.allowCurrentPriceFallback,
+      compareHistory: state.compareHistory,
+      compareTargets: state.compareTargets,
+      currency: state.currency,
+      operationalNote: state.note.trim() || null,
       horizonDays: state.horizonDays,
       defectAllocation: allocation
     };
@@ -2324,6 +2407,22 @@
     return options ? SamUI.sheet(options) : null;
   }
 
+  function wirePaperControls() {
+    for (const [id, attribute] of [['srPaper', 'paper'], ['srOrient', 'orient']]) {
+      const group = document.getElementById(id);
+      if (!group) continue;
+      group.addEventListener('click', (event) => {
+        const button = event.target.closest(`[data-${attribute}]`);
+        if (!button) return;
+        [...group.querySelectorAll(`[data-${attribute}]`)].forEach((node) => {
+          const selected = node === button;
+          node.classList.toggle('on', selected);
+          node.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        });
+      });
+    }
+  }
+
   /* ---------------- one-time wiring ---------------- */
   function wire() {
     if (wired) return;
@@ -2335,6 +2434,7 @@
     ui.inputsReopen = document.getElementById('srInputsReopen');
     if (!ui.tabs || !ui.inputBody || !ui.output || !ui.manager) return;
     wired = true;
+    wirePaperControls();
 
     const smartButton = document.getElementById('btnSmartReports');
     if (smartButton) smartButton.addEventListener('click', () => { void show(); });

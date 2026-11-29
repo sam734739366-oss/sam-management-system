@@ -66,6 +66,7 @@ const RESULT_FIXTURES = {
       { key: 'difference', label: 'الفرق غير المفسّر', value: 900, unit: 'أمبول', tone: 'bad' },
       { key: 'good', label: 'الإنتاج السليم', value: 18000, unit: 'أمبول', tone: 'ok' },
       { key: 'defect_rate', label: 'نسبة التالف', value: 0.0694444, unit: 'نسبة', tone: 'warn' },
+      { key: 'quality_rate', label: 'معدل جودة للاختبار', value: 0.1157, unit: 'نسبة', tone: 'info' },
       { key: 'raw_cost', label: 'تكلفة الخام', value: 10800, unit: 'ريال يمني', tone: 'info' },
       { key: 'production_value', label: 'قيمة الإنتاج', value: 4500, unit: 'ريال يمني', tone: 'info' },
       { key: 'margin', label: 'هامش الإنتاج التقديري', value: null, unit: 'ريال يمني', tone: 'warn' }
@@ -116,7 +117,12 @@ const RESULT_FIXTURES = {
       {
         type: 'bars', key: 'defects_by_condition', title: 'مقارنة التالف: جديد ومحرز',
         labels: ['خام جديد', 'خام محرز'],
-        series: [{ key: 'defect_rate', label: 'نسبة التالف', color: '#dc2626', values: [0.0416667, 0.1041667] }]
+        series: [
+          { key: 'defect_rate', label: 'نسبة التالف', color: '#dc2626', values: [0.0416667, 0.1041667] },
+          { key: 'baseline_median', label: 'الوسيط التاريخي', color: '#0891b2', values: [0.03, 0.09] },
+          { key: 'baseline_p75', label: 'P75 التاريخي', color: '#7c3aed', values: [0.05, 0.12] },
+          { key: 'target', label: 'الهدف اليدوي', color: '#1d4ed8', values: [0.04, 0.1] }
+        ]
       }
     ],
     quality: [
@@ -161,13 +167,16 @@ const RESULT_FIXTURES = {
     title: 'الأكثر والأقل مبيعاً',
     summary: [
       { key: 'products', label: 'الأصناف المصنفة', value: 3, unit: 'صنف', tone: 'info' },
-      { key: 'customers', label: 'العملاء المصنفون', value: 3, unit: 'عميل', tone: 'info' }
+      { key: 'customers', label: 'العملاء المصنفون', value: 3, unit: 'عميل', tone: 'info' },
+      { key: 'top5_concentration', label: 'تركّز أكبر ٥ عملاء', value: 0.6, unit: 'نسبة', tone: 'info' },
+      { key: 'top10_concentration', label: 'تركّز أكبر ١٠ عملاء', value: 1, unit: 'نسبة', tone: 'info' }
     ],
     rows: [
       { section: 'top_products', rank: 1, entityType: 'item', id: 1, name: 'منتج أ', unit: 'علبة', netQty: 100, netValue: 3000, invoices: 2, distinctItems: 1, share: 0.5, lastPurchase: '2026-11-20', basket: [] },
       { section: 'bottom_products', rank: 1, entityType: 'item', id: 2, name: 'منتج ب', unit: 'علبة', netQty: 10, netValue: 300, invoices: 1, distinctItems: 1, share: 0.02, lastPurchase: '2026-11-10', basket: [] },
       { section: 'top_products', rank: 1, entityType: 'item', id: 3, name: 'منتج ج', unit: 'حبة', netQty: 50, netValue: null, invoices: 1, distinctItems: 1, share: 1, lastPurchase: '2026-11-18', basket: [] },
       { section: 'bottom_products', rank: 1, entityType: 'item', id: 3, name: 'منتج ج', unit: 'حبة', netQty: 50, netValue: null, invoices: 1, distinctItems: 1, share: 1, lastPurchase: '2026-11-18', basket: [] },
+      { section: 'zero_sale_products', rank: null, entityType: 'item', id: 4, name: 'منتج لم يباع', unit: 'علبة', netQty: 0, netValue: null, invoices: 0, distinctItems: 0, share: null, lastPurchase: null, basket: [] },
       { section: 'top_customers', rank: 1, entityType: 'customer', id: 11, name: 'عميل ألف', unit: null, netQty: null, netValue: 3000, invoices: 2, distinctItems: 2, share: 0.6, lastPurchase: '2026-11-20', basket: [{ itemId: 1, itemName: 'منتج أ', unit: 'علبة', netQty: 80 }, { itemId: 2, itemName: 'منتج ب', unit: 'حبة', netQty: 20 }] },
       { section: 'top_customers', rank: 2, entityType: 'customer', id: 15, name: 'عميل جيم', unit: null, netQty: null, netValue: 2000, invoices: 1, distinctItems: 2, share: 0.4, lastPurchase: '2026-11-18', basket: [{ itemId: 1, itemName: 'منتج أ', unit: 'علبة', netQty: 10 }, { itemId: 3, itemName: 'منتج ج', unit: 'حبة', netQty: 50 }] },
       { section: 'bottom_customers', rank: 1, entityType: 'customer', id: 12, name: 'عميل باء', unit: null, netQty: null, netValue: 1500, invoices: 1, distinctItems: 1, share: 0.3333333, lastPurchase: '2026-11-10', basket: [{ itemId: 3, itemName: 'منتج ج', unit: 'حبة', netQty: 50 }] },
@@ -178,7 +187,9 @@ const RESULT_FIXTURES = {
       productsByUnit: [
         { unit: 'علبة', top: [{ name: 'منتج أ', netQty: 100 }], bottom: [{ name: 'منتج ب', netQty: 10 }] },
         { unit: 'حبة', top: [{ name: 'منتج ج', netQty: 50 }], bottom: [{ name: 'منتج ج', netQty: 50 }] }
-      ]
+      ],
+      zeroSaleProducts: [{ id: 4, name: 'منتج لم يباع', unit: 'علبة', netQty: 0 }],
+      concentration: { top5: 0.6, top10: 1 }
     },
     charts: [{
       type: 'bars', key: 'top_products_علبة', title: 'الأكثر مبيعاً — علبة',
@@ -306,6 +317,7 @@ async function run() {
   const W1 = db.getMainWarehouse().id;
   const rawNew = db.addItem({ code: 'RAW-NEW', name: 'خام جديد', base_unit: 'أمبول', category: 'خام' });
   const rawReworked = db.addItem({ code: 'RAW-REWORK', name: 'خام محرز', base_unit: 'أمبول', category: 'خام' });
+  const rawReturn = db.addItem({ code: 'RAW-RETURN', name: 'خام مرتجع', base_unit: 'أمبول', category: 'خام' });
   const good = db.addItem({ code: 'GOOD', name: 'منتج سليم', base_unit: 'علبة', category: 'منتج تام' });
   const defectPre = db.addItem({ code: 'DEFECT-PRE', name: 'تالف قبل الإنتاج', base_unit: 'علبة', category: 'منتج تام' });
   const defectPost = db.addItem({ code: 'DEFECT-POST', name: 'تالف بعد الإنتاج', base_unit: 'علبة', category: 'منتج تام' });
@@ -324,7 +336,7 @@ async function run() {
     items: [
       { role: 'raw_new', item_id: rawNew.id, source_kind: 'prod_issue' },
       { role: 'raw_reworked', item_id: rawReworked.id, source_kind: 'prod_issue' },
-      { role: 'raw_return', item_id: rawNew.id, source_kind: 'sale_return' },
+      { role: 'raw_return', item_id: rawReturn.id, source_kind: 'prod_issue' },
       { role: 'good', item_id: good.id, source_kind: 'prod_receipt' },
       { role: 'defect_pre', item_id: defectPre.id, source_kind: 'prod_receipt' },
       { role: 'defect_post', item_id: defectPost.id, source_kind: 'prod_receipt' },
@@ -334,6 +346,12 @@ async function run() {
   });
   db.smartPriceSave({
     profile_id: seededProfile.id, role: 'good_sale_price', amount: 20, valid_from: '2026-11-01'
+  });
+  db.smartPriceSave({
+    profile_id: seededProfile.id, role: 'good_sale_price', amount: 888, valid_from: '2026-01-01', valid_to: '2026-09-30'
+  });
+  db.smartPriceSave({
+    profile_id: seededProfile.id, role: 'good_sale_price', amount: 999, valid_from: '2099-01-01'
   });
   db.smartTargetSave({
     profile_id: seededProfile.id, condition: 'new', defect_rate: 0.02, valid_from: '2026-11-01'
@@ -483,10 +501,13 @@ async function run() {
     docs: getComputedStyle(document.getElementById('docReportsMain')).display === 'none',
     manager: !!document.getElementById('srProfileManager'),
     output: !!document.getElementById('srOutput'),
-    inputs: !!document.getElementById('srInputs')
+    inputs: !!document.getElementById('srInputs'),
+    paper: !!document.getElementById('srPaper'),
+    orient: !!document.getElementById('srOrient')
   }))()`);
   check('smart workspace opens inside the unchanged Reports view', shell.view && shell.smart && shell.docs, shell);
   check('required shell and profile-manager nodes exist', shell.manager && shell.output && shell.inputs, shell);
+  check('visible smart paper and orientation controls exist', shell.paper && shell.orient, shell);
 
   eq('the five tabs have the exact Arabic labels and order',
     await js(`[...document.querySelectorAll('#srTabs [data-sr-tab]')].map(x => x.textContent.trim())`), TABS);
@@ -605,13 +626,25 @@ async function run() {
     to.value = '2026-10-15'; to.dispatchEvent(new Event('change', { bubbles: true }));
     fallback.checked = true; fallback.dispatchEvent(new Event('change', { bubbles: true }));
     const shown = document.getElementById('srPrices').textContent.includes('20 دولار')
-      && document.getElementById('srPrices').textContent.includes('تقديري');
+      && document.getElementById('srPrices').textContent.includes('تقديري')
+      && !document.getElementById('srPrices').textContent.includes('888')
+      && !document.getElementById('srPrices').textContent.includes('999');
     fallback.checked = false; fallback.dispatchEvent(new Event('change', { bubbles: true }));
     from.value = '2026-11-01'; from.dispatchEvent(new Event('change', { bubbles: true }));
     to.value = '2026-11-15'; to.dispatchEvent(new Event('change', { bubbles: true }));
     const validAgain = document.getElementById('srPrices').textContent.includes('20')
       && !document.getElementById('srPrices').textContent.includes('تقديري');
     return shown && validAgain;
+  })()`));
+  check('all-period prices are labeled estimated even when fallback is off', await js(`(() => {
+    document.querySelector('#srPeriods [data-period="all"]').click();
+    const shown = document.getElementById('srPrices').textContent.includes('20 دولار')
+      && document.getElementById('srPrices').textContent.includes('تقديري');
+    const from = document.getElementById('srFrom');
+    const to = document.getElementById('srTo');
+    from.value = '2026-11-01'; from.dispatchEvent(new Event('change', { bubbles: true }));
+    to.value = '2026-11-15'; to.dispatchEvent(new Event('change', { bubbles: true }));
+    return shown;
   })()`));
   check('manual defect allocation validates non-negative numbers and builds numeric filters', await js(`(async () => {
     const ids = ['srAllocPreNew','srAllocPreReworked','srAllocPostNew','srAllocPostReworked'];
@@ -647,6 +680,26 @@ async function run() {
     const input = host.querySelector('.combo-input');
     return input && input.value === 'الكل';
   })`));
+  eq('profile source choices are filtered by role and raw_return defaults to production issue', await js(`(() => {
+    const expected = {
+      raw_new: ['prod_issue'], raw_reworked: ['prod_issue'], raw_return: ['prod_issue', 'prod_receipt'],
+      good: ['prod_receipt'], defect_pre: ['prod_receipt'], defect_post: ['prod_receipt'],
+      ready_made: ['sale', 'sale_return'], excluded: ['prod_issue', 'prod_receipt', 'sale', 'sale_return']
+    };
+    return Object.fromEntries(Object.entries(expected).map(([role, values]) => {
+      const select = document.getElementById('srSource_' + role);
+      return [role, { values: select ? [...select.options].map(option => option.value) : [], selected: select ? select.value : null }];
+    }));
+  })()`), {
+    raw_new: { values: ['prod_issue'], selected: 'prod_issue' },
+    raw_reworked: { values: ['prod_issue'], selected: 'prod_issue' },
+    raw_return: { values: ['prod_issue', 'prod_receipt'], selected: 'prod_issue' },
+    good: { values: ['prod_receipt'], selected: 'prod_receipt' },
+    defect_pre: { values: ['prod_receipt'], selected: 'prod_receipt' },
+    defect_post: { values: ['prod_receipt'], selected: 'prod_receipt' },
+    ready_made: { values: ['sale', 'sale_return'], selected: 'sale' },
+    excluded: { values: ['prod_issue', 'prod_receipt', 'sale', 'sale_return'], selected: 'sale' }
+  });
   check('an empty profile name shows an Arabic inline error', await js(`(() => {
     ${clickModalSaveCode()};
     return true;
@@ -664,7 +717,7 @@ async function run() {
     return true;
   })()`).then(async () => {
     check('raw_new can be selected in the manager', await pickCombo('.overlay .modal [data-sr-role="raw_new"]', 'خام جديد'));
-    check('raw_return can be selected in the manager', await pickCombo('.overlay .modal [data-sr-role="raw_return"]', 'خام جديد'));
+    check('raw_return can be selected in the manager', await pickCombo('.overlay .modal [data-sr-role="raw_return"]', 'خام مرتجع'));
     check('ready_made can be selected in the manager', await pickCombo('.overlay .modal [data-sr-role="ready_made"]', 'منتج جاهز'));
     await clickModalSave();
     await waitFor(() => js(`document.querySelectorAll('.overlay .modal').length === 0`), 'profile save');
@@ -859,12 +912,26 @@ async function run() {
   })()`);
   check('production renders KPI cards, reconciliation, defect bars, table, costs, and quality badges',
     productionView.text.includes('الخام المصروف') && productionView.text.includes('مطابقة الخام والمخرجات')
-      && productionView.text.includes('مقارنة التالف: جديد ومحرز') && productionView.text.includes('تكلفة الخام')
+      && productionView.text.includes('مقارنة التالف: جديد ومحرز') && productionView.text.includes('11.57%')
+      && productionView.text.includes('تكلفة الخام')
       && productionView.table.includes('قالب 1080') && productionView.quality.length === 3, productionView);
   eq('a null production margin renders an em dash instead of fake zero', productionView.margin, '—');
   check('production charts are accessible inline SVG without canvas',
     productionView.charts.length >= 2 && productionView.canvas === 0
       && productionView.charts.every(chart => !!chart.viewBox && chart.role === 'img'), productionView.charts);
+  check('historical baseline chart values render as percentages rather than raw decimals',
+    productionView.charts[1].text.includes('3%') && productionView.charts[1].text.includes('5%')
+      && productionView.charts[1].text.includes('12%') && !productionView.charts[1].text.includes('0.03'),
+    productionView.charts[1].text);
+  check('smart paper and orientation controls drive export geometry', await js(`(() => {
+    document.querySelector('#srPaper [data-paper="a5"]').click();
+    document.querySelector('#srOrient [data-orient="landscape"]').click();
+    const selected = SamSmartReports.sheetOpts(0);
+    const ok = selected && selected.paper === 'a5' && selected.landscape === true;
+    document.querySelector('#srPaper [data-paper="a4"]').click();
+    document.querySelector('#srOrient [data-orient="portrait"]').click();
+    return ok;
+  })()`));
   eq('production quality badges preserve ok/warn/bad levels', productionView.quality, ['ok', 'warn', 'bad']);
   check('snake_case money KPIs use money icons and Theme A icon tones', (() => {
     const money = productionView.kpis.filter(kpi => ['raw_cost', 'production_value', 'margin'].includes(kpi.key));
@@ -927,7 +994,10 @@ async function run() {
       margin: combined ? combined.margin : undefined,
       numericIssued: combined ? typeof combined.issued : undefined,
       estimated: combined ? combined.estimated : undefined,
-      summaryValueNum: !!summary && summary.columns.find(column => column.key === 'value')?.num === true,
+      summaryRatePct: !!summary && summary.columns.find(column => column.key === 'quality_rate')?.pct === true,
+      summaryRateFmt: summary?.columns.find(column => column.key === 'quality_rate')?.fmt || null,
+      summaryMoney: !!summary && summary.columns.find(column => column.key === 'raw_cost')?.money === true,
+      summaryCurrencyHeader: summary?.columns.find(column => column.key === 'raw_cost')?.header || '',
       adapterErrors,
       missingTotalKeys: Object.keys(resultTotals).filter(key => !totalKeys.has(key) || !detailKeys.has(key)),
       scalarTotals: Object.fromEntries(['unitsCompatible', 'mappingsComplete', 'closed', 'estimated']
@@ -940,7 +1010,9 @@ async function run() {
   eq('export sheet names match the Task 7 contract', exportSnapshot.names, ['الملخص', 'التفاصيل', 'جودة البيانات', 'الرسوم']);
   check('export details keep full numeric/null columns while naming a print subset',
     exportSnapshot.fullColumns > exportSnapshot.printColumns && exportSnapshot.numericIssued === 'number'
-      && exportSnapshot.summaryValueNum && exportSnapshot.margin === null, exportSnapshot);
+      && exportSnapshot.summaryRatePct && exportSnapshot.summaryRateFmt === '0.00%'
+      && exportSnapshot.summaryMoney && exportSnapshot.summaryCurrencyHeader.includes('دولار')
+      && exportSnapshot.margin === null, exportSnapshot);
   eq('every export column has exactly the adapter fields and valid field types', exportSnapshot.adapterErrors, []);
   check('export row values are scalar and booleans become Arabic yes/no strings',
     exportSnapshot.estimated === 'لا', exportSnapshot.estimated);
@@ -1046,7 +1118,7 @@ async function run() {
       charts: [...output.querySelectorAll('.sr-chart svg')].map(node => node.textContent),
       barTitles: [...output.querySelectorAll('.sr-chart svg rect title')].map(node => node.textContent.trim()),
       basketCharts: [...output.querySelectorAll('.sr-chart-stack')]
-        .filter(node => node.querySelector('figcaption')?.textContent.includes('سلال العملاء الأكثر شراءً'))
+        .filter(node => node.querySelector('figcaption')?.textContent.includes('سلة'))
         .map(node => ({ title: node.querySelector('figcaption').textContent.trim(), text: node.textContent.replace(/\\s+/g, ' ').trim() })),
       inactiveText: output.querySelector('[data-sr-ranking-section="inactive_customers"]')?.textContent.replace(/\\s+/g, ' ').trim() || '',
       incompleteText: output.querySelector('[data-sr-ranking-section="incomplete_customers"]')?.textContent.replace(/\\s+/g, ' ').trim() || '',
@@ -1057,16 +1129,23 @@ async function run() {
       })()
     };
   })()`);
-  check('ranking renders four top/bottom tables plus inactive and incomplete customer lists',
+  check('ranking renders product/customer tables plus return-only, zero-sale, inactive, and incomplete lists',
     rankingView.text.includes('العملاء الأقل شراءً') && rankingView.text.includes('العملاء غير النشطين')
-      && rankingView.text.includes('عملاء ببيانات ناقصة') && rankingView.sections.length === 6, rankingView);
-  check('ranking derives one stacked basket chart per unit from top-customer rows', (() => {
-    const box = rankingView.basketCharts.find(chart => chart.title.endsWith('— علبة'));
-    const piece = rankingView.basketCharts.find(chart => chart.title.endsWith('— حبة'));
-    return rankingView.basketCharts.length === 2 && !!box && !!piece
-      && box.text.includes('منتج أ: 90') && !box.text.includes('منتج ج')
-      && piece.text.includes('منتج ب: 20') && piece.text.includes('منتج ج: 50')
-      && !piece.text.includes('منتج ج: 100');
+      && rankingView.text.includes('أصناف بمرتجعات صافية فقط') && rankingView.text.includes('أصناف لم تُباع خلال الفترة')
+      && rankingView.text.includes('تركّز أكبر ٥ عملاء') && rankingView.text.includes('عملاء ببيانات ناقصة')
+      && rankingView.sections.length === 8, rankingView);
+  check('ranking derives each top customer own stacked item mix per unit', (() => {
+    const find = (title) => rankingView.basketCharts.find(chart => chart.title === title);
+    const alphaBox = find('سلة عميل ألف — علبة');
+    const jimBox = find('سلة عميل جيم — علبة');
+    const alphaPiece = find('سلة عميل ألف — حبة');
+    const jimPiece = find('سلة عميل جيم — حبة');
+    return rankingView.basketCharts.length === 4 && !!alphaBox && !!jimBox && !!alphaPiece && !!jimPiece
+      && alphaBox.text.includes('منتج أ: 80') && !alphaBox.text.includes('منتج ب')
+      && jimBox.text.includes('منتج أ: 10')
+      && alphaPiece.text.includes('منتج ب: 20') && !alphaPiece.text.includes('منتج ج')
+      && jimPiece.text.includes('منتج ج: 50')
+      && !rankingView.basketCharts.some(chart => chart.text.includes('منتج أ: 90') || chart.text.includes('منتج ج: 100'));
   })(), rankingView.basketCharts);
   check('ranking unit bars align bottom-product values with their own labels',
     rankingView.barTitles.includes('منتج ب — الأقل مبيعاً: 10')
@@ -1143,8 +1222,9 @@ async function run() {
     { type: plansView.exportTotals.actionType, data: plansView.exportTotals.dataSufficient, backtest: plansView.exportTotals.backtestSufficient },
     { type: 'string', data: 'نعم', backtest: 'نعم' });
 
-  const probeText = (value) => Array.isArray(value) ? value.join(',')
-    : value && typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const probeText = (value) => value == null || value === '' ? '—'
+    : Array.isArray(value) ? value.join(',')
+      : value && typeof value === 'object' ? JSON.stringify(value) : String(value);
   const runFilterProbe = async (key) => {
     const before = stockSnapshot();
     const outcome = await js(`(async () => {
@@ -1241,6 +1321,24 @@ async function run() {
   await verifyFilterProbe('current-price fallback', 'production', 'allowCurrentPriceFallback',
     () => setCheckbox('srCurrentPrice', false), () => setCheckbox('srCurrentPrice', true),
     () => setCheckbox('srCurrentPrice', false));
+  await verifyFilterProbe('historical comparison toggle', 'production', 'compareHistory',
+    () => setCheckbox('srCompareHistory', true), () => setCheckbox('srCompareHistory', false),
+    () => setCheckbox('srCompareHistory', true));
+  await verifyFilterProbe('target comparison toggle', 'production', 'compareTargets',
+    () => setCheckbox('srCompareTargets', true), () => setCheckbox('srCompareTargets', false),
+    () => setCheckbox('srCompareTargets', true));
+  check('currency and operational note are sent in executed report filters', await js(`(async () => {
+    const currency = document.getElementById('srCurrency');
+    currency.value = 'دولار'; currency.dispatchEvent(new Event('change', { bubbles: true }));
+    const note = document.getElementById('srNote');
+    note.value = 'ملاحظة تشغيل للاختبار'; note.dispatchEvent(new Event('input', { bubbles: true }));
+    const outcome = await SamSmartReports.run();
+    const sent = window.__smartRunPayloads.at(-1)?.args[0];
+    return outcome.ok === true && sent.currency === 'دولار'
+      && sent.operationalNote === 'ملاحظة تشغيل للاختبار'
+      && outcome.filters.currency === 'دولار'
+      && outcome.filters.operationalNote === 'ملاحظة تشغيل للاختبار';
+  })()`));
   await verifyFilterProbe('manual defect allocation', 'production', 'defectAllocation',
     () => setAllocation(''), () => setAllocation('7'), () => setAllocation(''));
   await verifyFilterProbe('customer multi-select', 'customers', 'partyIds',
@@ -1276,6 +1374,10 @@ async function run() {
   await verifyFilterProbe('period shortcut', 'production', 'dateFrom',
     () => setDates('2026-11-01', '2026-11-15'),
     () => js(`document.querySelector('#srPeriods [data-period="d30"]').click()`),
+    () => setDates('2026-11-01', '2026-11-15'));
+  await verifyFilterProbe('all periods shortcut', 'production', 'dateFrom',
+    () => setDates('2026-11-01', '2026-11-15'),
+    () => js(`document.querySelector('#srPeriods [data-period="all"]').click()`),
     () => setDates('2026-11-01', '2026-11-15'));
   await verifyFilterProbe('ready-made item multi-select', 'ready', 'itemIds',
     async () => {
@@ -1486,6 +1588,10 @@ async function run() {
 
   await js(`sam.auth.login('reports-only','reports123')`);
   await waitFor(() => js(`SamSession.user && SamSession.user.username === 'reports-only'`), 'reports-only login');
+  await js(`localStorage.setItem('sam.smartreports.v1', JSON.stringify({
+    currency: 'دولار', allowCurrentPriceFallback: true, compareHistory: false,
+    compareTargets: false, showQuality: false, note: 'ملاحظة محفوظة'
+  }))`);
   await js(`location.reload()`);
   await waitFor(() => js(`!!document.querySelector('.nav-item[data-view="reports"]')`), 'reports-only renderer');
   await js(`(() => {
@@ -1508,6 +1614,12 @@ async function run() {
     addDisabled: document.getElementById('srAddProfile').disabled,
     pricesDisabled: document.getElementById('srManagePrices').disabled,
     targetsDisabled: document.getElementById('srSaveTargets').disabled,
+    currency: document.getElementById('srCurrency').value,
+    currentPrice: document.getElementById('srCurrentPrice').checked,
+    compareHistory: document.getElementById('srCompareHistory').checked,
+    compareTargets: document.getElementById('srCompareTargets').checked,
+    showQuality: document.getElementById('srShowQuality').checked,
+    note: document.getElementById('srNote').value,
     calls: window.__smartCalls.slice()
   }))()`);
   check('reports-only users get populated smartReferences lists',
@@ -1515,6 +1627,10 @@ async function run() {
       && reportsOnly.profile.includes('قالب كبير للاختبار') && reportsOnly.calls.includes('smartReferences'), reportsOnly);
   check('reports-only users cannot invoke configuration saves from the UI',
     reportsOnly.canManage === false && reportsOnly.addDisabled && reportsOnly.pricesDisabled && reportsOnly.targetsDisabled, reportsOnly);
+  check('persisted currency and checkbox states are reapplied to visible controls',
+    reportsOnly.currency === 'دولار' && reportsOnly.currentPrice === true
+      && reportsOnly.compareHistory === false && reportsOnly.compareTargets === false
+      && reportsOnly.showQuality === false && reportsOnly.note === 'ملاحظة محفوظة', reportsOnly);
   const realItemOptions = await comboOptions('#srItems');
   check('the reports-only item list contains real items, not only «الكل»',
     realItemOptions.length > 1 && realItemOptions.includes('خام جديد') && realItemOptions.includes('منتج جاهز'), realItemOptions);

@@ -141,10 +141,11 @@ const RESULT_FIXTURE = {
   title: 'مطابقة الإنتاج والتكاليف',
   subtitle: 'فترة ثابتة لاختبار التصدير',
   generatedAt: '2026-11-28T12:00:00.000Z',
-  filters: { page: 'production' },
+  filters: { page: 'production', currency: 'دولار' },
   summary: [
     { key: 'issued', label: 'الخام المصروف', value: 21600, unit: 'أمبول', tone: 'info' },
-    { key: 'production_value', label: 'قيمة الإنتاج', value: 4500, unit: 'ريال يمني', tone: 'ok' },
+    { key: 'defect_rate', label: 'نسبة التالف', value: 0.1157, unit: 'نسبة', tone: 'warn' },
+    { key: 'production_value', label: 'قيمة الإنتاج', value: 4500, unit: 'دولار', tone: 'ok' },
     { key: 'margin', label: 'هامش الإنتاج التقديري', value: null, unit: 'ريال يمني', tone: 'warn' }
   ],
   rows: [{
@@ -340,6 +341,10 @@ async function checkRendererSheetProjection() {
   assert.match(options.bodyHtml, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
   assert.doesNotMatch(options.bodyHtml, /<img src=x/);
   assert.equal(renderer.calls.sheets.length, 0, 'sheetOpts stays pure until SamUI.sheet builds the node');
+  const summaryOptions = renderer.api.sheetOpts(0);
+  assert.match(summaryOptions.bodyHtml, /<svg/);
+  assert.match(summaryOptions.bodyHtml, /مطابقة الخام والمخرجات/);
+  assert.match(summaryOptions.bodyHtml, /سليم/);
 }
 
 async function checkRendererExcelSpecs() {
@@ -367,7 +372,7 @@ async function checkRendererExcelSpecs() {
   assert.deepEqual(Object.keys(flat).sort(), ['columns', 'fileName', 'meta', 'rows', 'sheetName', 'subtitle', 'title', 'totals']);
   assert.equal(flat.sheetName, 'الملخص');
   assert.equal(flat.rows[0].value, 21600);
-  assert.equal(flat.rows[2].value, null);
+  assert.equal(flat.rows.find((row) => row.key === 'margin').value, null);
 }
 
 async function checkRendererPdfUsesEveryFrozenSheet() {
@@ -389,6 +394,9 @@ async function checkRendererPdfUsesEveryFrozenSheet() {
   assert.match(nodeText(node), /21,600/);
   assert.match(nodeText(node), /4,500/);
   assert.match(nodeText(node), /أُخفي من الورق/);
+  assert.match(nodeText(node), /<svg/);
+  assert.match(nodeText(node), /مطابقة الخام والمخرجات/);
+  assert.match(nodeText(node), /سليم/);
 }
 
 async function checkRendererPrintSerializesPreviewAndPdf() {
@@ -548,8 +556,8 @@ async function checkRendererExcelWritesRealWorkbook() {
   const summaryHeader = headerRow(summary, 'المفتاح');
   const summaryRows = rowsBelow(summary, summaryHeader);
   assert.equal(summaryRows[0].getCell(3).value, 21600);
-  assert.equal(summaryRows[1].getCell(3).value, 4500);
-  assert.equal(summaryRows[2].getCell(3).value, null);
+  assert.equal(summaryRows.find((row) => row.getCell(1).value === 'production_value').getCell(3).value, 4500);
+  assert.equal(summaryRows.find((row) => row.getCell(1).value === 'margin').getCell(3).value, null);
 }
 
 function pdfWords(file) {
@@ -595,8 +603,11 @@ async function withSmartRenderer(run, name = 'focused') {
     <base href="${rendererUrl}/">
     <link rel="stylesheet" href="css/theme.css"><link rel="stylesheet" href="css/app.css">
     <link rel="stylesheet" href="css/smartreports.css"><link rel="stylesheet" href="css/print.css">
-    </head><body><div id="toasts"></div><div id="printHost" class="print-host"></div>
-    <div id="srTabs"></div><div id="srInputBody"></div><div id="srOutput"></div><div id="srProfileManager"></div>
+    </head><body><div id="toasts" class="toasts"></div><div id="printHost" class="print-host"></div>
+    <div class="content"><div id="srTabs"></div><div id="srInputBody"></div><div id="srOutput"></div><div id="srProfileManager"></div>
+      <div id="srExportStatus" class="sr-export-status" role="status" aria-live="polite" hidden></div>
+      <button type="button" id="btnSmartPrint">طباعة</button><button type="button" id="btnSmartPdf">PDF</button><button type="button" id="btnSmartExcel">Excel</button>
+    </div>
     </body></html>`;
   fs.writeFileSync(htmlFile, html, 'utf8');
   const win = new BrowserWindow({ width: 1440, height: 900, show: false });
@@ -762,6 +773,65 @@ async function checkPreviewCleanupCannotClearNewerExportHost() {
   }, 'preview-host-race');
 }
 
+async function checkExportProgressAndButtonLocks() {
+  await withSmartRenderer(async ({ js }) => {
+    await preparePendingPrint(js);
+    const printing = js('SamSmartReports.print()');
+    await waitForRenderer(() => js("!!document.querySelector('.pv')"), 'print progress preview');
+    const printProgress = await js(`(() => ({
+      text: document.getElementById('srExportStatus').textContent,
+      hidden: document.getElementById('srExportStatus').hidden,
+      disabled: ['btnSmartPrint', 'btnSmartPdf', 'btnSmartExcel'].map(id => document.getElementById(id).disabled)
+    }))()`);
+    assert.match(printProgress.text, /طباعة/);
+    assert.equal(printProgress.hidden, false);
+    assert.deepEqual(printProgress.disabled, [true, true, true]);
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await printing;
+    assert.equal(await js(`document.getElementById('srExportStatus').hidden`), true);
+
+    await js(`(() => {
+      window.__pdfRequest = null;
+      window.sam.win.savePdf = (options) => new Promise(resolve => {
+        window.__pdfRequest = options;
+        window.__finishPdf = resolve;
+      });
+    })()`);
+    const pdfing = js('SamSmartReports.pdf()');
+    await waitForRenderer(() => js('!!window.__pdfRequest'), 'PDF progress');
+    const pdfProgress = await js(`(() => ({
+      text: document.getElementById('srExportStatus').textContent,
+      hidden: document.getElementById('srExportStatus').hidden,
+      disabled: ['btnSmartPrint', 'btnSmartPdf', 'btnSmartExcel'].every(id => document.getElementById(id).disabled)
+    }))()`);
+    assert.match(pdfProgress.text, /PDF/);
+    assert.equal(pdfProgress.hidden, false);
+    assert.equal(pdfProgress.disabled, true);
+    await js(`window.__finishPdf({ ok: true, path: ${JSON.stringify(path.join(OUT, 'progress.pdf'))} })`);
+    assert.equal((await pdfing).ok, true);
+    assert.equal(await js(`document.getElementById('srExportStatus').hidden`), true);
+    assert.equal(await js(`['btnSmartPrint', 'btnSmartPdf', 'btnSmartExcel'].every(id => !document.getElementById(id).disabled)`), true);
+
+    await js(`(() => {
+      window.sam.app.saveXlsx = () => new Promise(resolve => { window.__finishExcel = resolve; });
+    })()`);
+    const exceling = js('SamSmartReports.excel()');
+    await waitForRenderer(() => js('!!window.__finishExcel'), 'Excel progress');
+    const excelProgress = await js(`(() => ({
+      text: document.getElementById('srExportStatus').textContent,
+      hidden: document.getElementById('srExportStatus').hidden,
+      disabled: ['btnSmartPrint', 'btnSmartPdf', 'btnSmartExcel'].every(id => document.getElementById(id).disabled)
+    }))()`);
+    assert.match(excelProgress.text, /Excel/);
+    assert.equal(excelProgress.hidden, false);
+    assert.equal(excelProgress.disabled, true);
+    await js(`window.__finishExcel({ ok: true, data: { path: ${JSON.stringify(path.join(OUT, 'progress.xlsx'))} } })`);
+    assert.equal((await exceling).ok, true);
+    assert.equal(await js(`document.getElementById('srExportStatus').hidden`), true);
+    assert.equal(await js(`['btnSmartPrint', 'btnSmartPdf', 'btnSmartExcel'].every(id => !document.getElementById(id).disabled)`), true);
+  }, 'export-progress');
+}
+
 async function checkRealRendererIntegration() {
   await withSmartRenderer(async ({ js, win }) => {
     const screen = await js(`(async () => {
@@ -828,6 +898,8 @@ async function checkRealRendererIntegration() {
         sheets: host.querySelectorAll('.sheet').length,
         printing: document.body.classList.contains('is-printing'),
         text: host.textContent,
+        chartTitles: [...host.querySelectorAll('.sr-chart figcaption')].map(node => node.textContent),
+        svgCount: host.querySelectorAll('.sr-chart svg').length,
         headers: details ? [...details.querySelectorAll('thead th')].map(node => node.textContent) : [],
         landscape: window.__pdfRequest.landscape
       };
@@ -839,22 +911,32 @@ async function checkRealRendererIntegration() {
     assert.match(staged.text, /21,600/);
     assert.match(staged.text, /4,500/);
     assert.match(staged.text, /أُخفي من الورق/);
+    assert.deepEqual(staged.chartTitles, ['مطابقة الخام والمخرجات']);
+    assert.equal(staged.svgCount, 1);
     const pages = await capturePdf(win, pdfPath, staged.landscape);
     await js('window.__finishPdf({ ok: true, path: ' + JSON.stringify(pdfPath) + ' })');
     assert.equal((await pdfing).ok, true);
     const words = pages.flatMap((page) => page.words.map((word) => word.text));
     assert.ok(words.some((word) => word.includes('21,600')), 'PDF must contain the frozen issued total');
     assert.ok(words.some((word) => word.includes('4,500')), 'PDF must contain the frozen production value');
+    assert.ok(words.some((word) => word.includes('11.57%')), 'PDF must print 0.1157 as 11.57%');
     const arabicWords = words.map((word) => word.normalize('NFKC').replace(/[\u064B-\u065F\u0670]/g, ''));
+    assert.ok(arabicWords.join('').includes('مطابقةالخاموالمخرجات'), 'PDF must include the SVG chart title');
+    assert.ok(pages[0].words.some((word) => word.text.normalize('NFKC').includes('والمخرجات')), 'the summary PDF page must include the rendered SVG chart');
+    assert.ok(arabicWords.join('').includes('سليم'), 'PDF must include SVG chart labels');
     assert.ok(arabicWords.join('').includes('معرف'), 'PDF must disclose the omitted column');
+    assert.equal(pages.length, 4, 'PDF must contain only the four frozen report sheets');
     assert.ok(pages.every((page) => page.words.length > 0), 'PDF pages must not be blank');
     assert.ok(pages.every((page) => Math.abs(page.w - 595) < 2 && Math.abs(page.h - 842) < 2), 'default PDF pages must be A4 portrait');
 
     await js(`(() => {
-      const controls = document.createElement('div');
-      controls.id = 'drPaper';
-      controls.innerHTML = '<button type="button" class="on" data-paper="a5">A5</button><button type="button" class="on" data-orient="landscape">أفقي</button>';
-      document.body.appendChild(controls);
+      const paper = document.createElement('div');
+      paper.id = 'srPaper';
+      paper.innerHTML = '<button type="button" class="on" data-paper="a5">A5</button>';
+      const orient = document.createElement('div');
+      orient.id = 'srOrient';
+      orient.innerHTML = '<button type="button" class="on" data-orient="landscape">أفقي</button>';
+      document.querySelector('.content').append(paper, orient);
       window.__pdfRequest = null;
     })()`);
     const a5Path = path.join(OUT, 'renderer-smart-a5-landscape.pdf');
@@ -871,11 +953,12 @@ async function checkRealRendererIntegration() {
     const a5Pages = await capturePdf(win, a5Path, a5Staged.landscape);
     await js('window.__finishPdf({ ok: true, path: ' + JSON.stringify(a5Path) + ' })');
     assert.equal((await a5Pdfing).ok, true);
+    assert.ok(a5Pages.every((page) => page.words.some((word) => word.text.includes('SAM'))), 'A5 PDF must not include stray application controls or blank pages');
     assert.ok(a5Pages.every((page) => Math.abs(page.w - 595) < 2 && Math.abs(page.h - 420) < 2), 'selected PDF pages must be A5 landscape');
     assert.ok(a5Pages.every((page) => page.words.length > 0), 'A5 PDF pages must not be blank');
 
     await js(`(() => {
-      document.querySelector('#drPaper [data-paper]').dataset.paper = 'a4';
+      document.querySelector('#srPaper [data-paper]').dataset.paper = 'a4';
       window.__pdfRequest = null;
     })()`);
     const a4LandscapePath = path.join(OUT, 'renderer-smart-a4-landscape.pdf');
@@ -893,6 +976,7 @@ async function checkRealRendererIntegration() {
     await js('window.__finishPdf({ ok: true, path: ' + JSON.stringify(a4LandscapePath) + ' })');
     assert.equal((await a4LandscapePdfing).ok, true);
     assert.equal(await js('document.body.style.page'), '', 'named host geometry must be restored after export');
+    assert.ok(a4LandscapePages.every((page) => page.words.some((word) => word.text.includes('SAM'))), 'A4 landscape PDF must not include stray application controls or blank pages');
     assert.ok(a4LandscapePages.every((page) => Math.abs(page.w - 842) < 2 && Math.abs(page.h - 595) < 2), 'selected PDF pages must be A4 landscape');
     assert.ok(a4LandscapePages.every((page) => page.words.length > 0), 'A4 landscape PDF pages must not be blank');
 
@@ -914,10 +998,18 @@ async function checkRealRendererIntegration() {
     const workbook = await readWorkbook(excelPath);
     assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['الملخص', 'التفاصيل', 'جودة البيانات', 'الرسوم']);
     const summary = workbook.worksheets[0];
-    const summaryRows = rowsBelow(summary, headerRow(summary, 'المفتاح'));
-    assert.equal(summaryRows[0].getCell(3).value, 21600);
-    assert.equal(summaryRows[1].getCell(3).value, 4500);
-    assert.equal(summaryRows[2].getCell(3).value, null);
+    const summaryHeader = headerRow(summary, 'الخام المصروف');
+    const summaryHeaders = valuesOf(summaryHeader);
+    const summaryRows = rowsBelow(summary, summaryHeader);
+    assert.equal(summaryRows.length, 1);
+    const issuedCell = summaryRows[0].getCell(summaryHeaders.indexOf('الخام المصروف') + 1);
+    const rateCell = summaryRows[0].getCell(summaryHeaders.indexOf('نسبة التالف') + 1);
+    const moneyIndex = summaryHeaders.findIndex((header) => header.includes('قيمة الإنتاج') && header.includes('دولار'));
+    const moneyCell = summaryRows[0].getCell(moneyIndex + 1);
+    assert.equal(issuedCell.value, 21600);
+    assert.equal(rateCell.value, 0.1157);
+    assert.equal(rateCell.numFmt, '0.00%');
+    assert.equal(moneyCell.value, 4500);
     const details = workbook.worksheets[1];
     const detailHeader = headerRow(details, 'معرّف القالب');
     const detailHeaders = valuesOf(detailHeader);
@@ -926,6 +1018,12 @@ async function checkRealRendererIntegration() {
     assert.equal(detailRows[0].getCell(detailHeaders.indexOf('الخام المصروف') + 1).value, 21600);
     assert.equal(detailRows[0].getCell(detailHeaders.indexOf('قيمة الإنتاج') + 1).value, 4500);
     assert.equal(detailRows[0].getCell(detailHeaders.indexOf('الوسيط التاريخي') + 1).value, 0.05);
+    const chartSheet = workbook.worksheets[3];
+    const chartValues = [];
+    chartSheet.eachRow({ includeEmpty: false }, (row) => chartValues.push(...valuesOf(row)));
+    assert.equal(chartSheet.name, 'الرسوم');
+    assert.ok(chartValues.includes('مطابقة الخام والمخرجات'));
+    assert.ok(chartValues.includes('سليم'));
 
     const parity = await js(`(() => ({
       reportCalls: window.__reportCalls.slice(),
@@ -965,6 +1063,7 @@ async function runElectronRendererChecks({ finish = true } = {}) {
     await test('print preview propagates a successful print IPC result', checkPreviewReportsSuccessfulPrint);
     await test('print preview propagates the real Arabic print failure', checkPreviewReportsRealPrintFailure);
     await test('stale print cleanup cannot clear a newer export host', checkPreviewCleanupCannotClearNewerExportHost);
+    await test('print PDF and Excel show Arabic progress and lock export controls', checkExportProgressAndButtonLocks);
     await test('real renderer screen/preview/PDF/Excel parity uses one frozen A4/A5 result', checkRealRendererIntegration);
   } catch (error) {
     fail += 1;

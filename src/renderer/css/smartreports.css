@@ -97,6 +97,34 @@
   gap: 7px;
 }
 
+#smartReports .sr-export-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+#smartReports .sr-export-status[hidden] { display: none; }
+#smartReports .sr-export-status::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border: 2px solid #93c5fd;
+  border-top-color: #1d4ed8;
+  border-radius: 50%;
+  animation: sr-export-spin .8s linear infinite;
+}
+
+@keyframes sr-export-spin { to { transform: rotate(360deg); } }
+
 #smartReports .sr-tabs {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1135,11 +1163,18 @@
 @media (prefers-reduced-motion: reduce) {
   #smartReports,
   #smartReports .sr-tab,
-  #smartReports .sr-tab .t3d {
+  #smartReports .sr-tab .t3d,
+  #smartReports .sr-export-status::before {
     animation: none;
     transition: none;
   }
 }
+
+/* Smart sheets may span more than one physical page. Keep their footer in
+   normal flow so Chromium does not fragment flex free space into an extra
+   PDF page; the preview and the exported paper share the same class. */
+.sheet.smart-report-sheet { display: block; }
+.sheet.smart-report-sheet .doc-foot { margin-top: 0; }
 
 @media print {
   #smartReports .sr-head,

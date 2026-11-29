@@ -677,6 +677,7 @@
               <button type="button" class="btn btn-ghost" id="btnSmartExcel"><span class="t3d xs tone-ok"><svg class="ic"><use href="#i-archive"/></svg></span><span class="btn-txt">Excel</span></button>
             </div>
           </div>
+          <div class="sr-export-status" id="srExportStatus" role="status" aria-live="polite" aria-busy="false" hidden></div>
 
           <div class="sr-tabs" id="srTabs" role="tablist" aria-label="صفحات التقارير الذكية">
             <button type="button" class="sr-tab on" data-sr-tab="production" role="tab" aria-selected="true"><span class="t3d sm tone-info"><svg class="ic"><use href="#i-scale"/></svg></span><span>مطابقة الإنتاج والتكاليف</span></button>
@@ -684,6 +685,18 @@
             <button type="button" class="sr-tab" data-sr-tab="ranking" role="tab" aria-selected="false"><span class="t3d sm tone-adjust"><svg class="ic"><use href="#i-chart"/></svg></span><span>الأكثر والأقل مبيعاً</span></button>
             <button type="button" class="sr-tab" data-sr-tab="plans" role="tab" aria-selected="false"><span class="t3d sm tone-buy"><svg class="ic"><use href="#i-calendar"/></svg></span><span>الخطط المستقبلية</span></button>
             <button type="button" class="sr-tab" data-sr-tab="ready" role="tab" aria-selected="false"><span class="t3d sm tone-produce"><svg class="ic"><use href="#i-box"/></svg></span><span>المنتجات الجاهزة</span></button>
+          </div>
+
+          <div class="sr-paper-controls" aria-label="الورق واتجاه التصدير">
+            <span>الورق والاتجاه</span>
+            <div class="dr-seg" id="srPaper">
+              <button type="button" class="on" data-paper="a4" aria-pressed="true">A4</button>
+              <button type="button" data-paper="a5" aria-pressed="false">A5 — نصف ورقة</button>
+            </div>
+            <div class="dr-seg" id="srOrient">
+              <button type="button" class="on" data-orient="portrait" aria-pressed="true">عمودي</button>
+              <button type="button" data-orient="landscape" aria-pressed="false">أفقي</button>
+            </div>
           </div>
 
           <div class="sr-layout" id="srLayout">

@@ -507,7 +507,10 @@
   function sheet(o) {
     /* V9 — A5 is a real paper choice, not only the half-permit */
     const a5 = o.paper === 'a5' && !o.half;
-    const s = el('section', `sheet${o.landscape ? ' landscape' : ''}${o.half ? ' half' : ''}${a5 ? ' a5' : ''}`);
+    const sheetClass = typeof o.sheetClass === 'string'
+      ? o.sheetClass.split(/\s+/).filter((token) => /^[a-zA-Z0-9_-]+$/.test(token)).join(' ')
+      : '';
+    const s = el('section', `sheet${o.landscape ? ' landscape' : ''}${o.half ? ' half' : ''}${a5 ? ' a5' : ''}${sheetClass ? ` ${sheetClass}` : ''}`);
     const now = new Date().toLocaleString('ar-EG-u-nu-latn');
     const meta = o.head || [];
     s.innerHTML = `
