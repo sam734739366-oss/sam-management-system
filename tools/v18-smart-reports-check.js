@@ -1329,6 +1329,253 @@ async function run() {
     eq('all customer, ranking, and ready runs leave document lines untouched', businessSnapshot().doc_lines, salesBusinessSnapshot.doc_lines);
     eq('all customer, ranking, and ready runs leave stock moves untouched', businessSnapshot().stock_moves, salesBusinessSnapshot.stock_moves);
 
+    /* Task 4 fixtures are created only after the Task 3 assertions so their
+       deliberately dense history cannot change customer/ranking baselines. */
+    const planWarehouse = db.addWarehouse({ code: 'W-PLANS', name: 'مخزن الخطط', location: 'صنعاء' });
+    const planConstant = db.addItem({ code: 'PLAN-CONSTANT', name: 'صنف ثابت للخطة', base_unit: 'علبة', category: 'منتج تام' });
+    const planBag = db.addItem({ code: 'PLAN-BAG', name: 'كيس ثابت للخطة', base_unit: 'كيس', category: 'تغليف' });
+    const planHigh = db.addItem({ code: 'PLAN-HIGH', name: 'صنف WAPE عالي الدقة', base_unit: 'علبة', category: 'منتج تام' });
+    const planMedium = db.addItem({ code: 'PLAN-MEDIUM', name: 'صنف WAPE متوسط الدقة', base_unit: 'علبة', category: 'منتج تام' });
+    const planLow = db.addItem({ code: 'PLAN-LOW', name: 'صنف WAPE منخفض الدقة', base_unit: 'علبة', category: 'منتج تام' });
+    const planReturn = db.addItem({ code: 'PLAN-RETURN', name: 'صنف صافي المرتجعات', base_unit: 'علبة', category: 'منتج تام' });
+    const planSlow = db.addItem({ code: 'PLAN-SLOW', name: 'صنف بطيء للخطة', base_unit: 'علبة', category: 'منتج تام' });
+    const planBoundary = db.addItem({ code: 'PLAN-BOUNDARY', name: 'صنف حد الثلاثين يوماً', base_unit: 'علبة', category: 'منتج تام' });
+    const cPlanStale = db.addParty({ name: 'عميل متوقف تسعين يوماً', type: 'customer' });
+    const cPlanBoundary = db.addParty({ name: 'عميل حد ثلاثين يوماً', type: 'customer' });
+
+    /* Exactly 120 calendar days ending 2026-11-28. Four 30-day blocks make
+       rolling WAPE hand-checkable: each prediction is the prior block sum. */
+    for (let i = 0; i < 120; i++) {
+      const date = new Date(Date.UTC(2026, 7, 1 + i)).toISOString().slice(0, 10);
+      const block = Math.floor(i / 30);
+      const within = i % 30;
+      const highQty = block === 0 ? (within < 20 ? 2 : 0) : (within < 10 ? 10 : 0);
+      const mediumQty = block === 0 ? (within < 10 ? 1 : 0) : (within < 10 ? 10 : 0);
+      const lowQty = block === 0 ? (within < 10 ? 1 : 0)
+        : block === 1 ? (within < 10 ? 2 : 0)
+          : block === 2 ? (within < 10 ? 1 : 0) : (within < 10 ? 3 : 0);
+      const lines = [
+        { item_id: planConstant.id, warehouse_id: planWarehouse.id, pieces: 10 },
+        { item_id: planBag.id, warehouse_id: planWarehouse.id, pieces: 2 },
+        { item_id: planReturn.id, warehouse_id: planWarehouse.id, pieces: 1 }
+      ];
+      if (highQty) lines.push({ item_id: planHigh.id, warehouse_id: planWarehouse.id, pieces: highQty });
+      if (mediumQty) lines.push({ item_id: planMedium.id, warehouse_id: planWarehouse.id, pieces: mediumQty });
+      if (lowQty) lines.push({ item_id: planLow.id, warehouse_id: planWarehouse.id, pieces: lowQty });
+      db.saveDocument({
+        kind: 'sale', doc_date: date, party_id: c1.id, warehouse_id: planWarehouse.id,
+        invoice_value: '1,000', lines
+      });
+    }
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-08-30', party_id: cPlanStale.id, warehouse_id: planWarehouse.id,
+      invoice_value: '1,000', lines: [{ item_id: planSlow.id, warehouse_id: planWarehouse.id, pieces: 5 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-10-29', party_id: cPlanBoundary.id, warehouse_id: planWarehouse.id,
+      invoice_value: '1,000', lines: [{ item_id: planBoundary.id, warehouse_id: planWarehouse.id, pieces: 7 }]
+    });
+    db.saveDocument({
+      kind: 'sale_return', doc_date: '2026-11-28', party_id: c2.id, warehouse_id: planWarehouse.id,
+      invoice_value: '1,000', lines: [{ item_id: planReturn.id, warehouse_id: planWarehouse.id, pieces: 10 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-28', party_id: cBatch.id, warehouse_id: planWarehouse.id,
+      batch_id: customerBatch.id, invoice_value: '999,000',
+      lines: [{ item_id: planReturn.id, warehouse_id: planWarehouse.id, pieces: 1000 }]
+    });
+    const planOwnedSale = db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-28', party_id: cOwned.id, warehouse_id: planWarehouse.id,
+      invoice_value: '999,000',
+      lines: [{ item_id: planReturn.id, warehouse_id: planWarehouse.id, pieces: 1000 }]
+    });
+    writer.prepare("UPDATE stock_moves SET is_customer=1 WHERE doc_id=? AND doc_type='sale'").run(planOwnedSale.id);
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-28', party_id: cFilter.id, warehouse_id: salesWarehouseTwo.id,
+      invoice_value: '10,000',
+      lines: [{ item_id: planReturn.id, warehouse_id: salesWarehouseTwo.id, pieces: 100 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-12-01', party_id: c1.id, warehouse_id: planWarehouse.id,
+      invoice_value: '10,000',
+      lines: [{ item_id: planReturn.id, warehouse_id: planWarehouse.id, pieces: 1000 }]
+    });
+
+    const plansBusinessSnapshot = businessSnapshot();
+    beforeBusinessWrites = plansBusinessSnapshot;
+    const planReport = (name, payload) => {
+      try { return smart.runSmartReport(payload); }
+      catch (error) {
+        check(name, false, { message: error && error.message ? error.message : String(error) });
+        return null;
+      }
+    };
+    const planFilter = {
+      page: 'plans', dateTo: '2026-11-28', horizonDays: 30,
+      warehouseIds: [planWarehouse.id], itemIds: [planConstant.id]
+    };
+    const p30 = planReport('30-day sufficient plan executes', planFilter);
+    if (p30) {
+      eq('30-day plan has the exact forecast row contract', p30.rows[0], {
+        horizonDays: 30, itemId: planConstant.id, itemName: 'صنف ثابت للخطة', unit: 'علبة',
+        historyDays: 120, meanDaily: 10, forecast: 300, conservative: 270, optimistic: 330,
+        wape: 0, dataSufficient: true, backtestSufficient: true, confidence: 'high'
+      });
+      eq('30-day page and totals mirror measured status', {
+        page: p30.page, dataSufficient: p30.dataSufficient, historyDays: p30.historyDays, wape: p30.wape,
+        totalDataSufficient: p30.totals.dataSufficient, totalHistoryDays: p30.totals.historyDays,
+        totalWape: p30.totals.wape, totalBacktestSufficient: p30.totals.backtestSufficient,
+        totalConfidence: p30.totals.confidence
+      }, {
+        page: 'plans', dataSufficient: true, historyDays: 120, wape: 0,
+        totalDataSufficient: true, totalHistoryDays: 120, totalWape: 0,
+        totalBacktestSufficient: true, totalConfidence: 'high'
+      });
+      eq('plan scenarios apply exact 0.9/1.0/1.1 factors within each unit', p30.scenarios, [
+        { key: 'conservative', label: 'محافظ', factor: 0.9, byUnit: [{ unit: 'علبة', quantity: 270 }] },
+        { key: 'base', label: 'أساسي', factor: 1, byUnit: [{ unit: 'علبة', quantity: 300 }] },
+        { key: 'optimistic', label: 'متفائل', factor: 1.1, byUnit: [{ unit: 'علبة', quantity: 330 }] }
+      ]);
+      check('plan result keeps standard metadata and compatibility aliases',
+        ['title', 'subtitle', 'generatedAt', 'filters', 'summary', 'totals', 'charts', 'quality', 'provenance']
+          .every((key) => Object.prototype.hasOwnProperty.call(p30, key))
+        && JSON.stringify(p30.forecastRows) === JSON.stringify(p30.rows)
+        && JSON.stringify(p30.actions) === JSON.stringify(p30.totals.actions));
+      const availability = p30.actions.find((action) => action.type === 'protect_availability');
+      eq('availability action exposes the conservative-to-optimistic range', availability && {
+        kpi: availability.kpi, expectedRange: availability.expectedRange, confidence: availability.confidence
+      }, { kpi: 'forecast', expectedRange: '270 — 330 علبة', confidence: 'high' });
+      check('every action has only the shared action contract fields',
+        p30.actions.every((action) => JSON.stringify(Object.keys(action)) === JSON.stringify([
+          'type', 'title', 'reason', 'horizonDays', 'kpi', 'expectedRange', 'confidence'
+        ])));
+      const repeated = planReport('repeated plan run executes', planFilter);
+      eq('plan actions are deterministic across runs', repeated && repeated.actions, p30.actions);
+    }
+
+    const p90 = planReport('90-day sufficient plan executes', { ...planFilter, horizonDays: 90 });
+    if (p90) {
+      eq('90-day forecast uses all last 90 calendar days', {
+        forecast: p90.rows[0].forecast, meanDaily: p90.rows[0].meanDaily,
+        dataSufficient: p90.dataSufficient, historyDays: p90.historyDays
+      }, { forecast: 900, meanDaily: 10, dataSufficient: true, historyDays: 120 });
+      eq('90-day history cannot claim a four-horizon backtest', {
+        wape: p90.wape, backtestSufficient: p90.totals.backtestSufficient,
+        confidence: p90.totals.confidence, rowWape: p90.rows[0].wape,
+        rowBacktestSufficient: p90.rows[0].backtestSufficient, rowConfidence: p90.rows[0].confidence
+      }, {
+        wape: null, backtestSufficient: false, confidence: 'unmeasured',
+        rowWape: null, rowBacktestSufficient: false, rowConfidence: 'unmeasured'
+      });
+    }
+
+    const p365 = planReport('365-day insufficient plan executes', { ...planFilter, horizonDays: 365 });
+    if (p365) {
+      eq('365-day insufficient plan keeps every forecast number null', p365.rows[0], {
+        horizonDays: 365, itemId: planConstant.id, itemName: 'صنف ثابت للخطة', unit: 'علبة',
+        historyDays: 120, meanDaily: null, forecast: null, conservative: null, optimistic: null,
+        wape: null, dataSufficient: false, backtestSufficient: false, confidence: 'unmeasured'
+      });
+      eq('365-day insufficient status mirrors page totals', {
+        dataSufficient: p365.dataSufficient, historyDays: p365.historyDays, wape: p365.wape,
+        totalDataSufficient: p365.totals.dataSufficient, totalHistoryDays: p365.totals.historyDays,
+        totalWape: p365.totals.wape, totalBacktestSufficient: p365.totals.backtestSufficient,
+        totalConfidence: p365.totals.confidence
+      }, {
+        dataSufficient: false, historyDays: 120, wape: null,
+        totalDataSufficient: false, totalHistoryDays: 120, totalWape: null,
+        totalBacktestSufficient: false, totalConfidence: 'unmeasured'
+      });
+      check('365-day insufficiency is explained in quality output',
+        p365.quality.some((entry) => entry.level === 'warn' && entry.text.includes('365')));
+      check('insufficient scenarios remain null rather than fake zero',
+        p365.scenarios.every((scenario) => scenario.byUnit.every((entry) => entry.quantity === null)));
+    }
+
+    for (const fixture of [
+      { item: planHigh, name: 'high', forecast: 100, wape: 0.2, confidence: 'high' },
+      { item: planMedium, name: 'medium', forecast: 100, wape: 0.3, confidence: 'medium' },
+      { item: planLow, name: 'low', forecast: 30, wape: 40 / 60, confidence: 'low' }
+    ]) {
+      const report = planReport(`${fixture.name} WAPE plan executes`, { ...planFilter, itemIds: [fixture.item.id] });
+      if (report) {
+        eq(`${fixture.name} WAPE uses three rolling non-overlapping test windows`, {
+          forecast: report.rows[0].forecast, meanDaily: report.rows[0].meanDaily,
+          wape: report.rows[0].wape, pageWape: report.wape,
+          backtestSufficient: report.rows[0].backtestSufficient, confidence: report.rows[0].confidence
+        }, {
+          forecast: fixture.forecast, meanDaily: fixture.forecast / 30,
+          wape: fixture.wape, pageWape: fixture.wape,
+          backtestSufficient: true, confidence: fixture.confidence
+        });
+      }
+    }
+
+    const pReturn = planReport('daily net return plan executes', { ...planFilter, itemIds: [planReturn.id] });
+    if (pReturn) {
+      eq('daily sales less returns drive the last-30-day forecast', {
+        meanDaily: pReturn.rows[0].meanDaily, forecast: pReturn.rows[0].forecast,
+        conservative: pReturn.rows[0].conservative, optimistic: pReturn.rows[0].optimistic
+      }, { meanDaily: 20 / 30, forecast: 20, conservative: 18, optimistic: 22 });
+    }
+    const pReturnAllWarehouses = planReport('cross-warehouse net return plan executes', {
+      page: 'plans', dateTo: '2026-11-28', horizonDays: 30, itemIds: [planReturn.id]
+    });
+    if (pReturnAllWarehouses) {
+      eq('warehouse filter isolates quantities while customer-owned and future sales stay excluded',
+        pReturnAllWarehouses.rows[0].forecast, 120);
+    }
+    const pBag = planReport('separate-unit plan executes', { ...planFilter, itemIds: [planBag.id] });
+    if (pBag) {
+      eq('plans never mix a bag unit with box quantities', {
+        unit: pBag.rows[0].unit, forecast: pBag.rows[0].forecast
+      }, { unit: 'كيس', forecast: 60 });
+    }
+
+    const actions30 = planReport('30-day explainable actions execute', {
+      page: 'plans', dateTo: '2026-11-28', horizonDays: 30, warehouseIds: [planWarehouse.id]
+    });
+    if (actions30) {
+      const reactivate30 = actions30.actions.find((action) => action.type === 'reactivate_customers');
+      check('30-day reactivation includes the exact 30/90-day inactivity boundaries',
+        !!reactivate30 && reactivate30.reason.includes('2') && reactivate30.reason.includes(cPlanStale.name)
+        && reactivate30.reason.includes(cPlanBoundary.name) && !reactivate30.reason.includes(c1.name));
+      const protect = actions30.actions.filter((action) => action.type === 'protect_availability');
+      eq('top forecast availability is protected separately per unit', protect.map((action) => action.expectedRange), [
+        '270 — 330 علبة', '54 — 66 كيس'
+      ]);
+      const slow30 = actions30.actions.find((action) => action.type === 'review_slow_items');
+      check('slow-item review names items with no sale in the threshold window',
+        !!slow30 && slow30.reason.includes(planSlow.name) && slow30.reason.includes(planBoundary.name));
+      const concentration = actions30.actions.find((action) => action.type === 'reduce_customer_concentration');
+      check('customer concentration action explains the observed dominant customer',
+        !!concentration && concentration.reason.includes(c1.name) && concentration.reason.includes('%'),
+        { concentration: concentration || null, actions: actions30.actions });
+    }
+    const actions90 = planReport('90-day explainable actions execute', {
+      page: 'plans', dateTo: '2026-11-28', horizonDays: 90, warehouseIds: [planWarehouse.id]
+    });
+    if (actions90) {
+      const reactivate90 = actions90.actions.find((action) => action.type === 'reactivate_customers');
+      const slow90 = actions90.actions.find((action) => action.type === 'review_slow_items');
+      check('90-day actions use the 90-day boundary rather than the 30-day list',
+        !!reactivate90 && reactivate90.reason.includes(cPlanStale.name)
+        && !reactivate90.reason.includes(cPlanBoundary.name)
+        && !!slow90 && slow90.reason.includes(planSlow.name) && !slow90.reason.includes(planBoundary.name));
+    }
+
+    for (const horizonDays of [0, 31, 60, 366, 30.5, 'invalid']) {
+      rejects(`plans reject unsupported horizon ${horizonDays}`, () => smart.runSmartReport({
+        page: 'plans', dateTo: '2026-11-28', horizonDays
+      }));
+    }
+    rejects('plans reject invalid warehouse IDs', () => smart.runSmartReport({
+      page: 'plans', dateTo: '2026-11-28', horizonDays: 30, warehouseIds: [0]
+    }));
+    eq('all plan runs leave documents untouched', businessSnapshot().documents, plansBusinessSnapshot.documents);
+    eq('all plan runs leave document lines untouched', businessSnapshot().doc_lines, plansBusinessSnapshot.doc_lines);
+    eq('all plan runs leave stock moves untouched', businessSnapshot().stock_moves, plansBusinessSnapshot.stock_moves);
+
     rejects('production rejects an unsupported page', () => smart.runSmartReport({ page: 'unsupported' }));
     rejects('production rejects reversed dates', () => smart.runSmartReport({
       page: 'production', profileId: p.id, dateFrom: '2026-11-30', dateTo: '2026-11-01'

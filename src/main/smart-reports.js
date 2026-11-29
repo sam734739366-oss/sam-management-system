@@ -834,6 +834,12 @@ function productionCharts(calculation) {
 }
 
 const SALES_PAGES = new Set(['customers', 'ranking', 'ready']);
+const PLAN_HORIZONS = new Set([30, 90, 365]);
+const PLAN_SCENARIOS = [
+  { key: 'conservative', label: 'محافظ', factor: 0.9, field: 'conservative' },
+  { key: 'base', label: 'أساسي', factor: 1, field: 'forecast' },
+  { key: 'optimistic', label: 'متفائل', factor: 1.1, field: 'optimistic' }
+];
 const UNDEFINED_UNIT = 'وحدة غير محددة';
 
 function salesIdList(value, label) {
@@ -924,6 +930,7 @@ function emptySalesCustomer(line) {
   return {
     partyId: line.party_id,
     partyName: line.party_name || '—',
+    partyType: line.party_type,
     invoices: 0,
     saleDocuments: 0,
     knownNetValue: 0,
@@ -959,6 +966,7 @@ function aggregateSales(filters) {
 
   const customers = new Map();
   const products = new Map();
+  const dailyByProduct = new Map();
   let invalidQuantityLines = 0;
   for (const document of documents.values()) {
     /* A document can have many lines and warehouses. Its header value is
@@ -1008,6 +1016,13 @@ function aggregateSales(filters) {
       product.netQty = product.grossQty - product.returnQty;
       product.invoices.add(document.id);
 
+      let daily = dailyByProduct.get(productKey);
+      if (!daily) {
+        daily = new Map();
+        dailyByProduct.set(productKey, daily);
+      }
+      daily.set(document.doc_date, (daily.get(document.doc_date) || 0) + sign * pieces);
+
       let basketLine = customer.basket.get(line.item_id);
       if (!basketLine) {
         basketLine = { itemId: line.item_id, itemName: line.item_name || '—', unit, netQty: 0 };
@@ -1016,7 +1031,7 @@ function aggregateSales(filters) {
       basketLine.netQty += sign * pieces;
     }
   }
-  return { documents, customers, products, invalidQuantityLines };
+  return { documents, customers, products, dailyByProduct, invalidQuantityLines };
 }
 
 function customerOutput(customer, totalNetValue, revenueIncomplete) {
@@ -1412,6 +1427,282 @@ function runReadyReport(payload) {
   };
 }
 
+function planDate(date, offset = 0) {
+  const shifted = new Date(`${date}T00:00:00.000Z`);
+  shifted.setUTCDate(shifted.getUTCDate() + offset);
+  return shifted.toISOString().slice(0, 10);
+}
+
+function planDaysBetween(from, to) {
+  return Math.round((Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`)) / 86400000);
+}
+
+function planRange(dateTo, endOffset, length) {
+  return { start: planDate(dateTo, -endOffset - length + 1), end: planDate(dateTo, -endOffset) };
+}
+
+function planSumRange(daily, range) {
+  let total = 0;
+  for (const date = new Date(`${range.start}T00:00:00.000Z`); date.toISOString().slice(0, 10) <= range.end;
+    date.setUTCDate(date.getUTCDate() + 1)) {
+    total += daily.get(date.toISOString().slice(0, 10)) || 0;
+  }
+  return total;
+}
+
+function planConfidence(wape) {
+  if (wape === null) return 'unmeasured';
+  return wape <= 0.20 ? 'high' : wape <= 0.35 ? 'medium' : 'low';
+}
+
+function planBacktest(daily, dateTo, horizonDays, historyDays) {
+  if (historyDays < horizonDays * 4) {
+    return { sufficient: false, wape: null, confidence: 'unmeasured', absErrors: 0, actual: 0 };
+  }
+  let absErrors = 0;
+  let actual = 0;
+  for (let index = 0; index < 3; index += 1) {
+    const testEndOffset = (2 - index) * horizonDays;
+    const training = planRange(dateTo, testEndOffset + horizonDays, horizonDays);
+    const test = planRange(dateTo, testEndOffset, horizonDays);
+    const predicted = planSumRange(daily, training);
+    const observed = planSumRange(daily, test);
+    absErrors += Math.abs(predicted - observed);
+    actual += observed;
+  }
+  const wape = actual > 0 ? absErrors / actual : null;
+  return { sufficient: true, wape, confidence: planConfidence(wape), absErrors, actual };
+}
+
+function planTextCompare(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function planQuantityText(value) {
+  if (value === null) return '—';
+  return String(Number(value.toFixed(2)));
+}
+
+function planExpectedRange(row) {
+  return `${planQuantityText(row.conservative)} — ${planQuantityText(row.optimistic)} ${row.unit}`;
+}
+
+function planAction(type, title, reason, horizonDays, kpi, expectedRange, confidence) {
+  return { type, title, reason, horizonDays, kpi, expectedRange, confidence };
+}
+
+function planActions(aggregation, rows, dateTo, horizonDays, dataSufficient, confidence) {
+  const actions = [];
+  const inactivityDays = horizonDays === 30 ? 30 : 90;
+  const inactiveCustomers = [...aggregation.customers.values()].filter((customer) =>
+    ['customer', 'both'].includes(customer.partyType) && customer.saleDocuments > 0
+    && customer.lastPurchase && planDaysBetween(customer.lastPurchase, dateTo) >= inactivityDays)
+    .map((customer) => ({ customer, days: planDaysBetween(customer.lastPurchase, dateTo) }))
+    .sort((left, right) => right.days - left.days
+      || planTextCompare(left.customer.partyName, right.customer.partyName) || left.customer.partyId - right.customer.partyId);
+  if (inactiveCustomers.length) {
+    const names = inactiveCustomers.slice(0, 3).map((entry) => entry.customer.partyName).join('، ');
+    const remainder = inactiveCustomers.length > 3 ? `، وغيرهم ${inactiveCustomers.length - 3}` : '';
+    actions.push(planAction(
+      'reactivate_customers', 'أعد تنشيط العملاء المتوقفين',
+      `${inactiveCustomers.length} عملاء لم يشتروا خلال ${inactivityDays} يوماً حتى ${dateTo}: ${names}${remainder}. راجع التواصل وأسباب التوقف دون تنفيذ تلقائي.`,
+      horizonDays, 'inactive_customers', 'غير محدد', confidence
+    ));
+  }
+
+  if (dataSufficient) {
+    const topByUnit = new Map();
+    for (const row of rows) {
+      if (row.forecast <= 0) continue;
+      const current = topByUnit.get(row.unit);
+      if (!current || row.forecast > current.forecast
+        || (row.forecast === current.forecast && (planTextCompare(row.itemName, current.itemName) < 0
+          || (row.itemName === current.itemName && row.itemId < current.itemId)))) {
+        topByUnit.set(row.unit, row);
+      }
+    }
+    for (const unit of [...topByUnit.keys()].sort(planTextCompare)) {
+      const row = topByUnit.get(unit);
+      actions.push(planAction(
+        'protect_availability', `راجع توفر ${row.itemName}`,
+        `هذا أعلى توقع في وحدة ${unit}: ${planQuantityText(row.forecast)} خلال ${horizonDays} يوماً. راجع المخزون والتوريد يدوياً؛ لا يُنشأ أمر شراء أو إنتاج تلقائي.`,
+        horizonDays, 'forecast', planExpectedRange(row), confidence
+      ));
+    }
+  }
+
+  const slowItems = [...aggregation.products.values()].filter((product) =>
+    product.grossQty > 0 && product.lastPurchase && planDaysBetween(product.lastPurchase, dateTo) >= inactivityDays)
+    .map((product) => ({ product, days: planDaysBetween(product.lastPurchase, dateTo) }))
+    .sort((left, right) => right.days - left.days || planTextCompare(left.product.unit, right.product.unit)
+      || planTextCompare(left.product.itemName, right.product.itemName) || left.product.itemId - right.product.itemId);
+  if (slowItems.length) {
+    const names = slowItems.slice(0, 3).map((entry) => `${entry.product.itemName} (${entry.product.unit})`).join('، ');
+    const remainder = slowItems.length > 3 ? `، وغيرهم ${slowItems.length - 3}` : '';
+    actions.push(planAction(
+      'review_slow_items', 'راجع الأصناف البطيئة',
+      `${slowItems.length} أصناف بيعت سابقاً ولم تباع خلال ${inactivityDays} يوماً حتى ${dateTo}: ${names}${remainder}. راجع الحاجة والتكلفة قبل أي إجراء.`,
+      horizonDays, 'days_since_sale', 'غير محدد', confidence
+    ));
+  }
+
+  const customerData = sortedCustomerOutputs(aggregation);
+  const topCustomer = customerData.rows[0];
+  if (!customerData.revenueIncomplete && topCustomer && topCustomer.share !== null
+    && customerData.totalNetValue > 0 && topCustomer.share >= 0.35) {
+    actions.push(planAction(
+      'reduce_customer_concentration', `قلل تركّز المبيعات على ${topCustomer.partyName}`,
+      `يمثل العميل ${topCustomer.partyName} ${(topCustomer.share * 100).toFixed(1)}% من صافي قيمة المبيعات المتاحة حتى ${dateTo}. وسّع قاعدة العملاء لتقليل الاعتماد على عميل واحد.`,
+      horizonDays, 'top_customer_share', 'غير محدد', confidence
+    ));
+  }
+  return actions;
+}
+
+function runPlansReport(payload) {
+  const rawHorizon = payload.horizonDays;
+  const horizonDays = finiteNumber(rawHorizon == null || text(rawHorizon) === '' ? 30 : rawHorizon,
+    'أفق التخطيط', 1, null, true);
+  if (!PLAN_HORIZONS.has(horizonDays)) throw new Error('أفق التخطيط يجب أن يكون 30 أو 90 أو 365 يوماً');
+  const dateTo = calendarDate(payload.dateTo, 'تاريخ نهاية التقرير') || localToday();
+  const salesScope = salesFilters({ ...payload, dateFrom: '0001-01-01', dateTo });
+  const aggregation = aggregateSales(salesScope);
+  let historyFrom = null;
+  for (const document of aggregation.documents.values()) {
+    if (!historyFrom || document.doc_date < historyFrom) historyFrom = document.doc_date;
+  }
+  const historyDays = historyFrom ? planDaysBetween(historyFrom, dateTo) + 1 : 0;
+  const dataSufficient = historyDays >= horizonDays;
+  const backtestSufficient = historyDays >= horizonDays * 4;
+
+  const calculations = [...aggregation.products.values()].map((product) => {
+    const productKey = JSON.stringify([product.itemId, product.unit]);
+    const daily = aggregation.dailyByProduct.get(productKey) || new Map();
+    const recentTotal = dataSufficient ? planSumRange(daily, planRange(dateTo, 0, horizonDays)) : null;
+    const meanDaily = recentTotal === null ? null : recentTotal / horizonDays;
+    const forecast = meanDaily === null ? null : meanDaily * horizonDays;
+    const backtest = planBacktest(daily, dateTo, horizonDays, historyDays);
+    const row = {
+      horizonDays,
+      itemId: product.itemId,
+      itemName: product.itemName,
+      unit: product.unit,
+      historyDays,
+      meanDaily,
+      forecast,
+      conservative: forecast === null ? null : forecast * 0.9,
+      optimistic: forecast === null ? null : forecast * 1.1,
+      wape: backtest.wape,
+      dataSufficient,
+      backtestSufficient: backtest.sufficient,
+      confidence: backtest.confidence
+    };
+    return { row, absErrors: backtest.absErrors, actual: backtest.actual };
+  }).sort((left, right) => planTextCompare(left.row.unit, right.row.unit)
+    || (right.row.forecast ?? -Infinity) - (left.row.forecast ?? -Infinity)
+    || planTextCompare(left.row.itemName, right.row.itemName) || left.row.itemId - right.row.itemId);
+  const rows = calculations.map((entry) => entry.row);
+  const totalAbsErrors = calculations.reduce((sum, entry) => sum + entry.absErrors, 0);
+  const totalActual = calculations.reduce((sum, entry) => sum + entry.actual, 0);
+  const wape = backtestSufficient && totalActual > 0 ? totalAbsErrors / totalActual : null;
+  const confidence = planConfidence(wape);
+
+  const unitTotals = new Map();
+  for (const row of rows) {
+    let total = unitTotals.get(row.unit);
+    if (!total) {
+      total = { unit: row.unit, forecast: 0, conservative: 0, optimistic: 0 };
+      unitTotals.set(row.unit, total);
+    }
+    if (dataSufficient) {
+      total.forecast += row.forecast;
+      total.conservative += row.conservative;
+      total.optimistic += row.optimistic;
+    }
+  }
+  const forecastByUnit = [...unitTotals.values()].sort((left, right) => planTextCompare(left.unit, right.unit))
+    .map((total) => dataSufficient ? total : { ...total, forecast: null, conservative: null, optimistic: null });
+  const scenarios = PLAN_SCENARIOS.map((scenario) => ({
+    key: scenario.key,
+    label: scenario.label,
+    factor: scenario.factor,
+    byUnit: forecastByUnit.map((total) => ({ unit: total.unit, quantity: total[scenario.field] }))
+  }));
+  const actions = planActions(aggregation, rows, dateTo, horizonDays, dataSufficient, confidence);
+
+  const quality = [
+    dataSufficient
+      ? { level: 'ok', code: 'plan_history_sufficient', text: `التاريخ المتاح ${historyDays} يوماً يكفي لخطة ${horizonDays} يوماً.` }
+      : { level: 'warn', code: 'plan_history_insufficient', text: `لا يوجد تاريخ كافٍ للخطة ${horizonDays} يوماً؛ المتاح ${historyDays} يوماً والتوقع العددي غير متاح.` },
+    backtestSufficient
+      ? { level: 'ok', code: 'plan_backtest_sufficient', text: `يتوفر تاريخ ${historyDays} يوماً لثلاثة اختبارات غير متداخلة بعد ${horizonDays * 4} يوماً.` }
+      : { level: 'warn', code: 'plan_backtest_insufficient', text: `اختبار WAPE يحتاج ${horizonDays * 4} يوماً؛ المتاح ${historyDays} يوماً، لذلك الثقة غير مقاسة.` },
+    ...salesQuality(aggregation)
+  ];
+  if (!rows.length) quality.push({ level: 'warn', code: 'plan_no_sales', text: 'لا توجد مبيعات مملوكة للمصنع ضمن الفلاتر المحددة.' });
+  if (backtestSufficient && totalActual <= 0) {
+    quality.push({ level: 'warn', code: 'plan_wape_unmeasurable', text: 'مجموع الكميات الفعلية في اختبارات التوقع غير موجب؛ WAPE غير متاح ولا يُعرض صفراً بديلاً.' });
+  }
+
+  const confidenceLabels = { high: 'مرتفع', medium: 'متوسط', low: 'منخفض', unmeasured: 'غير مقاس' };
+  const confidenceTones = { high: 'ok', medium: 'warn', low: 'bad', unmeasured: 'warn' };
+  const charts = dataSufficient ? [...unitTotals.keys()].sort(planTextCompare).map((unit, index) => {
+    const unitRows = rows.filter((row) => row.unit === unit);
+    return {
+      type: 'bars', key: `plan_forecast_${index}`, title: `توقع الكميات — ${unit}`,
+      labels: unitRows.map((row) => row.itemName),
+      series: PLAN_SCENARIOS.map((scenario) => ({
+        key: scenario.key, label: scenario.label,
+        color: scenario.key === 'conservative' ? '#d97706' : scenario.key === 'base' ? '#1d4ed8' : '#059669',
+        values: unitRows.map((row) => row[scenario.field])
+      }))
+    };
+  }) : [];
+  const filters = {
+    dateTo, horizonDays, warehouseIds: salesScope.warehouseIds,
+    partyIds: salesScope.partyIds, itemIds: salesScope.itemIds, category: salesScope.category
+  };
+  return {
+    page: 'plans',
+    title: 'الخطط المستقبلية',
+    subtitle: `توقع ${horizonDays} يوماً حتى ${dateTo} · التاريخ المتاح ${historyDays} يوماً`,
+    generatedAt: new Date().toISOString(),
+    filters,
+    summary: [
+      { key: 'horizon_days', label: 'أفق التخطيط', value: horizonDays, unit: 'يوم', tone: 'info' },
+      { key: 'history_days', label: 'أيام التاريخ', value: historyDays, unit: 'يوم', tone: dataSufficient ? 'ok' : 'warn' },
+      { key: 'forecast_items', label: 'أصناف التوقع', value: rows.length, unit: 'صنف', tone: 'info' },
+      { key: 'wape', label: 'خطأ التوقع WAPE', value: wape, unit: 'نسبة', tone: wape === null ? 'warn' : confidenceTones[confidence] },
+      { key: 'confidence', label: 'مستوى الثقة', value: confidenceLabels[confidence], unit: '', tone: confidenceTones[confidence] }
+    ],
+    rows,
+    totals: {
+      horizonDays, dataSufficient, historyDays, wape, backtestSufficient, confidence,
+      forecastByUnit, actions
+    },
+    charts,
+    quality,
+    provenance: {
+      rules: [
+        'المبيعات المملوكة للمصنع فقط ناقص مرتجعات المبيعات؛ تُستبعد دفعات العملاء والحركات المملوكة للعملاء.',
+        'التاريخ تقويمي من أول مستند مبيعات حتى تاريخ النهاية، وأيام عدم البيع تدخل بصفر.',
+        'التوقع هو متوسط صافي الكمية اليومية في آخر H يوماً مضروباً في H، لكل صنف ووحدة.',
+        'عند توفر 4H يوماً تُستخدم ثلاثة اختبارات H غير متداخلة، ويتوقع كل اختبار من متوسط H السابق.',
+        'WAPE مجموع القيم المطلقة للأخطاء مقسوماً على مجموع الكميات الفعلية؛ مرتفع حتى 20%، متوسط حتى 35%، ومنخفض بعدها.',
+        'السيناريوهات 0.9/1.0/1.1 من التوقع، والنطاق من المحافظ إلى المتفائل وليس وعداً بالنتيجة.',
+        'الإجراءات اقتراحات قابلة للتفسير فقط؛ لا أوامر شراء أو إنتاج تلقائية ولا نسبة نجاح مضمونة.'
+      ],
+      source: 'documents/doc_lines/stock_moves/items/parties'
+    },
+    dataSufficient,
+    historyDays,
+    wape,
+    forecastRows: rows,
+    scenarios,
+    actions
+  };
+}
+
 function runProductionReport(input = {}) {
   database();
   const payload = input || {};
@@ -1542,6 +1833,7 @@ function runSmartReport(input = {}) {
   const payload = input || {};
   const page = text(payload.page);
   if (page === 'production') return runProductionReport(payload);
+  if (page === 'plans') return runPlansReport(payload);
   if (SALES_PAGES.has(page)) {
     if (page === 'customers') return runCustomersReport(payload);
     if (page === 'ranking') return runRankingReport(payload);
