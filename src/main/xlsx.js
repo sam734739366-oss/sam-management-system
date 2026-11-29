@@ -154,8 +154,9 @@ function planSheetLayout(spec) {
      the no-data message, and a separate totals caption when one is needed. */
   const summed = new Set(totals.map((total) => total && total.key));
   const captionCol = columns.findIndex((column) => !summed.has(column.key));
-  const totalRows = rows.length && totals.length ? (captionCol < 0 ? 2 : 1) : 0;
-  const outputRows = headerRow + rows.length + (rows.length ? totalRows : 1);
+  const totalRows = totals.length ? (captionCol < 0 ? 2 : 1) : 0;
+  const noDataRows = rows.length ? 0 : 1;
+  const outputRows = headerRow + rows.length + noDataRows + totalRows;
   if (outputRows > MAX_EXCEL_ROWS) {
     throw new Error(`يتجاوز عدد صفوف ورقة العمل الحد الأقصى لـ Excel (${MAX_EXCEL_ROWS} صف)`);
   }
@@ -385,7 +386,7 @@ async function writeSheet(wb, spec) {
   }
 
   /* ---- totals: only the columns the report actually shows ---- */
-  if (totals.length && rows.length) {
+  if (totals.length) {
     /* the caption goes to the first column that does not carry a total,
        so it is never pushed out by the numbers */
     const caption = (totals.find((t) => t && t.label) || {}).label || 'الإجمالي';

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Task 7C — focused real-workbook checks for text and numeric totals.
+ * Task 7C/7E — focused real-workbook checks for text, numeric, and empty-sheet totals.
  * Uses temporary files only; it never opens the customer database.
  *
  * Run: node tools/v22-xlsx-text-totals-check.js
@@ -14,7 +14,7 @@ const ExcelJS = require('exceljs');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'sam-v22-text-totals-'));
-const { writeWorkbook } = require(path.join(ROOT, 'src', 'main', 'xlsx.js'));
+const { writeWorkbook, planSheetLayout } = require(path.join(ROOT, 'src', 'main', 'xlsx.js'));
 
 const JSON_ACTIONS = '{"created":12,"updated":3}';
 const JSON_PRODUCTS = '[{"unit":"حبة 12","quantity":34}]';
@@ -110,6 +110,114 @@ async function checkTextTotals() {
   });
 }
 
+async function checkEmptyRowsWithTotals() {
+  const file = path.join(OUT, 'empty-rows-with-totals.xlsx');
+  const info = await writeWorkbook({
+    filePath: file,
+    sheets: [{
+      sheetName: 'إجماليات بلا صفوف',
+      columns: [
+        { header: 'البيان', key: 'label' },
+        { header: 'الإجراءات', key: 'actions' },
+        { header: 'الوحدات', key: 'products' },
+        { header: 'نص عربي', key: 'arabic' },
+        { header: 'قيمة فارغة', key: 'missing' },
+        { header: 'عدد فارغ', key: 'missingNumber', num: true },
+        { header: 'الكمية', key: 'quantity', num: true, fmt: '#,##0.00' },
+        { header: 'العدد', key: 'count', num: true, fmt: '#,##0' }
+      ],
+      rows: [],
+      totals: [
+        { key: 'actions', value: JSON_ACTIONS },
+        { key: 'products', value: JSON_PRODUCTS },
+        { key: 'arabic', value: ARABIC_TOTAL },
+        { key: 'missing', value: null },
+        { key: 'missingNumber', value: null },
+        { key: 'quantity', value: '١٬٢٣٤' },
+        { key: 'count', value: 7 }
+      ]
+    }]
+  });
+
+  const workbook = await readWorkbook(file);
+  const worksheet = workbook.worksheets[0];
+  const noData = worksheet.getRow(2);
+  const totals = worksheet.getRow(3);
+
+  await test('empty smart sheet writes no-data before totals and keeps its zero-row shape', () => {
+    assert.deepEqual(info, {
+      path: file,
+      size: fs.statSync(file).size,
+      rows: 0,
+      columns: 8,
+      sheetCount: 1,
+      sheets: [{ name: 'إجماليات بلا صفوف', rows: 0, columns: 8 }]
+    });
+    assert.equal(worksheet.rowCount, 3);
+    assert.equal(noData.getCell(1).value, 'لا توجد بيانات');
+    assert.equal(totals.getCell(1).value, 'الإجمالي');
+  });
+
+  await test('empty smart sheet keeps JSON and Arabic totals as exact RTL text', () => {
+    const actions = totals.getCell(2);
+    const products = totals.getCell(3);
+    const arabic = totals.getCell(4);
+    assert.equal(actions.value, JSON_ACTIONS);
+    assert.equal(typeof actions.value, 'string');
+    assert.equal(products.value, JSON_PRODUCTS);
+    assert.equal(typeof products.value, 'string');
+    assert.equal(arabic.value, ARABIC_TOTAL);
+    for (const cell of [actions, products, arabic]) {
+      assert.deepEqual(cell.alignment, { horizontal: 'right', readingOrder: 'rtl' });
+    }
+  });
+
+  await test('empty smart sheet keeps null text and numeric totals null', () => {
+    const missing = totals.getCell(5);
+    const missingNumber = totals.getCell(6);
+    assert.equal(missing.value, null);
+    assert.deepEqual(missing.alignment, { horizontal: 'right', readingOrder: 'rtl' });
+    assert.equal(missingNumber.value, null);
+    assert.deepEqual(missingNumber.alignment, { horizontal: 'right', readingOrder: 'ltr' });
+  });
+
+  await test('empty smart sheet keeps numeric totals as formatted LTR numbers', () => {
+    const quantity = totals.getCell(7);
+    const count = totals.getCell(8);
+    assert.equal(quantity.value, 1234);
+    assert.equal(typeof quantity.value, 'number');
+    assert.equal(quantity.numFmt, '#,##0.00');
+    assert.equal(count.value, 7);
+    assert.equal(typeof count.value, 'number');
+    assert.equal(count.numFmt, '#,##0');
+    for (const cell of [quantity, count]) {
+      assert.deepEqual(cell.alignment, { horizontal: 'right', readingOrder: 'ltr' });
+    }
+  });
+}
+
+async function checkEmptyTotalsLayout() {
+  const cases = [
+    ['legacy empty layout keeps one no-data row', {
+      columns: [{ header: 'قيمة', key: 'value' }], rows: []
+    }, 2],
+    ['empty totals layout includes no-data and an inline totals row', {
+      columns: [{ header: 'البيان', key: 'label' }, { header: 'العدد', key: 'count', num: true }],
+      rows: [], totals: [{ key: 'count', value: 7 }]
+    }, 3],
+    ['empty totals layout includes no-data and a separate totals caption', {
+      columns: [{ header: 'العدد', key: 'count', num: true }],
+      rows: [], totals: [{ key: 'count', value: 7 }]
+    }, 4]
+  ];
+
+  for (const [name, spec, expectedRows] of cases) {
+    await test(name, () => {
+      assert.equal(planSheetLayout(spec).outputRows, expectedRows);
+    });
+  }
+}
+
 async function checkLegacyNumericTotals() {
   const file = path.join(OUT, 'legacy-numeric-total.xlsx');
   const info = await writeWorkbook({
@@ -143,10 +251,39 @@ async function checkLegacyNumericTotals() {
   });
 }
 
+async function checkLegacyEmptyWithoutTotals() {
+  const file = path.join(OUT, 'legacy-empty-without-totals.xlsx');
+  const info = await writeWorkbook({
+    filePath: file,
+    sheetName: 'تقرير فارغ',
+    columns: [{ header: 'كود', key: 'code' }, { header: 'الاسم', key: 'name' }],
+    rows: []
+  });
+  const workbook = await readWorkbook(file);
+  const worksheet = workbook.worksheets[0];
+
+  await test('legacy empty report without totals keeps only its header and no-data rows', () => {
+    assert.deepEqual(info, {
+      path: file,
+      size: fs.statSync(file).size,
+      rows: 0,
+      columns: 2
+    });
+    assert.equal(worksheet.name, 'تقرير فارغ');
+    assert.equal(worksheet.rowCount, 2);
+    assert.equal(worksheet.getRow(1).getCell(1).value, 'كود');
+    assert.equal(worksheet.getRow(1).getCell(2).value, 'الاسم');
+    assert.equal(worksheet.getRow(2).getCell(1).value, 'لا توجد بيانات');
+  });
+}
+
 async function main() {
   try {
     await checkTextTotals();
+    await checkEmptyRowsWithTotals();
+    await checkEmptyTotalsLayout();
     await checkLegacyNumericTotals();
+    await checkLegacyEmptyWithoutTotals();
   } catch (error) {
     fail += 1;
     console.log('FAIL  focused text-totals check completed without an exception');
