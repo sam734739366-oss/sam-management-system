@@ -216,7 +216,7 @@ Expected: PASS.
 - Test: `tools/v18-smart-reports-check.js`
 
 **Interfaces:**
-- `runSmartReport({page:'production',profileId?,dateFrom?,dateTo?,warehouseIds?,closed?,allowCurrentPriceFallback?})`.
+- `runSmartReport({page:'production',profileId?,dateFrom?,dateTo?,warehouseIds?,closed?,allowCurrentPriceFallback?,defectAllocation?:{preNew,preReworked,postNew,postReworked}})`.
 - Produces `SmartReportResult` with `page:'production'`, `rows`, `summary`, `charts`, `quality`, `totals`.
 
 - [ ] **Step 1: Add failing production fixture and assertions**
@@ -274,23 +274,26 @@ WHERE d.kind IN ('prod_issue','prod_receipt')
 Apply date and warehouse filters with bound parameters. Map `(item_id,kind)` to profile roles. Calculate exactly:
 
 ```js
-const accounted = good + defectPre + defectPost + rawReturn;
-const difference = issued - accounted;
-const status = !unitsCompatible ? 'incompatible'
+const mappingComplete = requiredRolesMapped && unmappedProductionLines === 0;
+const unitsCompatible = allMappedUnitsFitAmpouleBoxOrSameUnit();
+const accounted = mappingComplete && unitsCompatible ? good + defectPre + defectPost + rawReturn : null;
+const difference = accounted == null ? null : issued - accounted;
+const status = !mappingComplete ? 'incomplete'
+  : !unitsCompatible ? 'incompatible'
   : !closed ? (difference > 0 ? 'wip' : difference < 0 ? 'overage' : 'matched')
   : difference > tolerance ? 'shortage'
   : difference < -tolerance ? 'overage' : 'matched';
 ```
 
-Unit compatibility uses normalized Arabic units and only the `أمبول`/`علبة` 1:1 pair. Cost uses valid price at `dateTo`; if absent and fallback is false, cost/margin are null. Store/read `smart_periods` only for the selected report period; never touch stock tables.
+Unit compatibility uses normalized Arabic units and only the `أمبول`/`علبة` 1:1 pair. Incompatible units or incomplete mapping make `accounted/difference=null`. Cost uses valid price at `dateTo`; if absent and fallback is false, cost/margin are null. Add `mapping_json` to `smart_periods` and `item_id` to `smart_targets` with idempotent ALTER TABLE migration for databases created by Task 1. Saving/running a period stores the active mapping snapshot in `smart_periods`; this is configuration state, not stock. Condition-specific defects are automatic only when exactly one raw condition has issued quantity; when both exist, they require a complete manual `defectAllocation` whose pre/post sums equal recorded defects, otherwise condition rates are null and attribution is `unavailable`.
 
 - [ ] **Step 4: Add ownership/unit/price tests**
 
-Assert: a document with `batch_id` is excluded; a customer-flagged move excludes its document; `كيس` versus `أمبول` returns `incompatible`; missing price leaves `rawCost` and `margin` null; current-price fallback marks `estimated:true`.
+Assert: a document with `batch_id` is excluded; a customer-flagged move excludes its document; `كيس` versus `أمبول` returns `incompatible` with null difference; missing required role or an unmapped production line returns `incomplete` with null difference; missing price leaves `rawCost` and `margin` null; current-price fallback marks `estimated:true`; both raw conditions without allocation yield null condition defect rates; valid manual allocation yields separate new/reworked rates.
 
 - [ ] **Step 5: Implement historical baseline and manual target**
 
-Read prior rows from `smart_periods` where `is_closed=1` and `date_to < current dateFrom`. Recompute each prior period with the same production function. For each condition (`new`,`reworked`), require at least five complete periods and 1000 issued units; otherwise `baseline=null`. Compute median and P75 defect rates. Read the valid `smart_targets` row at `dateTo`. Status is `normal` when actual ≤ target, `above_target` when actual ≤ P75, and `high` when actual > P75; with no baseline, compare to target only and say so.
+Read prior rows from `smart_periods` where `is_closed=1`, `date_to < current dateFrom`, and `mapping_json` exists. Recompute each prior period with its stored mapping snapshot. For each condition (`new`,`reworked`), require at least five complete periods and 1000 issued units; otherwise `baseline=null`. Compute median and P75 defect rates. Read the valid `smart_targets` row at `dateTo`, preferring an item-specific target over a profile-wide target. Null target means compare to baseline only or `no_data`. Status is `normal` when actual ≤ target, `above_target` when actual ≤ P75, and `high` when actual > P75; with no baseline, compare to target only and say so.
 
 - [ ] **Step 6: Run production tests**
 
@@ -338,14 +341,13 @@ JOIN items i ON i.id=l.item_id
 WHERE d.kind IN ('sale','sale_return')
   AND d.party_id IS NOT NULL
   AND d.batch_id IS NULL
-  AND COALESCE(TRIM(d.blowing_fee),'')=''
   AND NOT EXISTS (
     SELECT 1 FROM stock_moves m
     WHERE m.doc_id=d.id AND m.doc_type=d.kind AND m.is_customer=1
   )
 ```
 
-Parse each document value once with a tolerant parser. `sale` adds value/quantity; `sale_return` subtracts. A missing value increments `missingValueDocs` and makes customer revenue/share incomplete. Product quantities are grouped by `item_id + base_unit`; never sum different units. Ready-made IDs come from active `ready_made` mappings.
+Parse each document value once with a tolerant parser. `sale` adds value/quantity; `sale_return` subtracts. A missing value increments `missingValueDocs` and makes customer revenue/share incomplete. A non-batch document with `blowing_fee` still contributes product quantities; its invoice value is flagged as possibly mixed and is not silently treated as pure product revenue unless the fee is zero/empty. Product quantities are grouped by `item_id + base_unit`; never sum different units. Ready-made IDs come from active `ready_made` mappings.
 
 - [ ] **Step 4: Implement ranking and inactive split**
 
@@ -374,10 +376,17 @@ Expected: all sales/ranking assertions PASS.
 - [ ] **Step 1: Add failing plan tests**
 
 ```js
+for (let i=0;i<120;i++) {
+  const day = new Date(Date.UTC(2026,7,1+i));
+  const date = day.toISOString().slice(0,10);
+  d.saveDocument({kind:'sale',doc_date:date,party_id:c1.id,warehouse_id:wh.id,
+    invoice_value:'1,000',lines:[{item_id:good.id,warehouse_id:wh.id,pieces:10}]});
+}
 const p30 = smart.runSmartReport({page:'plans',dateTo:'2026-11-30',horizonDays:30});
 assert.strictEqual(p30.dataSufficient,true);
 assert(p30.forecastRows.length > 0);
 assert.strictEqual(p30.scenarios.length,3);
+assert.strictEqual(typeof p30.wape,'number');
 const p365 = smart.runSmartReport({page:'plans',dateTo:'2026-11-30',horizonDays:365});
 assert.strictEqual(p365.dataSufficient,false);
 assert(p365.quality.some(q=>q.text.includes('365')));
@@ -389,13 +398,14 @@ Expected: FAIL because plans are not implemented.
 
 - [ ] **Step 3: Implement simple forecast and backtest**
 
-Aggregate daily net quantity per item/unit from all factory-owned sales. For horizon `H`, use the mean of the last `H` days when at least `H` days of history exist. Forecast = mean × H. Backtest the last three non-overlapping windows and compute:
+Aggregate daily net quantity per item/unit from all factory-owned sales. For horizon `H`, use the mean of the last `H` days when at least `H` days of history exist. Forecast = mean × H. If history < H, `dataSufficient:false` and no numeric forecast. Backtest three non-overlapping H-day windows only when history ≥ 4H; otherwise `wape=null` and confidence is `unmeasured`. When sufficient, compute:
 
 ```js
 const wape = sumAbsErrors / sumActual;
+const confidence = wape <= 0.20 ? 'high' : wape <= 0.35 ? 'medium' : 'low';
 ```
 
-Scenarios: conservative `forecast*0.9`, base `forecast`, optimistic `forecast*1.1`. If history < H, `dataSufficient:false` and no numeric forecast. Actions are deterministic and explainable: reactivate customers with no sale in 30/90 days, protect availability of top forecast items, review slow items, reduce customer concentration. No automatic orders or guaranteed success percentage.
+Scenarios: conservative `forecast*0.9`, base `forecast`, optimistic `forecast*1.1`; `expectedRange` is conservative..optimistic. Actions are deterministic and explainable: reactivate customers with no sale in 30/90 days, protect availability of top forecast items, review slow items, reduce customer concentration. No automatic orders or guaranteed success percentage.
 
 - [ ] **Step 4: Run tests**
 
@@ -448,7 +458,7 @@ Add a button in the Reports view head, wrap existing report content in `#docRepo
 </section>
 ```
 
-Load references through `smartReferences` so reports-only users never get empty dropdowns. Use the existing `combo` helper for multi-select item/party/warehouse filters and always include «الكل». Inputs include profile, period, closed/WIP, roles, prices, manual defect targets for new/reworked, currency, and quality toggles.
+Load references through `smartReferences` so reports-only users never get empty dropdowns. Use the existing `combo` helper for multi-select item/party/warehouse filters and always include «الكل». Inputs include profile, period, closed/WIP, roles, prices, optional item-specific manual defect targets for new/reworked, four optional manual defect-allocation fields when both conditions are issued, currency, and quality toggles.
 
 - [ ] **Step 4: Implement profile/price manager**
 
@@ -502,9 +512,12 @@ Expected: all page and chart assertions PASS.
 
 ### Task 7: Print, PDF, and Excel parity
 
+Execution is split into **Task 7A** (`xlsx.js`, atomic PDF in `ipc.js`, core tests) and **Task 7B** (`smartreports.js` adapters/integration) so the backend core can be built in parallel with disjoint UI/backend work.
+
 **Files:**
 - Modify: `src/renderer/js/smartreports.js`
 - Modify: `src/main/xlsx.js`
+- Modify: `src/main/ipc.js` (atomic PDF save only)
 - Test: `tools/v20-smart-reports-export-check.js`
 
 **Interfaces:**
@@ -532,22 +545,31 @@ Expected: FAIL because smart export functions/multi-sheet support are absent.
 
 - [ ] **Step 3: Implement print/PDF**
 
-Build `bodyHtml` from the same `state.result.rows`, `summary`, `charts`, and `quality`. Use `kind:'report'`, `signatures:[]`, A4 default, 5mm existing print rules. `print()` calls `SamUI.printPreview(sheetOpts())`; `pdf()` calls `SamUI.exportPdf(SamUI.sheet(sheetOpts()),...)`.
+Build `bodyHtml` from the same immutable `state.exportSheets`, using each sheet's `printColumnKeys`; Excel keeps full columns. Use `kind:'report'`, `signatures:[]`, A4 default, 5mm existing print rules. Serialize smart print/PDF/Excel actions. `print()` calls `SamUI.printPreview(sheetOpts())`; `pdf()` calls `SamUI.exportPdf(SamUI.sheet(sheetOpts()),...)`. Change `win:savePdf` to write a unique temporary file and rename only after `printToPDF` succeeds, leaving an existing target intact on failure.
 
 - [ ] **Step 4: Implement Excel sheets**
 
 Extend `writeWorkbook`:
 
 ```js
-if (Array.isArray(s.sheets) && s.sheets.length) {
-  for (const part of s.sheets) await writeWorkbook({...part,filePath:target,_workbook:wb});
+async function writeWorkbook(spec) {
+  const ExcelJS = loadExcelJS();
+  const wb = new ExcelJS.Workbook();
+  const parts = Array.isArray(spec.sheets) && spec.sheets.length ? spec.sheets : [spec];
+  let rowCount = 0, columnCount = 0;
+  for (const part of parts) {
+    const info = await writeSheet(wb, part); // adds one worksheet, never writes the file
+    rowCount += info.rows;
+    columnCount = Math.max(columnCount, info.columns);
+  }
+  const tmp = `${target}.part.tmp`;
   await wb.xlsx.writeFile(tmp);
-  fs.renameSync(tmp,target);
-  return {path:target,rows:sum,columns:max};
+  fs.renameSync(tmp, target);
+  return { path: target, rows: rowCount, columns: columnCount };
 }
 ```
 
-Refactor the existing writer to reuse `_workbook` when provided. Smart export sends sheets: `الملخص`, `التفاصيل`, `جودة البيانات`, and `الرسوم` when data exists.
+Extract the current single-sheet body into `async function writeSheet(wb, spec)` and keep the temporary-file/rename logic only in `writeWorkbook`. Smart export sends sheets: `الملخص`, `التفاصيل`, `جودة البيانات`, and `الرسوم` when data exists. Excel always receives full columns/rows; `printColumnKeys` is only a print/PDF subset. Allocate case-insensitive unique sheet names after sanitation/truncation, validate non-empty `sheets`, use a unique temporary filename per invocation, and serialize smart export actions so the shared print host and target file cannot race.
 
 - [ ] **Step 5: Run export tests**
 
