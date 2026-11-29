@@ -163,20 +163,24 @@ const RESULT_FIXTURES = {
     rows: [
       { section: 'top_products', rank: 1, entityType: 'item', id: 1, name: 'منتج أ', unit: 'علبة', netQty: 100, netValue: 3000, invoices: 2, distinctItems: 1, share: 0.5, lastPurchase: '2026-11-20', basket: [] },
       { section: 'bottom_products', rank: 1, entityType: 'item', id: 2, name: 'منتج ب', unit: 'علبة', netQty: 10, netValue: 300, invoices: 1, distinctItems: 1, share: 0.02, lastPurchase: '2026-11-10', basket: [] },
-      { section: 'top_customers', rank: 1, entityType: 'customer', id: 11, name: 'عميل ألف', unit: '', netQty: 100, netValue: 3000, invoices: 2, distinctItems: 2, share: 0.6666667, lastPurchase: '2026-11-20', basket: [{ itemId: 1, itemName: 'منتج أ', unit: 'علبة', netQty: 80 }] },
-      { section: 'bottom_customers', rank: 1, entityType: 'customer', id: 12, name: 'عميل باء', unit: '', netQty: 50, netValue: 1500, invoices: 1, distinctItems: 1, share: 0.3333333, lastPurchase: '2026-11-10', basket: [{ itemId: 3, itemName: 'منتج ج', unit: 'حبة', netQty: 50 }] },
-      { section: 'inactive_customers', rank: 1, entityType: 'customer', id: 13, name: 'عميل غير نشط', unit: '', netQty: 0, netValue: 0, invoices: 0, distinctItems: 0, share: 0, lastPurchase: '2026-01-01', basket: [] },
-      { section: 'incomplete_customers', rank: 1, entityType: 'customer', id: 14, name: 'عميل ناقص البيانات', unit: '', netQty: null, netValue: null, invoices: 1, distinctItems: null, share: null, lastPurchase: null, basket: [] }
+      { section: 'top_products', rank: 1, entityType: 'item', id: 3, name: 'منتج ج', unit: 'حبة', netQty: 50, netValue: null, invoices: 1, distinctItems: 1, share: 1, lastPurchase: '2026-11-18', basket: [] },
+      { section: 'bottom_products', rank: 1, entityType: 'item', id: 3, name: 'منتج ج', unit: 'حبة', netQty: 50, netValue: null, invoices: 1, distinctItems: 1, share: 1, lastPurchase: '2026-11-18', basket: [] },
+      { section: 'top_customers', rank: 1, entityType: 'customer', id: 11, name: 'عميل ألف', unit: null, netQty: null, netValue: 3000, invoices: 2, distinctItems: 2, share: 0.6, lastPurchase: '2026-11-20', basket: [{ itemId: 1, itemName: 'منتج أ', unit: 'علبة', netQty: 80 }, { itemId: 2, itemName: 'منتج ب', unit: 'حبة', netQty: 20 }] },
+      { section: 'top_customers', rank: 2, entityType: 'customer', id: 15, name: 'عميل جيم', unit: null, netQty: null, netValue: 2000, invoices: 1, distinctItems: 2, share: 0.4, lastPurchase: '2026-11-18', basket: [{ itemId: 1, itemName: 'منتج أ', unit: 'علبة', netQty: 10 }, { itemId: 3, itemName: 'منتج ج', unit: 'حبة', netQty: 50 }] },
+      { section: 'bottom_customers', rank: 1, entityType: 'customer', id: 12, name: 'عميل باء', unit: null, netQty: null, netValue: 1500, invoices: 1, distinctItems: 1, share: 0.3333333, lastPurchase: '2026-11-10', basket: [{ itemId: 3, itemName: 'منتج ج', unit: 'حبة', netQty: 50 }] },
+      { section: 'inactive_customers', rank: null, entityType: 'customer', id: 13, name: 'عميل غير نشط', unit: null, netQty: null, netValue: null, invoices: 0, distinctItems: 0, share: null, lastPurchase: '2026-01-01', basket: [] },
+      { section: 'incomplete_customers', rank: null, entityType: 'customer', id: 14, name: 'عميل ناقص البيانات', unit: null, netQty: null, netValue: null, invoices: 1, distinctItems: null, share: null, lastPurchase: null, missingValueDocs: 1, basket: [] }
     ],
     totals: {
-      productsByUnit: [{ unit: 'علبة', top: [{ name: 'منتج أ', netQty: 100 }], bottom: [{ name: 'منتج ب', netQty: 10 }] }]
+      productsByUnit: [
+        { unit: 'علبة', top: [{ name: 'منتج أ', netQty: 100 }], bottom: [{ name: 'منتج ب', netQty: 10 }] },
+        { unit: 'حبة', top: [{ name: 'منتج ج', netQty: 50 }], bottom: [{ name: 'منتج ج', netQty: 50 }] }
+      ]
     },
     charts: [{
-      type: 'stack', key: 'customer_baskets', title: 'سلال العملاء الأكثر شراءً', total: 100,
-      segments: [
-        { key: 'item_1', label: 'منتج أ', value: 80, color: '#1d4ed8' },
-        { key: 'item_3', label: 'منتج ج', value: 20, color: '#059669' }
-      ]
+      type: 'bars', key: 'top_products_علبة', title: 'الأكثر مبيعاً — علبة',
+      labels: ['منتج أ'],
+      series: [{ key: 'net_qty', label: 'الكمية الصافية', color: '#059669', values: [100] }]
     }]
   }),
   ready: resultFixture('ready', {
@@ -801,7 +805,19 @@ async function run() {
       charts,
       canvas: output.querySelectorAll('canvas').length,
       quality: [...output.querySelectorAll('[data-sr-quality]')].map(node => node.dataset.srQuality),
-      table: output.querySelector('.sr-production-table')?.textContent.replace(/\\s+/g, ' ').trim() || ''
+      table: output.querySelector('.sr-production-table')?.textContent.replace(/\\s+/g, ' ').trim() || '',
+      kpis: [...output.querySelectorAll('.sr-kpi')].map(card => {
+        const plate = card.querySelector('.t3d');
+        return {
+          key: card.dataset.srKey,
+          icon: plate?.querySelector('use')?.getAttribute('href') || '',
+          tone: plate?.classList.contains('tone-info') ? 'info'
+            : plate?.classList.contains('tone-ok') ? 'ok'
+            : plate?.classList.contains('tone-warn') ? 'warn'
+            : plate?.classList.contains('tone-adjust') ? 'bad' : 'neutral',
+          color: plate ? getComputedStyle(plate).getPropertyValue('--t').trim() : ''
+        };
+      })
     };
   })()`);
   check('production renders KPI cards, reconciliation, defect bars, table, costs, and quality badges',
@@ -813,6 +829,12 @@ async function run() {
     productionView.charts.length >= 2 && productionView.canvas === 0
       && productionView.charts.every(chart => !!chart.viewBox && chart.role === 'img'), productionView.charts);
   eq('production quality badges preserve ok/warn/bad levels', productionView.quality, ['ok', 'warn', 'bad']);
+  check('snake_case money KPIs use money icons and Theme A icon tones', (() => {
+    const money = productionView.kpis.filter(kpi => ['raw_cost', 'production_value', 'margin'].includes(kpi.key));
+    const tones = { info: '#1d4ed8', ok: '#059669', warn: '#d97706', bad: '#dc2626', neutral: '#64748b' };
+    return money.length === 3 && money.every(kpi => kpi.icon === '#i-money')
+      && productionView.kpis.every(kpi => kpi.color === tones[kpi.tone]);
+  })(), productionView.kpis);
 
   const exportSnapshot = await js(`(() => {
     const deepFrozen = value => !value || typeof value !== 'object'
@@ -821,6 +843,42 @@ async function run() {
     const details = sheets.find(sheet => sheet.id === 'details');
     const summary = sheets.find(sheet => sheet.id === 'summary');
     const combined = details && details.rows.find(row => row.condition === 'combined');
+    const adapterErrors = [];
+    const columnFields = ['fmt', 'header', 'key', 'money', 'num', 'pct', 'width'];
+    const scalar = value => value === null || typeof value === 'string'
+      || (typeof value === 'number' && Number.isFinite(value));
+    for (const sheet of sheets) {
+      const keys = new Set(sheet.columns.map(column => column.key));
+      for (const column of sheet.columns) {
+        if (JSON.stringify(Object.keys(column).sort()) !== JSON.stringify(columnFields)) {
+          adapterErrors.push(sheet.id + ':' + column.key + ':fields');
+        }
+        if (typeof column.key !== 'string' || !column.key || typeof column.header !== 'string' || !column.header
+          || typeof column.num !== 'boolean' || typeof column.money !== 'boolean' || typeof column.pct !== 'boolean'
+          || !(column.fmt === null || typeof column.fmt === 'string')
+          || typeof column.width !== 'number' || !Number.isFinite(column.width) || column.width <= 0) {
+          adapterErrors.push(sheet.id + ':' + column.key + ':types');
+        }
+      }
+      for (const row of sheet.rows) {
+        for (const [key, value] of Object.entries(row)) {
+          if (!keys.has(key) || !scalar(value)) adapterErrors.push(sheet.id + ':' + key + ':row-value');
+        }
+        for (const key of keys) if (!Object.prototype.hasOwnProperty.call(row, key)) {
+          adapterErrors.push(sheet.id + ':' + key + ':missing-cell');
+        }
+      }
+      for (const total of sheet.totals) {
+        if (typeof total.key !== 'string' || !total.key || !keys.has(total.key) || !scalar(total.value)
+          || !(total.label === null || typeof total.label === 'string')) {
+          adapterErrors.push(sheet.id + ':' + total.key + ':total');
+        }
+      }
+      for (const key of sheet.printColumnKeys) if (!keys.has(key)) adapterErrors.push(sheet.id + ':' + key + ':print-key');
+    }
+    const resultTotals = SamSmartReports.state.result.totals;
+    const totalKeys = new Set((details?.totals || []).map(total => total.key));
+    const detailKeys = new Set((details?.columns || []).map(column => column.key));
     window.__exportSnapshot = sheets;
     window.__exportSnapshotJson = JSON.stringify(sheets);
     return {
@@ -831,9 +889,12 @@ async function run() {
       printColumns: details ? details.printColumnKeys.length : 0,
       margin: combined ? combined.margin : undefined,
       numericIssued: combined ? typeof combined.issued : undefined,
+      estimated: combined ? combined.estimated : undefined,
       summaryValueNum: !!summary && summary.columns.find(column => column.key === 'value')?.num === true,
-      columnsValid: !!details && details.columns.every(column => column.key && column.header)
-        && details.rows.every(row => details.columns.every(column => Object.prototype.hasOwnProperty.call(row, column.key)))
+      adapterErrors,
+      missingTotalKeys: Object.keys(resultTotals).filter(key => !totalKeys.has(key) || !detailKeys.has(key)),
+      scalarTotals: Object.fromEntries(['unitsCompatible', 'mappingsComplete', 'closed', 'estimated']
+        .map(key => [key, details?.totals.find(total => total.key === key)?.value]))
     };
   })()`);
   check('production derives deeply immutable summary/details/quality/chart export sheets',
@@ -842,7 +903,13 @@ async function run() {
   eq('export sheet names match the Task 7 contract', exportSnapshot.names, ['الملخص', 'التفاصيل', 'جودة البيانات', 'الرسوم']);
   check('export details keep full numeric/null columns while naming a print subset',
     exportSnapshot.fullColumns > exportSnapshot.printColumns && exportSnapshot.numericIssued === 'number'
-      && exportSnapshot.summaryValueNum && exportSnapshot.margin === null && exportSnapshot.columnsValid, exportSnapshot);
+      && exportSnapshot.summaryValueNum && exportSnapshot.margin === null, exportSnapshot);
+  eq('every export column has exactly the adapter fields and valid field types', exportSnapshot.adapterErrors, []);
+  check('export row values are scalar and booleans become Arabic yes/no strings',
+    exportSnapshot.estimated === 'لا', exportSnapshot.estimated);
+  eq('export adaptation preserves totals even without matching detail columns', exportSnapshot.missingTotalKeys, []);
+  eq('non-detail boolean totals remain Arabic strings rather than being dropped',
+    exportSnapshot.scalarTotals, { unitsCompatible: 'نعم', mappingsComplete: 'نعم', closed: 'نعم', estimated: 'لا' });
 
   await js(`(() => {
     window.__productionFixtureBackup = JSON.parse(JSON.stringify(window.__smartFixtures.production));
@@ -896,6 +963,43 @@ async function run() {
       && Object.isFrozen(window.__exportSnapshot);
   })()`));
 
+  await js(`(() => {
+    window.__customersFixtureBackup = JSON.parse(JSON.stringify(window.__smartFixtures.customers));
+    const segments = window.__smartFixtures.customers.charts[0].segments;
+    for (let index = 0; index < 12; index += 1) {
+      segments.push({ key: 'extra_' + index, label: 'عميل إضافي ' + index, value: 0, color: '#64748b' });
+    }
+    segments.push({ key: 'missing_null', label: 'عميل بقيمة فارغة', value: null, color: '#d97706' });
+    segments.push({ key: 'missing_undefined', label: 'عميل بلا قيمة', color: '#dc2626' });
+    return true;
+  })()`);
+  await selectAndRun('customers');
+  const donutView = await js(`(() => {
+    const svg = document.querySelector('#srOutput .sr-chart-donut svg');
+    const legend = svg ? [...svg.querySelectorAll('text')].filter(node => Number(node.getAttribute('x')) >= 356) : [];
+    const titles = svg ? [...svg.querySelectorAll('circle > title')].map(node => node.textContent.trim()) : [];
+    const viewBox = svg?.getAttribute('viewBox') || '';
+    return {
+      missing: legend.filter(node => node.textContent.includes('عميل بقيمة فارغة') || node.textContent.includes('عميل بلا قيمة'))
+        .map(node => legend.find(other => other !== node && other.getAttribute('y') === node.getAttribute('y')
+          && other.getAttribute('x') === '676')?.textContent.trim() || ''),
+      titles,
+      height: Number(viewBox.split(/\\s+/)[3]) || 0,
+      lastLegendY: legend.length ? Math.max(...legend.map(node => Number(node.getAttribute('y')) || 0)) : 0
+    };
+  })()`);
+  check('donut null and undefined segments stay missing and display em dashes',
+    donutView.missing.length === 2 && donutView.missing.every(text => text.includes('—') && !text.includes('0%'))
+      && !donutView.titles.some(text => text.includes('عميل بقيمة فارغة') || text.includes('عميل بلا قيمة')), donutView);
+  check('donut viewBox height grows so every legend row stays inside the SVG',
+    donutView.height > 260 && donutView.lastLegendY < donutView.height, donutView);
+  await js(`(() => {
+    window.__smartFixtures.customers = window.__customersFixtureBackup;
+    delete window.__customersFixtureBackup;
+    return true;
+  })()`);
+  await selectAndRun('customers');
+
   eq('ranking runs against its fixture', await selectAndRun('ranking'), { ok: true, page: 'ranking' });
   const rankingView = await js(`(() => {
     const output = document.getElementById('srOutput');
@@ -903,17 +1007,37 @@ async function run() {
       text: output.textContent.replace(/\\s+/g, ' ').trim(),
       sections: [...output.querySelectorAll('[data-sr-ranking-section]')].map(node => node.dataset.srRankingSection),
       charts: [...output.querySelectorAll('.sr-chart svg')].map(node => node.textContent),
-      barTitles: [...output.querySelectorAll('.sr-chart svg rect title')].map(node => node.textContent.trim())
+      barTitles: [...output.querySelectorAll('.sr-chart svg rect title')].map(node => node.textContent.trim()),
+      basketCharts: [...output.querySelectorAll('.sr-chart-stack')]
+        .filter(node => node.querySelector('figcaption')?.textContent.includes('سلال العملاء الأكثر شراءً'))
+        .map(node => ({ title: node.querySelector('figcaption').textContent.trim(), text: node.textContent.replace(/\\s+/g, ' ').trim() })),
+      inactiveText: output.querySelector('[data-sr-ranking-section="inactive_customers"]')?.textContent.replace(/\\s+/g, ' ').trim() || '',
+      incompleteText: output.querySelector('[data-sr-ranking-section="incomplete_customers"]')?.textContent.replace(/\\s+/g, ' ').trim() || '',
+      missingExportTotalKeys: (() => {
+        const details = SamSmartReports.state.exportSheets.find(sheet => sheet.id === 'details');
+        const keys = new Set((details?.totals || []).map(total => total.key));
+        return Object.keys(SamSmartReports.state.result.totals).filter(key => !keys.has(key));
+      })()
     };
   })()`);
   check('ranking renders four top/bottom tables plus inactive and incomplete customer lists',
     rankingView.text.includes('العملاء الأقل شراءً') && rankingView.text.includes('العملاء غير النشطين')
       && rankingView.text.includes('عملاء ببيانات ناقصة') && rankingView.sections.length === 6, rankingView);
-  check('ranking renders stacked customer baskets as inline SVG',
-    rankingView.charts.some(text => text.includes('سلال العملاء الأكثر شراءً')), rankingView.charts);
+  check('ranking derives one stacked basket chart per unit from top-customer rows', (() => {
+    const box = rankingView.basketCharts.find(chart => chart.title.endsWith('— علبة'));
+    const piece = rankingView.basketCharts.find(chart => chart.title.endsWith('— حبة'));
+    return rankingView.basketCharts.length === 2 && !!box && !!piece
+      && box.text.includes('منتج أ: 90') && !box.text.includes('منتج ج')
+      && piece.text.includes('منتج ب: 20') && piece.text.includes('منتج ج: 50')
+      && !piece.text.includes('منتج ج: 100');
+  })(), rankingView.basketCharts);
   check('ranking unit bars align bottom-product values with their own labels',
     rankingView.barTitles.includes('منتج ب — الأقل مبيعاً: 10')
       && !rankingView.barTitles.includes('منتج أ — الأقل مبيعاً: 10'), rankingView.barTitles);
+  check('inactive customers with null netValue are not badged as incomplete',
+    !rankingView.inactiveText.includes('بيانات ناقصة') && rankingView.incompleteText.includes('بيانات ناقصة'),
+    { inactive: rankingView.inactiveText, incomplete: rankingView.incompleteText });
+  eq('ranking export preserves every aggregate total, including arrays', rankingView.missingExportTotalKeys, []);
 
   eq('ready-made runs against its fixture', await selectAndRun('ready'), { ok: true, page: 'ready' });
   const readyView = await js(`(() => {
@@ -924,13 +1048,18 @@ async function run() {
       cost: missing?.querySelector('[data-sr-field="estimatedCost"]')?.textContent.trim(),
       profit: missing?.querySelector('[data-sr-field="estimatedProfit"]')?.textContent.trim(),
       revenue: missing?.querySelector('[data-sr-field="estimatedRevenue"]')?.textContent.trim(),
-      svg: output.querySelectorAll('.sr-chart svg').length
+      svg: output.querySelectorAll('.sr-chart svg').length,
+      moneyIcons: [...output.querySelectorAll('.sr-kpi')]
+        .filter(card => ['estimated_revenue', 'estimated_cost', 'estimated_profit'].includes(card.dataset.srKey))
+        .map(card => card.querySelector('.t3d use')?.getAttribute('href') || '')
     };
   })()`);
   check('ready-made renders sales/cost/profit and preserves missing money as em dashes',
     readyView.text.includes('جاهز أ') && readyView.text.includes('الإيراد التقديري')
       && readyView.cost === '—' && readyView.profit === '—' && readyView.revenue === '—', readyView);
   check('ready-made quantities render as accessible inline SVG bars', readyView.svg >= 1);
+  eq('snake_case ready-made money KPIs all use the money icon',
+    readyView.moneyIcons, ['#i-money', '#i-money', '#i-money']);
 
   eq('plans runs against its fixture', await selectAndRun('plans'), { ok: true, page: 'plans' });
   const plansView = await js(`(() => {
@@ -939,7 +1068,25 @@ async function run() {
       text: output.textContent.replace(/\\s+/g, ' ').trim(),
       horizons: [...output.querySelectorAll('[data-sr-horizon]')].map(node => Number(node.dataset.srHorizon)),
       lines: output.querySelectorAll('.sr-chart svg polyline').length,
-      svg: [...output.querySelectorAll('.sr-chart svg')].map(node => ({ role: node.getAttribute('role'), viewBox: node.getAttribute('viewBox') }))
+      svg: [...output.querySelectorAll('.sr-chart svg')].map(node => ({ role: node.getAttribute('role'), viewBox: node.getAttribute('viewBox') })),
+      exportTotals: (() => {
+        const details = SamSmartReports.state.exportSheets.find(sheet => sheet.id === 'details');
+        const totalKeys = new Set((details?.totals || []).map(total => total.key));
+        const columnKeys = new Set((details?.columns || []).map(column => column.key));
+        const actionTotal = details?.totals.find(total => total.key === 'actions');
+        let actions = null;
+        if (typeof actionTotal?.value === 'string') {
+          try { actions = JSON.parse(actionTotal.value); } catch (error) { actions = null; }
+        }
+        return {
+          missingKeys: Object.keys(SamSmartReports.state.result.totals).filter(key => !totalKeys.has(key) || !columnKeys.has(key)),
+          actionType: typeof actionTotal?.value,
+          actions,
+          expectedActions: SamSmartReports.state.result.totals.actions,
+          dataSufficient: details?.totals.find(total => total.key === 'dataSufficient')?.value,
+          backtestSufficient: details?.totals.find(total => total.key === 'backtestSufficient')?.value
+        };
+      })()
     };
   })()`);
   check('plans renders horizon cards, WAPE, three scenarios, forecast rows, and actions',
@@ -949,6 +1096,12 @@ async function run() {
   eq('plan horizon cards cover 30, 90, and 365 days', plansView.horizons, [30, 90, 365]);
   check('plan scenarios render as accessible inline SVG lines',
     plansView.lines === 3 && plansView.svg.every(chart => chart.role === 'img' && !!chart.viewBox), plansView.svg);
+  eq('plan export preserves every total, including non-detail status fields', plansView.exportTotals.missingKeys, []);
+  eq('plan totals.actions survives export adaptation without losing action fields',
+    plansView.exportTotals.actions, plansView.exportTotals.expectedActions);
+  eq('plan action arrays use scalar JSON text and status booleans use Arabic strings',
+    { type: plansView.exportTotals.actionType, data: plansView.exportTotals.dataSufficient, backtest: plansView.exportTotals.backtestSufficient },
+    { type: 'string', data: 'نعم', backtest: 'نعم' });
 
   const failedRun = await js(`(async () => {
     window.__smartFailRun = true;

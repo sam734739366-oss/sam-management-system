@@ -1220,8 +1220,9 @@
     'share', 'wape'
   ]);
   const MONEY_KEYS = new Set([
-    'rawCost', 'productionValue', 'margin', 'netValue', 'cost', 'salePrice',
-    'estimatedRevenue', 'estimatedCost', 'estimatedProfit'
+    'rawCost', 'raw_cost', 'productionValue', 'production_value', 'margin',
+    'netValue', 'net_value', 'cost', 'salePrice', 'sale_price',
+    'estimatedRevenue', 'estimated_revenue', 'estimatedCost', 'estimated_cost', 'estimatedProfit', 'estimated_profit'
   ]);
   const CHART_COLORS = ['#1d4ed8', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0891b2'];
 
@@ -1475,11 +1476,15 @@
   }
 
   function svgDonut(chart) {
-    const segments = array(chart.segments).filter((segment) => Number.isFinite(Number(segment.value)) && Number(segment.value) >= 0);
-    const total = segments.reduce((sum, segment) => sum + Number(segment.value), 0);
-    if (!segments.length || total <= 0) return emptyChart(chart.key, chart.title);
+    const segments = array(chart.segments);
+    if (!segments.length) return emptyChart(chart.key, chart.title);
+    const valid = (segment) => !missing(segment.value) && Number.isFinite(Number(segment.value)) && Number(segment.value) >= 0;
+    const valued = segments.filter(valid);
+    const total = valued.reduce((sum, segment) => sum + Number(segment.value), 0);
+    const height = Math.max(260, 90 + (segments.length - 1) * 34);
     let offset = 0;
-    const rings = segments.map((segment, index) => {
+    const rings = total > 0 ? segments.map((segment, index) => {
+      if (!valid(segment)) return '';
       const value = Number(segment.value);
       const percent = value / total * 100;
       const current = offset;
@@ -1488,17 +1493,20 @@
         stroke="${safeColor(segment.color, CHART_COLORS[index % CHART_COLORS.length])}" stroke-width="34"
         stroke-dasharray="${percent.toFixed(4)} ${(100 - percent).toFixed(4)}" stroke-dashoffset="${(-current).toFixed(4)}"
         transform="rotate(-90 190 130)"><title>${esc(segment.label)}: ${esc(valueText(value))} (${esc(numberText(percent))}%)</title></circle>`;
-    }).join('');
+    }).join('') : '';
     const legend = segments.map((segment, index) => {
       const y = 62 + index * 34;
-      return `<rect x="356" y="${y - 11}" width="13" height="13" rx="3" fill="${safeColor(segment.color, CHART_COLORS[index % CHART_COLORS.length])}"/>
+      const available = valid(segment);
+      const color = available ? safeColor(segment.color, CHART_COLORS[index % CHART_COLORS.length]) : '#cbd5e1';
+      const percent = available && total > 0 ? `${numberText(Number(segment.value) / total * 100)}%` : '—';
+      return `<rect x="356" y="${y - 11}" width="13" height="13" rx="3" fill="${color}"/>
         <text x="382" y="${y}" direction="rtl" font-size="13" fill="#334155">${esc(segment.label)}</text>
-        <text x="676" y="${y}" text-anchor="end" direction="rtl" font-size="13" font-weight="700" fill="#13233d">${esc(valueText(segment.value))} · ${esc(numberText(Number(segment.value) / total * 100))}%</text>`;
+        <text x="676" y="${y}" text-anchor="end" direction="rtl" font-size="13" font-weight="700" fill="#13233d">${esc(available ? valueText(segment.value) : '—')} · ${esc(percent)}</text>`;
     }).join('');
-    return svgFrame(chart.key, chart.title, 720, 260, `
+    return svgFrame(chart.key, chart.title, 720, height, `
       <circle cx="190" cy="130" r="82" fill="none" stroke="#eef3f9" stroke-width="34"/>${rings}
       <text x="190" y="124" text-anchor="middle" direction="rtl" font-size="13" fill="#526176">الإجمالي</text>
-      <text x="190" y="150" text-anchor="middle" direction="ltr" font-size="22" font-weight="800" fill="#13233d">${esc(valueText(total))}</text>${legend}`,
+      <text x="190" y="150" text-anchor="middle" direction="ltr" font-size="22" font-weight="800" fill="#13233d">${esc(valued.length ? valueText(total) : '—')}</text>${legend}`,
     'حلقة دائمية توضح حصة كل جزء من الإجمالي.');
   }
 
@@ -1516,6 +1524,36 @@
       : array(chart.series).map((series) => ({ label: series.label, color: series.color }));
     return entries.length ? `<div class="sr-chart-legend">${entries.map((entry, index) => `
       <span><i style="--sr-swatch:${safeColor(entry.color, CHART_COLORS[index % CHART_COLORS.length])}"></i>${esc(entry.label)}</span>`).join('')}</div>` : '';
+  }
+
+  function rankingBasketCharts(result) {
+    let customers = array(result.rows).filter((row) => row.section === 'top_customers' && array(row.basket).length);
+    if (!customers.length) customers = array(result.totals?.topCustomers).filter((row) => array(row.basket).length);
+    const units = new Map();
+    for (const customer of customers) {
+      for (const entry of array(customer.basket)) {
+        if (missing(entry.netQty) || !Number.isFinite(Number(entry.netQty)) || Number(entry.netQty) < 0) continue;
+        const unit = entry.unit || customer.unit || 'وحدة غير محددة';
+        if (!units.has(unit)) units.set(unit, new Map());
+        const items = units.get(unit);
+        const itemKey = entry.itemId ?? entry.itemName;
+        if (itemKey == null || itemKey === '') continue;
+        const label = entry.itemName || `صنف ${itemKey}`;
+        const current = items.get(itemKey) || { key: `item_${itemKey}`, label, value: 0 };
+        current.value += Number(entry.netQty);
+        items.set(itemKey, current);
+      }
+    }
+    return [...units.entries()].map(([unit, items], unitIndex) => {
+      const segments = [...items.values()].sort((left, right) => right.value - left.value
+        || String(left.label).localeCompare(String(right.label), 'ar'));
+      segments.forEach((segment, index) => { segment.color = CHART_COLORS[index % CHART_COLORS.length]; });
+      return {
+        type: 'stack', key: `customer_baskets_unit_${unitIndex}`,
+        title: `سلال العملاء الأكثر شراءً — ${unit}`,
+        total: segments.reduce((sum, segment) => sum + segment.value, 0), segments
+      };
+    });
   }
 
   function chartsForResult(result) {
@@ -1539,6 +1577,7 @@
           ]
         });
       });
+      charts.push(...rankingBasketCharts(result));
     }
     return charts;
   }
@@ -1670,7 +1709,7 @@
       else content = `<ul class="sr-ranking-list">${group.length ? group.map((row) => `
         <li><b>${esc(row.name)}</b><span>آخر شراء: ${esc(dateText(row.lastPurchase))}</span>
           <span>صافي القيمة: ${esc(valueText(row.netValue, 'netValue'))} ${esc(state.currency)}</span>
-          ${missing(row.netValue) ? badge('بيانات ناقصة', 'warn') : ''}</li>`).join('') : '<li class="sr-empty">لا توجد بيانات.</li>'}</ul>`;
+          ${row.section === 'incomplete_customers' || Number(row.missingValueDocs) > 0 ? badge('بيانات ناقصة', 'warn') : ''}</li>`).join('') : '<li class="sr-empty">لا توجد بيانات.</li>'}</ul>`;
       return `<section class="sr-result-section" data-sr-ranking-section="${key}">
         ${sectionTitle(meta.icon, meta.tone, meta.title)}${content}</section>`;
     }).join('');
@@ -1796,33 +1835,61 @@
     horizonDays: { header: 'أفق التخطيط (يوم)', num: true }, historyDays: { header: 'أيام التاريخ', num: true }, meanDaily: { header: 'المتوسط اليومي', num: true },
     forecast: { header: 'التوقع الأساسي', num: true }, conservative: { header: 'التوقع المحافظ', num: true }, optimistic: { header: 'التوقع المتفائل', num: true },
     wape: { header: 'WAPE', num: true, pct: true }, dataSufficient: { header: 'البيانات كافية', width: 16 }, backtestSufficient: { header: 'الاختبار التاريخي كافٍ', width: 20 },
-    confidence: { header: 'مستوى الثقة', width: 16 }
+    confidence: { header: 'مستوى الثقة', width: 16 },
+    unitsCompatible: { header: 'الوحدات متوافقة', width: 18 }, mappingsComplete: { header: 'الروابط مكتملة', width: 18 }, closed: { header: 'الفترة مغلقة', width: 16 },
+    activeCustomers: { header: 'العملاء المشترون', num: true }, possiblyMixedValueDocs: { header: 'مستندات ذات قيمة مختلطة', num: true },
+    multiItemCustomers: { header: 'العملاء متعددو الأصناف', num: true },
+    productsByUnit: { header: 'المنتجات حسب الوحدة', width: 48, print: false },
+    topCustomers: { header: 'العملاء الأكثر شراءً', width: 48, print: false }, bottomCustomers: { header: 'العملاء الأقل شراءً', width: 48, print: false },
+    inactiveCustomers: { header: 'العملاء غير النشطين', width: 48, print: false }, actions: { header: 'الإجراءات المقترحة', width: 60, print: false }
   };
 
   function basketText(value) {
     return array(value).map((entry) => `${entry.itemName || entry.itemId}: ${valueText(entry.netQty)} ${entry.unit || ''}`.trim()).join('؛ ');
   }
 
+  function exportColumn(key, meta = {}) {
+    const num = !!meta.num;
+    const money = !!meta.money;
+    const pct = !!meta.pct;
+    return {
+      key, header: meta.header || key, num, money,
+      fmt: pct ? '0.00%' : num || money ? '#,##0.00' : null,
+      pct, width: meta.width || 18
+    };
+  }
+
+  function totalColumnMeta(key, value) {
+    if (FIELD_META[key]) return FIELD_META[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return { header: key, num: true };
+    if (value && typeof value === 'object') return { header: key, width: 48, print: false };
+    if (typeof value === 'boolean') return { header: key, width: 16 };
+    return { header: key, width: 24 };
+  }
+
   function exportColumns(result) {
     const keys = [];
+    const rowKeys = new Set();
     for (const row of array(result.rows)) {
-      for (const key of Object.keys(row)) if (!keys.includes(key)) keys.push(key);
+      for (const key of Object.keys(row)) {
+        rowKeys.add(key);
+        if (!keys.includes(key)) keys.push(key);
+      }
     }
-    const ordered = [...(ROW_KEYS[result.page] || []), ...keys].filter((key, index, all) => all.indexOf(key) === index);
-    return ordered.map((key) => {
-      const meta = FIELD_META[key] || { header: key };
-      return {
-        key, header: meta.header, num: !!meta.num, money: !!meta.money,
-        fmt: meta.pct ? '0.00%' : meta.num || meta.money ? '#,##0.00' : null,
-        pct: !!meta.pct, width: meta.width || 18, print: meta.print !== false
-      };
-    });
+    const totals = result.totals && typeof result.totals === 'object' ? result.totals : {};
+    const ordered = [...new Set([...(ROW_KEYS[result.page] || []), ...keys, ...Object.keys(totals)])];
+    return ordered.map((key) => exportColumn(key, FIELD_META[key]
+      || (rowKeys.has(key) ? { header: key } : totalColumnMeta(key, totals[key]))));
   }
 
   function exportValue(key, value) {
     if (key === 'basket') return basketText(value);
-    if (value && typeof value === 'object') return JSON.stringify(value);
-    return value === undefined ? null : value;
+    if (value == null) return null;
+    if (typeof value === 'boolean') return value ? 'نعم' : 'لا';
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value === 'string') return value;
+    if (typeof value === 'object') return JSON.stringify(value);
+    return String(value);
   }
 
   function exportRows(result, columns) {
@@ -1835,9 +1902,10 @@
 
   function exportTotals(result, columns) {
     const totals = result.totals && typeof result.totals === 'object' ? result.totals : {};
-    return columns.filter((column) => Object.prototype.hasOwnProperty.call(totals, column.key)
-      && (totals[column.key] == null || typeof totals[column.key] !== 'object'))
-      .map((column) => ({ key: column.key, value: exportValue(column.key, totals[column.key]), label: `الإجمالي: ${column.header}` }));
+    const headers = new Map(columns.map((column) => [column.key, column.header]));
+    return Object.entries(totals).map(([key, value]) => ({
+      key, value: exportValue(key, value), label: `الإجمالي: ${headers.get(key) || key}`
+    }));
   }
 
   function exportMeta(result) {
@@ -1851,20 +1919,25 @@
   function exportChartRows(charts) {
     const rows = [];
     for (const chart of charts) {
+      const base = {
+        type: exportValue('type', chart.type), key: exportValue('key', chart.key), title: exportValue('title', chart.title),
+        total: null, label: null, seriesKey: null, series: null, value: null, color: null
+      };
       if (chart.type === 'stack' || chart.type === 'donut') {
         const segments = array(chart.segments);
-        if (!segments.length) rows.push({ type: chart.type, key: chart.key, title: chart.title, total: chart.total ?? null, label: null, seriesKey: null, series: null, value: null, color: null });
+        if (!segments.length) rows.push({ ...base, total: exportValue('total', chart.total) });
         segments.forEach((segment, index) => rows.push({
-          type: chart.type, key: chart.key, title: chart.title, total: index === 0 ? chart.total ?? null : null,
-          label: null, seriesKey: segment.key, series: segment.label, value: segment.value ?? null, color: segment.color
+          ...base, total: index === 0 ? exportValue('total', chart.total) : null,
+          seriesKey: exportValue('seriesKey', segment.key), series: exportValue('series', segment.label),
+          value: exportValue('value', segment.value), color: exportValue('color', segment.color)
         }));
       } else {
         const labels = array(chart.labels);
         const series = array(chart.series);
-        if (!series.length) rows.push({ type: chart.type, key: chart.key, title: chart.title, total: null, label: null, seriesKey: null, series: null, value: null, color: null });
+        if (!series.length) rows.push({ ...base });
         series.forEach((item) => labels.forEach((label, index) => rows.push({
-          type: chart.type, key: chart.key, title: chart.title, total: null, label,
-          seriesKey: item.key, series: item.label, value: item.values?.[index] ?? null, color: item.color
+          ...base, label: exportValue('label', label), seriesKey: exportValue('seriesKey', item.key),
+          series: exportValue('series', item.label), value: exportValue('value', item.values?.[index]), color: exportValue('color', item.color)
         })));
       }
     }
@@ -1874,27 +1947,39 @@
   function deriveExportSheets(result) {
     if (!result || typeof result !== 'object') return [];
     const detailsColumns = exportColumns(result);
+    const totals = result.totals && typeof result.totals === 'object' ? result.totals : {};
+    const printColumnKeys = detailsColumns.filter((column) => FIELD_META[column.key]?.print !== false
+      && !(totals[column.key] && typeof totals[column.key] === 'object')).map((column) => column.key);
     const sheets = [
       {
         id: 'summary', sheetName: 'الملخص', title: `${result.title} — الملخص`, subtitle: result.subtitle,
         meta: exportMeta(result),
         columns: [
-          { key: 'key', header: 'المفتاح' }, { key: 'label', header: 'المؤشر', width: 30 },
-          { key: 'value', header: 'القيمة', width: 18, num: true, fmt: '#,##0.00' }, { key: 'unit', header: 'الوحدة', width: 16 }, { key: 'tone', header: 'الحالة', width: 14 }
+          exportColumn('key', { header: 'المفتاح' }), exportColumn('label', { header: 'المؤشر', width: 30 }),
+          exportColumn('value', { header: 'القيمة', width: 18, num: true }), exportColumn('unit', { header: 'الوحدة', width: 16 }),
+          exportColumn('tone', { header: 'الحالة', width: 14 })
         ],
-        rows: array(result.summary).map((item) => ({ key: item.key, label: item.label, value: item.value ?? null, unit: item.unit || null, tone: item.tone || null })),
+        rows: array(result.summary).map((item) => ({
+          key: exportValue('key', item.key), label: exportValue('label', item.label), value: exportValue('value', item.value),
+          unit: exportValue('unit', item.unit), tone: exportValue('tone', item.tone)
+        })),
         totals: [], printColumnKeys: ['key', 'label', 'value', 'unit', 'tone']
       },
       {
         id: 'details', sheetName: 'التفاصيل', title: `${result.title} — التفاصيل`, subtitle: result.subtitle,
         meta: exportMeta(result), columns: detailsColumns, rows: exportRows(result, detailsColumns),
-        totals: exportTotals(result, detailsColumns), printColumnKeys: detailsColumns.filter((column) => column.print).map((column) => column.key)
+        totals: exportTotals(result, detailsColumns), printColumnKeys
       },
       {
         id: 'quality', sheetName: 'جودة البيانات', title: `${result.title} — جودة البيانات`, subtitle: result.subtitle,
         meta: exportMeta(result),
-        columns: [{ key: 'level', header: 'المستوى', width: 14 }, { key: 'code', header: 'الرمز', width: 28 }, { key: 'text', header: 'الوصف', width: 70 }],
-        rows: array(result.quality).map((item) => ({ level: item.level, code: item.code, text: item.text })),
+        columns: [
+          exportColumn('level', { header: 'المستوى', width: 14 }), exportColumn('code', { header: 'الرمز', width: 28 }),
+          exportColumn('text', { header: 'الوصف', width: 70 })
+        ],
+        rows: array(result.quality).map((item) => ({
+          level: exportValue('level', item.level), code: exportValue('code', item.code), text: exportValue('text', item.text)
+        })),
         totals: [], printColumnKeys: ['level', 'code', 'text']
       }
     ];
@@ -1903,10 +1988,11 @@
       id: 'charts', sheetName: 'الرسوم', title: `${result.title} — الرسوم`, subtitle: result.subtitle,
       meta: exportMeta(result),
       columns: [
-        { key: 'type', header: 'نوع الرسم', width: 14 }, { key: 'key', header: 'مفتاح الرسم', width: 26 },
-        { key: 'title', header: 'العنوان', width: 34 }, { key: 'total', header: 'الإجمالي', num: true },
-        { key: 'label', header: 'الفئة', width: 22 }, { key: 'seriesKey', header: 'مفتاح السلسلة', width: 22 },
-        { key: 'series', header: 'السلسلة', width: 22 }, { key: 'value', header: 'القيمة', num: true }, { key: 'color', header: 'اللون', width: 14 }
+        exportColumn('type', { header: 'نوع الرسم', width: 14 }), exportColumn('key', { header: 'مفتاح الرسم', width: 26 }),
+        exportColumn('title', { header: 'العنوان', width: 34 }), exportColumn('total', { header: 'الإجمالي', num: true }),
+        exportColumn('label', { header: 'الفئة', width: 22 }), exportColumn('seriesKey', { header: 'مفتاح السلسلة', width: 22 }),
+        exportColumn('series', { header: 'السلسلة', width: 22 }), exportColumn('value', { header: 'القيمة', num: true }),
+        exportColumn('color', { header: 'اللون', width: 14 })
       ],
       rows: chartRows, totals: [], printColumnKeys: ['type', 'title', 'label', 'series', 'value']
     });

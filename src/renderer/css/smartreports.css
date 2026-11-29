@@ -18,6 +18,24 @@
   --sr-soft-red: #fef2f2;
 }
 
+/* Scope the shared 3D tile palette to Theme A instead of the app theme. */
+#smartReports .t3d.tone-info,
+.sr-modal .t3d.tone-info,
+#smartReports .t3d.tone-buy,
+.sr-modal .t3d.tone-buy { --t: var(--sr-blue); }
+#smartReports .t3d.tone-ok,
+.sr-modal .t3d.tone-ok,
+#smartReports .t3d.tone-produce,
+.sr-modal .t3d.tone-produce { --t: var(--sr-green); }
+#smartReports .t3d.tone-warn,
+.sr-modal .t3d.tone-warn,
+#smartReports .t3d.tone-move,
+.sr-modal .t3d.tone-move { --t: var(--sr-amber); }
+#smartReports .t3d.tone-adjust,
+.sr-modal .t3d.tone-adjust { --t: var(--sr-red); }
+#smartReports .t3d.tone-plain,
+.sr-modal .t3d.tone-plain { --t: #64748b; }
+
 #smartReports {
   color: var(--sr-navy);
   animation: sr-enter 180ms ease-out;
@@ -763,6 +781,10 @@
   max-height: 310px;
   border-radius: 10px;
   background: #fff;
+}
+
+#smartReports .sr-chart-donut .sr-svg {
+  max-height: none;
 }
 
 #smartReports .sr-chart-legend {
