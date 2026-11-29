@@ -1194,6 +1194,17 @@ async function run() {
         sale: valueChart.series.find((series) => series.key === 'sale').values[valueChart.labels.indexOf('2026-11-10')],
         returned: valueChart.series.find((series) => series.key === 'sale_return').values[valueChart.labels.indexOf('2026-11-12')]
       }, { sale: 412500, returned: 12500 });
+      check('sales time chart omits incomplete invoice days and their labels', [
+        '2026-11-07', '2026-11-08', '2026-11-18'
+      ].every((date) => !valueChart.labels.includes(date)));
+      check('sales time chart series are aligned finite numeric arrays', valueChart.series.every((series) =>
+        series.values.length === valueChart.labels.length
+        && series.values.every((value) => typeof value === 'number' && Number.isFinite(value))));
+      const unavailableSalesChart = smart.runSmartReport({ ...salesFilter, partyIds: [cMissing.id] })
+        .charts.find((chart) => chart.key === 'sales_over_time');
+      eq('sales time chart omits entirely unavailable series and labels', {
+        labels: unavailableSalesChart.labels, series: unavailableSalesChart.series.map((series) => series.key)
+      }, { labels: [], series: [] });
       const firstCustomer = customers.rows.find((row) => row.partyId === c1.id);
       eq('formatted multi-item sale less return has exact customer and basket shape', firstCustomer, {
         partyId: c1.id, partyName: 'عميل الأول', invoices: 2, distinctItems: 2, netValue: 400000,
@@ -1252,6 +1263,8 @@ async function run() {
         'productsByUnit', 'topCustomers', 'bottomCustomers', 'inactiveCustomers', 'incompleteCustomers'
       ]);
       const topIds = ranking.totals.topCustomers.map((row) => row.id);
+      eq('ranking buyers KPI counts only customers with sale documents',
+        ranking.summary.find((entry) => entry.key === 'buyers').value, 10);
       eq('top customers rank actual complete buyers by net value', topIds.slice(0, 3), [c1.id, c2.id, c3.id]);
       check('top and bottom customer lists exclude incomplete, return-only, and tolling parties',
         ![...ranking.totals.topCustomers, ...ranking.totals.bottomCustomers].some((row) =>
@@ -1282,6 +1295,8 @@ async function run() {
         units: bagProducts.top.map((row) => row.id), quantities: bagProducts.top.map((row) => row.netQty)
       }, { units: [salesBag.id], quantities: [20] });
       const productRows = ranking.rows.filter((row) => row.entityType === 'item');
+      check('product ranking rows use an empty basket array', productRows.every((row) =>
+        Array.isArray(row.basket) && row.basket.length === 0));
       check('unsold and return-only products do not enter actual-sale rankings',
         !productRows.some((row) => row.id === salesUnsold.id || row.id === salesReturnOnly.id));
       check('ready-made items enter ordinary product rankings', productRows.some((row) => row.id === ready.id));
@@ -1292,6 +1307,14 @@ async function run() {
       eq('ranking rows use every contract section', [...new Set(ranking.rows.map((row) => row.section))], [
         'top_products', 'bottom_products', 'top_customers', 'bottom_customers', 'inactive_customers', 'incomplete_customers'
       ]);
+      check('ranking chart series are aligned finite numeric arrays', ranking.charts.every((chart) =>
+        chart.series.every((series) => series.values.length === chart.labels.length
+          && series.values.every((value) => typeof value === 'number' && Number.isFinite(value)))));
+      const incompleteRanking = smart.runSmartReport({
+        page: 'ranking', dateFrom: '2026-11-01', dateTo: '2026-11-30', partyIds: [cMissing.id]
+      });
+      check('ranking omits the customer value chart when no complete buyers exist',
+        !incompleteRanking.charts.some((chart) => chart.key === 'top_customers_value'));
     }
 
     const readyReport = salesReport('ready page executes', { page: 'ready', dateFrom: '2026-11-01', dateTo: '2026-11-30' });
@@ -1314,6 +1337,18 @@ async function run() {
       }, { revenue: null, cost: null, profit: null, pricesMissing: true });
       check('missing ready prices are reported as a quality warning',
         readyReport.quality.some((row) => row.code === 'ready_prices_missing'));
+      const readyChart = readyReport.charts.find((chart) => chart.key === 'ready_value');
+      eq('ready chart omits unpriced rows instead of emitting null values', {
+        labels: readyChart.labels,
+        revenue: readyChart.series.find((series) => series.key === 'revenue').values,
+        cost: readyChart.series.find((series) => series.key === 'cost').values,
+        profit: readyChart.series.find((series) => series.key === 'profit').values
+      }, { labels: ['منتج جاهز'], revenue: [12750], cost: [6120], profit: [6630] });
+      const unpricedReadyChart = smart.runSmartReport({ ...salesFilter, page: 'ready', itemIds: [readyUnpriced.id] })
+        .charts.find((chart) => chart.key === 'ready_value');
+      eq('ready chart omits entirely unavailable estimate series and labels', {
+        labels: unpricedReadyChart.labels, series: unpricedReadyChart.series.map((series) => series.key)
+      }, { labels: [], series: [] });
     }
 
     rejects('sales analytics reject invalid warehouse IDs', () => smart.runSmartReport({

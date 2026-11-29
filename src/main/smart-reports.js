@@ -1089,14 +1089,15 @@ function salesValueChart(documents) {
     else day[key] += document.amount;
     byDate.set(document.doc_date, day);
   }
-  const labels = [...byDate.keys()].sort();
-  return {
-    type: 'line', key: 'sales_over_time', title: 'صافي المبيعات والمرتجعات عبر الزمن', labels,
-    series: [
-      { key: 'sale', label: 'المبيعات', color: '#1d4ed8', values: labels.map((date) => byDate.get(date).saleIncomplete ? null : byDate.get(date).sale) },
-      { key: 'sale_return', label: 'مرتجعات المبيعات', color: '#d97706', values: labels.map((date) => byDate.get(date).returnIncomplete ? null : byDate.get(date).saleReturn) }
-    ]
-  };
+  const labels = [...byDate.keys()].filter((date) => {
+    const day = byDate.get(date);
+    return !day.saleIncomplete && !day.returnIncomplete;
+  }).sort();
+  const series = [
+    { key: 'sale', label: 'المبيعات', color: '#1d4ed8', values: labels.map((date) => byDate.get(date).sale) },
+    { key: 'sale_return', label: 'مرتجعات المبيعات', color: '#d97706', values: labels.map((date) => byDate.get(date).saleReturn) }
+  ].filter((entry) => entry.values.length);
+  return { type: 'line', key: 'sales_over_time', title: 'صافي المبيعات والمرتجعات عبر الزمن', labels, series };
 }
 
 function customerShareChart(customers) {
@@ -1193,7 +1194,7 @@ function productRankingRow(section, rank, product, unitNetQty) {
     section, rank, entityType: 'item', id: product.itemId, name: product.itemName, unit: product.unit,
     netQty: product.netQty, netValue: null, invoices: product.invoices.size, distinctItems: 1,
     share: unitNetQty === 0 ? null : product.netQty / unitNetQty,
-    lastPurchase: product.lastPurchase, basket: null
+    lastPurchase: product.lastPurchase, basket: []
   };
 }
 
@@ -1264,7 +1265,7 @@ function runRankingReport(payload) {
     labels: group.top.map((row) => row.name),
     series: [{ key: 'net_qty', label: 'الكمية الصافية', color: '#059669', values: group.top.map((row) => row.netQty) }]
   }));
-  charts.push({
+  if (topCustomers.length) charts.push({
     type: 'bars', key: 'top_customers_value', title: 'العملاء الأكثر شراءً',
     labels: topCustomers.map((row) => row.name),
     series: [{ key: 'net_value', label: 'صافي قيمة المبيعات', color: '#1d4ed8', values: topCustomers.map((row) => row.netValue) }]
@@ -1277,7 +1278,7 @@ function runRankingReport(payload) {
     filters,
     summary: [
       { key: 'products', label: 'الأصناف المباعة', value: topProducts.length, unit: 'صنف', tone: 'info' },
-      { key: 'buyers', label: 'العملاء المشترون', value: topCustomers.length + incompleteCustomers.length, unit: 'عميل', tone: 'info' },
+      { key: 'buyers', label: 'العملاء المشترون', value: buyerIds.size, unit: 'عميل', tone: 'info' },
       { key: 'inactive', label: 'العملاء غير النشطين', value: inactiveCustomers.length, unit: 'عميل', tone: 'neutral' },
       { key: 'incomplete', label: 'إيرادات العملاء غير المكتملة', value: incompleteCustomers.length, unit: 'عميل', tone: incompleteCustomers.length ? 'warn' : 'ok' }
     ],
@@ -1384,6 +1385,8 @@ function runReadyReport(payload) {
     text: `يوجد ${ready.ambiguous} روابط جاهزة مكررة بين القوالب؛ استُخدم أول قالب نشط دون جمع الكميات.`
   });
   const quantity = netQtyByUnit.length === 1 ? netQtyByUnit[0].netQty : null;
+  const chartRows = rows.filter((row) => [row.estimatedRevenue, row.estimatedCost, row.estimatedProfit]
+    .every((value) => typeof value === 'number' && Number.isFinite(value)));
   return {
     page: 'ready',
     title: 'المنتجات الجاهزة',
@@ -1407,12 +1410,12 @@ function runReadyReport(payload) {
     },
     charts: [{
       type: 'bars', key: 'ready_value', title: 'الإيراد والتكلفة والربح التقديري',
-      labels: rows.map((row) => row.itemName),
+      labels: chartRows.map((row) => row.itemName),
       series: [
-        { key: 'revenue', label: 'الإيراد', color: '#1d4ed8', values: rows.map((row) => row.estimatedRevenue) },
-        { key: 'cost', label: 'التكلفة', color: '#d97706', values: rows.map((row) => row.estimatedCost) },
-        { key: 'profit', label: 'الربح', color: '#059669', values: rows.map((row) => row.estimatedProfit) }
-      ]
+        { key: 'revenue', label: 'الإيراد', color: '#1d4ed8', values: chartRows.map((row) => row.estimatedRevenue) },
+        { key: 'cost', label: 'التكلفة', color: '#d97706', values: chartRows.map((row) => row.estimatedCost) },
+        { key: 'profit', label: 'الربح', color: '#059669', values: chartRows.map((row) => row.estimatedProfit) }
+      ].filter((series) => series.values.length)
     }],
     quality,
     provenance: {
