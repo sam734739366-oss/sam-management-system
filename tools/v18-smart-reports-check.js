@@ -1007,16 +1007,335 @@ async function run() {
     }).rows.find((row) => row.condition === 'new');
     eq('actual defect rate above historical P75 is high', high.defectStatus, 'high');
 
-    rejects('production rejects an unsupported page', () => smart.runSmartReport({ page: 'customers' }));
+    eq('all production runs leave documents untouched', businessSnapshot().documents, productionBusinessSnapshot.documents);
+    eq('all production runs leave document lines untouched', businessSnapshot().doc_lines, productionBusinessSnapshot.doc_lines);
+    eq('all production runs leave stock moves untouched', businessSnapshot().stock_moves, productionBusinessSnapshot.stock_moves);
+
+    /* Task 3 uses an isolated sales warehouse and literal, hand-calculated
+       fixtures so production history cannot leak into customer analytics. */
+    const salesReport = (name, payload) => {
+      try { return smart.runSmartReport(payload); }
+      catch (error) {
+        check(name, false, { message: error && error.message ? error.message : String(error) });
+        return null;
+      }
+    };
+    const salesWarehouse = db.addWarehouse({ code: 'W-SALES', name: 'مخزن المبيعات', location: 'صنعاء' });
+    const salesWarehouseTwo = db.addWarehouse({ code: 'W-SALES-2', name: 'مخزن المبيعات الثاني', location: 'عدن' });
+    const salesOther = db.addItem({ code: 'SALES-OTHER', name: 'منتج آخر', base_unit: 'علبة', category: 'منتج تام' });
+    const salesBag = db.addItem({ code: 'SALES-BAG', name: 'منتج أكياس', base_unit: 'كيس', category: 'تغليف' });
+    const salesUnsold = db.addItem({ code: 'SALES-UNSOLD', name: 'منتج لم يباع', base_unit: 'علبة', category: 'منتج تام' });
+    const salesReturnOnly = db.addItem({ code: 'SALES-RETURN-ONLY', name: 'مرتجع فقط', base_unit: 'علبة', category: 'منتج تام' });
+    const salesNegative = db.addItem({ code: 'SALES-NEGATIVE', name: 'منتج صافي سالب', base_unit: 'علبة', category: 'منتج تام' });
+    const readyUnpriced = db.addItem({ code: 'READY-UNPRICED', name: 'جاهز بلا سعر', base_unit: 'علبة', category: 'منتج تام' });
+    const readyInactive = db.addItem({ code: 'READY-INACTIVE', name: 'جاهز برابط غير نشط', base_unit: 'علبة', category: 'منتج تام' });
+    const c1 = db.addParty({ name: 'عميل الأول', type: 'customer' });
+    const c2 = db.addParty({ name: 'عميل الثاني', type: 'customer' });
+    const c3 = db.addParty({ name: 'عميل الثالث', type: 'customer' });
+    const cMixed = db.addParty({ name: 'عميل أجور النفخ', type: 'customer' });
+    const cMissing = db.addParty({ name: 'عميل قيمة ناقصة', type: 'customer' });
+    const cOld = db.addParty({ name: 'عميل قديم', type: 'customer' });
+    const cReturn = db.addParty({ name: 'عميل مرتجع فقط', type: 'customer' });
+    const cReturnMissing = db.addParty({ name: 'عميل مرتجع ناقص القيمة', type: 'customer' });
+    const cBatch = db.addParty({ name: 'عميل دفعة مستبعدة', type: 'customer' });
+    const cOwned = db.addParty({ name: 'عميل مملوك مستبعد', type: 'customer' });
+    const cMulti = db.addParty({ name: 'عميل وحدات مختلفة', type: 'customer' });
+    const cArabic = db.addParty({ name: 'عميل أرقام عربية', type: 'customer' });
+    const cNeg = db.addParty({ name: 'عميل صافي سالب', type: 'customer' });
+    const cUnpriced = db.addParty({ name: 'عميل جاهز بلا سعر', type: 'customer' });
+    const cFilter = db.addParty({ name: 'عميل المخزن الثاني', type: 'customer' });
+
+    const currentProductionProfile = smart.listSmartProfiles().find((entry) => entry.id === p.id);
+    smart.saveSmartProfile({
+      id: p.id, name: 'كبير', tolerance: 0,
+      items: currentProductionProfile.items.map((entry) => ({
+        role: entry.role, item_id: entry.item_id, source_kind: entry.source_kind
+      }))
+    });
+    smart.saveSmartPrice({ profile_id: p.id, role: 'ready_cost', amount: 12, valid_from: '2026-11-01' });
+    smart.saveSmartPrice({ profile_id: p.id, role: 'ready_sale_price', amount: 25, valid_from: '2026-11-01' });
+    smart.saveSmartProfile({
+      name: 'قالب جاهز بلا أسعار', items: [{ role: 'ready_made', item_id: readyUnpriced.id, source_kind: 'sale' }]
+    });
+    const inactiveReadyProfile = smart.saveSmartProfile({
+      name: 'قالب جاهز غير نشط', items: [{ role: 'ready_made', item_id: readyInactive.id, source_kind: 'sale' }]
+    });
+    writer.prepare('UPDATE smart_profile_items SET active=0 WHERE profile_id=?').run(inactiveReadyProfile.id);
+
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-10-15', party_id: cOld.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '70,000', lines: [{ item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 10 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-10-20', party_id: cReturn.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '9,000', lines: [{ item_id: salesOther.id, warehouse_id: salesWarehouse.id, pieces: 5 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-10-22', party_id: cReturn.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '3,000', lines: [{ item_id: salesReturnOnly.id, warehouse_id: salesWarehouse.id, pieces: 5 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-10-25', party_id: cReturnMissing.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '1,000', lines: [{ item_id: salesOther.id, warehouse_id: salesWarehouse.id, pieces: 1 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-10', party_id: c1.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '412,500',
+      lines: [
+        { item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 1000 },
+        { item_id: ready.id, warehouse_id: salesWarehouse.id, pieces: 500 }
+      ]
+    });
+    db.saveDocument({
+      kind: 'sale_return', doc_date: '2026-11-12', party_id: c1.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '12,500', lines: [{ item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 100 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-05', party_id: c2.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '250,000',
+      lines: [
+        { item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 500 },
+        { item_id: salesOther.id, warehouse_id: salesWarehouse.id, pieces: 100 }
+      ]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-06', party_id: c3.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '50,000', lines: [{ item_id: salesOther.id, warehouse_id: salesWarehouse.id, pieces: 50 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-07', party_id: cMissing.id, warehouse_id: salesWarehouse.id,
+      lines: [{ item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 25 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-08', party_id: cMixed.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '100,000', blowing_fee: '5,000',
+      lines: [{ item_id: ready.id, warehouse_id: salesWarehouse.id, pieces: 10 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-09', party_id: cMulti.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '20,000', lines: [{ item_id: salesBag.id, warehouse_id: salesWarehouse.id, pieces: 20 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-11', party_id: cArabic.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '٤٠٬٠٠٠',
+      lines: [
+        { item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 2 },
+        { item_id: salesOther.id, warehouse_id: salesWarehouse.id, pieces: 2 }
+      ]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-13', party_id: cNeg.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '5,000', lines: [{ item_id: salesNegative.id, warehouse_id: salesWarehouse.id, pieces: 10 }]
+    });
+    db.saveDocument({
+      kind: 'sale_return', doc_date: '2026-11-14', party_id: cNeg.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '7,000', lines: [{ item_id: salesNegative.id, warehouse_id: salesWarehouse.id, pieces: 20 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-15', party_id: cUnpriced.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '1,000', lines: [{ item_id: readyUnpriced.id, warehouse_id: salesWarehouse.id, pieces: 2 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-16', party_id: cFilter.id, warehouse_id: salesWarehouseTwo.id,
+      invoice_value: '30,000', lines: [{ item_id: good.id, warehouse_id: salesWarehouseTwo.id, pieces: 3 }]
+    });
+    db.saveDocument({
+      kind: 'sale_return', doc_date: '2026-11-09', party_id: cReturn.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '1,000', lines: [{ item_id: salesOther.id, warehouse_id: salesWarehouse.id, pieces: 5 }]
+    });
+    db.saveDocument({
+      kind: 'sale_return', doc_date: '2026-11-17', party_id: cReturn.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '2,000', lines: [{ item_id: salesReturnOnly.id, warehouse_id: salesWarehouse.id, pieces: 7 }]
+    });
+    db.saveDocument({
+      kind: 'sale_return', doc_date: '2026-11-18', party_id: cReturnMissing.id, warehouse_id: salesWarehouse.id,
+      lines: [{ item_id: salesOther.id, warehouse_id: salesWarehouse.id, pieces: 1 }]
+    });
+    const batchSale = db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-18', party_id: cBatch.id, warehouse_id: salesWarehouse.id,
+      batch_id: customerBatch.id, invoice_value: '999,000',
+      lines: [{ item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 1000 }]
+    });
+    writer.prepare("UPDATE stock_moves SET is_customer=0 WHERE doc_id=? AND doc_type='sale'").run(batchSale.id);
+    const ownedSale = db.saveDocument({
+      kind: 'sale', doc_date: '2026-11-19', party_id: cOwned.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '900,000', lines: [{ item_id: salesBag.id, warehouse_id: salesWarehouse.id, pieces: 1000 }]
+    });
+    writer.prepare("UPDATE stock_moves SET is_customer=1 WHERE doc_id=? AND doc_type='sale'").run(ownedSale.id);
+    db.saveDocument({
+      kind: 'gate_out', doc_date: '2026-11-20', party_id: c1.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '888,000', lines: [{ item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 777 }]
+    });
+    db.saveDocument({
+      kind: 'transfer', doc_date: '2026-11-21', party_id: c1.id, warehouse_id: salesWarehouse.id,
+      dest_warehouse_id: salesWarehouseTwo.id, invoice_value: '777,000',
+      lines: [{ item_id: good.id, warehouse_id: salesWarehouse.id, dest_warehouse_id: salesWarehouseTwo.id, pieces: 777 }]
+    });
+    db.saveDocument({
+      kind: 'adjustment', doc_date: '2026-11-22', party_id: c1.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '666,000', lines: [{ item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 666, sign: -1 }]
+    });
+    db.saveDocument({
+      kind: 'sale', doc_date: '2026-12-01', party_id: c1.id, warehouse_id: salesWarehouse.id,
+      invoice_value: '10,000', lines: [{ item_id: good.id, warehouse_id: salesWarehouse.id, pieces: 100 }]
+    });
+
+    const salesBusinessSnapshot = businessSnapshot();
+    beforeBusinessWrites = salesBusinessSnapshot;
+    const salesFilter = { page: 'customers', dateFrom: '2026-11-01', dateTo: '2026-11-30' };
+    const customers = salesReport('customers page executes', salesFilter);
+    if (customers) {
+      eq('sales result has the exact public contract keys', Object.keys(customers), [
+        'page', 'title', 'subtitle', 'generatedAt', 'filters', 'summary', 'rows', 'totals', 'charts', 'quality', 'provenance'
+      ]);
+      eq('customers result identifies its page', customers.page, 'customers');
+      const valueChart = customers.charts.find((chart) => chart.key === 'sales_over_time');
+      eq('complete invoice days retain their values in the sales time chart', {
+        sale: valueChart.series.find((series) => series.key === 'sale').values[valueChart.labels.indexOf('2026-11-10')],
+        returned: valueChart.series.find((series) => series.key === 'sale_return').values[valueChart.labels.indexOf('2026-11-12')]
+      }, { sale: 412500, returned: 12500 });
+      const firstCustomer = customers.rows.find((row) => row.partyId === c1.id);
+      eq('formatted multi-item sale less return has exact customer and basket shape', firstCustomer, {
+        partyId: c1.id, partyName: 'عميل الأول', invoices: 2, distinctItems: 2, netValue: 400000,
+        missingValueDocs: 0, share: null, lastPurchase: '2026-11-10', topItemName: 'منتج سليم',
+        basket: [
+          { itemId: good.id, itemName: 'منتج سليم', unit: 'علبة', netQty: 900 },
+          { itemId: ready.id, itemName: 'منتج جاهز', unit: 'علبة', netQty: 500 }
+        ]
+      });
+      eq('Arabic formatted invoice text is parsed once for a multi-line document',
+        customers.rows.find((row) => row.partyId === cArabic.id).netValue, 40000);
+      eq('missing invoice value makes customer revenue and share incomplete',
+        customers.rows.find((row) => row.partyId === cMissing.id), {
+          partyId: cMissing.id, partyName: 'عميل قيمة ناقصة', invoices: 1, distinctItems: 1, netValue: null,
+          missingValueDocs: 1, share: null, lastPurchase: '2026-11-07', topItemName: 'منتج سليم',
+          basket: [{ itemId: good.id, itemName: 'منتج سليم', unit: 'علبة', netQty: 25 }]
+        });
+      const mixedCustomer = customers.rows.find((row) => row.partyId === cMixed.id);
+      eq('blowing-fee document keeps product quantity but flags value as incomplete', {
+        netValue: mixedCustomer.netValue, missingValueDocs: mixedCustomer.missingValueDocs,
+        readyQty: mixedCustomer.basket.find((row) => row.itemId === ready.id).netQty
+      }, { netValue: null, missingValueDocs: 0, readyQty: 10 });
+      check('batch-linked and customer-owned sales are absent from customer rows',
+        !customers.rows.some((row) => row.partyId === cBatch.id || row.partyId === cOwned.id));
+      check('gate withdrawals, transfers, adjustments, and out-of-period sales do not inflate customer invoices',
+        firstCustomer.invoices === 2 && firstCustomer.netValue === 400000);
+      eq('incomplete invoice inputs null the page revenue total', {
+        netValue: customers.totals.netValue, missingValueDocs: customers.totals.missingValueDocs,
+        possiblyMixedValueDocs: customers.totals.possiblyMixedValueDocs
+      }, { netValue: null, missingValueDocs: 2, possiblyMixedValueDocs: 1 });
+      check('missing and possibly mixed invoice values have explicit quality warnings',
+        customers.quality.some((row) => row.code === 'invoice_values_missing')
+        && customers.quality.some((row) => row.code === 'invoice_values_mixed'));
+      const shareCustomers = smart.runSmartReport({ ...salesFilter, partyIds: [c1.id, c2.id, c3.id] });
+      check('complete customer shares use net invoice value once per customer',
+        Math.abs(shareCustomers.rows.find((row) => row.partyId === c1.id).share - 4 / 7) < 1e-12);
+      const itemFiltered = smart.runSmartReport({ ...salesFilter, partyIds: [c1.id], itemIds: [ready.id] });
+      eq('item filter keeps the matching document value once and filters the basket', {
+        invoices: itemFiltered.rows[0].invoices, netValue: itemFiltered.rows[0].netValue,
+        basket: itemFiltered.rows[0].basket
+      }, { invoices: 1, netValue: 412500, basket: [{ itemId: ready.id, itemName: 'منتج جاهز', unit: 'علبة', netQty: 500 }] });
+      eq('warehouse filter applies to document lines', smart.runSmartReport({
+        ...salesFilter, warehouseIds: [salesWarehouseTwo.id]
+      }).rows.map((row) => row.partyId), [cFilter.id]);
+      eq('party filter applies to customer rows', smart.runSmartReport({
+        ...salesFilter, partyIds: [c2.id]
+      }).rows.map((row) => row.partyId), [c2.id]);
+      eq('category filter applies without admitting customer-owned material', smart.runSmartReport({
+        ...salesFilter, category: 'تغليف'
+      }).rows.map((row) => row.partyId), [cMulti.id]);
+    }
+
+    const ranking = salesReport('ranking page executes', { page: 'ranking', dateFrom: '2026-11-01', dateTo: '2026-11-30' });
+    if (ranking) {
+      eq('ranking totals expose separate product and customer sections', Object.keys(ranking.totals), [
+        'productsByUnit', 'topCustomers', 'bottomCustomers', 'inactiveCustomers', 'incompleteCustomers'
+      ]);
+      const topIds = ranking.totals.topCustomers.map((row) => row.id);
+      eq('top customers rank actual complete buyers by net value', topIds.slice(0, 3), [c1.id, c2.id, c3.id]);
+      check('top and bottom customer lists exclude incomplete, return-only, and tolling parties',
+        ![...ranking.totals.topCustomers, ...ranking.totals.bottomCustomers].some((row) =>
+          [cMixed.id, cMissing.id, cReturn.id, cBatch.id, cOwned.id].includes(row.id)));
+      eq('bottom customers include an actual buyer with negative net value first',
+        ranking.totals.bottomCustomers[0].id, cNeg.id);
+      eq('incomplete customers are separate and never falsely zero-ranked',
+        ranking.totals.incompleteCustomers.map((row) => ({ id: row.id, rank: row.rank, netValue: row.netValue, share: row.share })), [
+          { id: cMissing.id, rank: null, netValue: null, share: null },
+          { id: cReturnMissing.id, rank: null, netValue: null, share: null },
+          { id: cMixed.id, rank: null, netValue: null, share: null }
+        ]);
+      check('inactive and incomplete customer sections do not overlap',
+        !ranking.totals.inactiveCustomers.some((row) => ranking.totals.incompleteCustomers.some((other) => other.id === row.id)));
+      const inactiveOld = ranking.totals.inactiveCustomers.find((row) => row.id === cOld.id);
+      eq('inactive customers retain their all-time last sale date', {
+        id: inactiveOld.id, invoices: inactiveOld.invoices, lastPurchase: inactiveOld.lastPurchase
+      }, { id: cOld.id, invoices: 0, lastPurchase: '2026-10-15' });
+      check('return-only customers stay out of bottom customers',
+        !ranking.totals.bottomCustomers.some((row) => row.id === cReturn.id));
+      const boxProducts = ranking.totals.productsByUnit.find((group) => group.unit === 'علبة');
+      eq('products rank by net quantity inside one unit', {
+        top: boxProducts.top[0].id, topQty: boxProducts.top[0].netQty,
+        bottom: boxProducts.bottom[0].id, bottomQty: boxProducts.bottom[0].netQty
+      }, { top: good.id, topQty: 1430, bottom: salesNegative.id, bottomQty: -10 });
+      const bagProducts = ranking.totals.productsByUnit.find((group) => group.unit === 'كيس');
+      eq('mixed units form independent product groups', {
+        units: bagProducts.top.map((row) => row.id), quantities: bagProducts.top.map((row) => row.netQty)
+      }, { units: [salesBag.id], quantities: [20] });
+      const productRows = ranking.rows.filter((row) => row.entityType === 'item');
+      check('unsold and return-only products do not enter actual-sale rankings',
+        !productRows.some((row) => row.id === salesUnsold.id || row.id === salesReturnOnly.id));
+      check('ready-made items enter ordinary product rankings', productRows.some((row) => row.id === ready.id));
+      eq('ranking row has the exact flattened contract fields', Object.keys(ranking.rows[0]), [
+        'section', 'rank', 'entityType', 'id', 'name', 'unit', 'netQty', 'netValue', 'invoices',
+        'distinctItems', 'share', 'lastPurchase', 'basket'
+      ]);
+      eq('ranking rows use every contract section', [...new Set(ranking.rows.map((row) => row.section))], [
+        'top_products', 'bottom_products', 'top_customers', 'bottom_customers', 'inactive_customers', 'incomplete_customers'
+      ]);
+    }
+
+    const readyReport = salesReport('ready page executes', { page: 'ready', dateFrom: '2026-11-01', dateTo: '2026-11-30' });
+    if (readyReport) {
+      eq('ready result identifies its page', readyReport.page, 'ready');
+      const readyRow = readyReport.rows.find((row) => row.itemId === ready.id);
+      eq('ready-made row has exact net quantity, price, cost, and profit shape', readyRow, {
+        itemId: ready.id, itemName: 'منتج جاهز', unit: 'علبة', netQty: 510, cost: 12, salePrice: 25,
+        estimatedRevenue: 12750, estimatedCost: 6120, estimatedProfit: 6630, estimated: false
+      });
+      eq('missing ready prices stay null rather than becoming zero', readyReport.rows.find((row) => row.itemId === readyUnpriced.id), {
+        itemId: readyUnpriced.id, itemName: 'جاهز بلا سعر', unit: 'علبة', netQty: 2, cost: null, salePrice: null,
+        estimatedRevenue: null, estimatedCost: null, estimatedProfit: null, estimated: false
+      });
+      check('inactive ready-made mappings never create ready rows',
+        !readyReport.rows.some((row) => row.itemId === readyInactive.id));
+      eq('one missing ready price makes aggregate estimated profit incomplete', {
+        revenue: readyReport.totals.estimatedRevenue, cost: readyReport.totals.estimatedCost,
+        profit: readyReport.totals.estimatedProfit, pricesMissing: readyReport.totals.pricesMissing
+      }, { revenue: null, cost: null, profit: null, pricesMissing: true });
+      check('missing ready prices are reported as a quality warning',
+        readyReport.quality.some((row) => row.code === 'ready_prices_missing'));
+    }
+
+    rejects('sales analytics reject invalid warehouse IDs', () => smart.runSmartReport({
+      page: 'customers', dateFrom: '2026-11-01', dateTo: '2026-11-30', warehouseIds: [0]
+    }));
+    rejects('sales analytics reject invalid party IDs', () => smart.runSmartReport({
+      page: 'customers', dateFrom: '2026-11-01', dateTo: '2026-11-30', partyIds: [0]
+    }));
+    rejects('sales analytics reject invalid item IDs', () => smart.runSmartReport({
+      page: 'customers', dateFrom: '2026-11-01', dateTo: '2026-11-30', itemIds: [0]
+    }));
+    eq('all customer, ranking, and ready runs leave documents untouched', businessSnapshot().documents, salesBusinessSnapshot.documents);
+    eq('all customer, ranking, and ready runs leave document lines untouched', businessSnapshot().doc_lines, salesBusinessSnapshot.doc_lines);
+    eq('all customer, ranking, and ready runs leave stock moves untouched', businessSnapshot().stock_moves, salesBusinessSnapshot.stock_moves);
+
+    rejects('production rejects an unsupported page', () => smart.runSmartReport({ page: 'unsupported' }));
     rejects('production rejects reversed dates', () => smart.runSmartReport({
       page: 'production', profileId: p.id, dateFrom: '2026-11-30', dateTo: '2026-11-01'
     }));
     rejects('production rejects invalid warehouse IDs', () => smart.runSmartReport({
       page: 'production', profileId: p.id, dateFrom: '2026-11-01', dateTo: '2026-11-30', warehouseIds: [0]
     }));
-    eq('all production runs leave documents untouched', businessSnapshot().documents, productionBusinessSnapshot.documents);
-    eq('all production runs leave document lines untouched', businessSnapshot().doc_lines, productionBusinessSnapshot.doc_lines);
-    eq('all production runs leave stock moves untouched', businessSnapshot().stock_moves, productionBusinessSnapshot.stock_moves);
   }
 
   const dbApiNames = [

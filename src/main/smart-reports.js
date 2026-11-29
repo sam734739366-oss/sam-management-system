@@ -833,10 +833,588 @@ function productionCharts(calculation) {
   ];
 }
 
-function runSmartReport(input = {}) {
+const SALES_PAGES = new Set(['customers', 'ranking', 'ready']);
+const UNDEFINED_UNIT = 'وحدة غير محددة';
+
+function salesIdList(value, label) {
+  if (value == null || value === '') return [];
+  if (!Array.isArray(value)) throw new Error(`${label} يجب أن تكون قائمة`);
+  const ids = value.map((id) => positiveId(id, label));
+  return [...new Set(ids)];
+}
+
+function salesFilters(payload) {
+  const { dateFrom, dateTo } = productionDates(payload);
+  return {
+    dateFrom,
+    dateTo,
+    warehouseIds: productionWarehouses(payload.warehouseIds),
+    partyIds: salesIdList(payload.partyIds, 'معرّفات العملاء'),
+    itemIds: salesIdList(payload.itemIds, 'معرّفات الأصناف'),
+    category: optionalText(payload.category)
+  };
+}
+
+/* Invoice values are formatted text, not SQLite numbers. Arabic digits and
+   separators are accepted; malformed or absent text remains null. */
+function parseFormattedAmount(value) {
+  let normalized = text(value)
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
+    .replace(/٬/g, '')
+    .replace(/٫/g, '.')
+    .replace(/[,\u066c_\s\u2009\u202f]/g, '')
+    .replace(/ريال|ر\.ي\.?|YER|﷼/gi, '');
+  if (!normalized) return null;
+  let negative = false;
+  if (normalized.startsWith('(') && normalized.endsWith(')')) {
+    negative = true;
+    normalized = normalized.slice(1, -1);
+  }
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)) return null;
+  const amount = Number(normalized);
+  if (!Number.isFinite(amount)) return null;
+  return negative ? -amount : amount;
+}
+
+function salesDocumentLines(filters) {
+  const where = [
+    "d.kind IN ('sale','sale_return')",
+    'd.party_id IS NOT NULL',
+    'd.batch_id IS NULL',
+    `NOT EXISTS (
+      SELECT 1 FROM stock_moves m
+      WHERE m.doc_id=d.id AND m.doc_type=d.kind AND m.is_customer=1
+    )`,
+    'd.doc_date>=?',
+    'd.doc_date<=?'
+  ];
+  const params = [filters.dateFrom, filters.dateTo];
+  if (filters.warehouseIds.length) {
+    where.push(`l.warehouse_id IN (${filters.warehouseIds.map(() => '?').join(',')})`);
+    params.push(...filters.warehouseIds);
+  }
+  if (filters.partyIds.length) {
+    where.push(`d.party_id IN (${filters.partyIds.map(() => '?').join(',')})`);
+    params.push(...filters.partyIds);
+  }
+  if (filters.itemIds.length) {
+    where.push(`l.item_id IN (${filters.itemIds.map(() => '?').join(',')})`);
+    params.push(...filters.itemIds);
+  }
+  if (filters.category) {
+    where.push('i.category=?');
+    params.push(filters.category);
+  }
+  return db.prepare(
+    `SELECT d.id,d.kind,d.doc_date,d.doc_no,d.external_no,d.party_id,d.invoice_value,d.blowing_fee,d.batch_id,
+       l.id AS line_id,l.item_id,l.warehouse_id,l.pieces,
+       p.name AS party_name,p.type AS party_type,p.is_active AS party_active,
+       i.name AS item_name,i.base_unit,i.category,i.is_active AS item_active
+     FROM documents d
+     JOIN doc_lines l ON l.document_id=d.id
+     JOIN items i ON i.id=l.item_id
+     JOIN parties p ON p.id=d.party_id
+     WHERE ${where.join(' AND ')}
+     ORDER BY d.doc_date,d.id,l.id`
+  ).all(...params);
+}
+
+function emptySalesCustomer(line) {
+  return {
+    partyId: line.party_id,
+    partyName: line.party_name || '—',
+    invoices: 0,
+    saleDocuments: 0,
+    knownNetValue: 0,
+    missingValueDocs: 0,
+    mixedValueDocs: 0,
+    valueIncomplete: false,
+    lastPurchase: null,
+    basket: new Map()
+  };
+}
+
+function emptySalesProduct(line) {
+  return {
+    itemId: line.item_id,
+    itemName: line.item_name || '—',
+    unit: text(line.base_unit) || UNDEFINED_UNIT,
+    grossQty: 0,
+    returnQty: 0,
+    netQty: 0,
+    invoices: new Set(),
+    lastPurchase: null
+  };
+}
+
+function aggregateSales(filters) {
+  const lines = salesDocumentLines(filters);
+  const documents = new Map();
+  for (const line of lines) {
+    const document = documents.get(line.id) || { ...line, lines: [] };
+    document.lines.push(line);
+    documents.set(line.id, document);
+  }
+
+  const customers = new Map();
+  const products = new Map();
+  let invalidQuantityLines = 0;
+  for (const document of documents.values()) {
+    /* A document can have many lines and warehouses. Its header value is
+       parsed exactly once and then signed by the document kind. */
+    const amount = parseFormattedAmount(document.invoice_value);
+    const blowingText = text(document.blowing_fee);
+    const blowingAmount = blowingText ? parseFormattedAmount(blowingText) : 0;
+    const possiblyMixed = blowingText !== '' && (blowingAmount === null || blowingAmount !== 0);
+    const missingValue = amount === null;
+    const valueUsable = !missingValue && !possiblyMixed;
+    document.amount = amount;
+    document.valueUsable = valueUsable;
+    const sign = document.kind === 'sale' ? 1 : -1;
+
+    let customer = customers.get(document.party_id);
+    if (!customer) {
+      customer = emptySalesCustomer(document);
+      customers.set(document.party_id, customer);
+    }
+    customer.invoices += 1;
+    if (document.kind === 'sale') {
+      customer.saleDocuments += 1;
+      if (!customer.lastPurchase || document.doc_date > customer.lastPurchase) customer.lastPurchase = document.doc_date;
+    }
+    if (missingValue) customer.missingValueDocs += 1;
+    if (possiblyMixed) customer.mixedValueDocs += 1;
+    if (!valueUsable) customer.valueIncomplete = true;
+    else customer.knownNetValue += sign * amount;
+
+    for (const line of document.lines) {
+      const pieces = Number(line.pieces);
+      if (!Number.isFinite(pieces)) {
+        invalidQuantityLines += 1;
+        continue;
+      }
+      const unit = text(line.base_unit) || UNDEFINED_UNIT;
+      const productKey = JSON.stringify([line.item_id, unit]);
+      let product = products.get(productKey);
+      if (!product) {
+        product = emptySalesProduct(line);
+        products.set(productKey, product);
+      }
+      if (document.kind === 'sale') {
+        product.grossQty += pieces;
+        if (!product.lastPurchase || document.doc_date > product.lastPurchase) product.lastPurchase = document.doc_date;
+      } else product.returnQty += pieces;
+      product.netQty = product.grossQty - product.returnQty;
+      product.invoices.add(document.id);
+
+      let basketLine = customer.basket.get(line.item_id);
+      if (!basketLine) {
+        basketLine = { itemId: line.item_id, itemName: line.item_name || '—', unit, netQty: 0 };
+        customer.basket.set(line.item_id, basketLine);
+      }
+      basketLine.netQty += sign * pieces;
+    }
+  }
+  return { documents, customers, products, invalidQuantityLines };
+}
+
+function customerOutput(customer, totalNetValue, revenueIncomplete) {
+  const basket = [...customer.basket.values()].sort((left, right) =>
+    left.unit.localeCompare(right.unit, 'ar') || right.netQty - left.netQty
+    || left.itemName.localeCompare(right.itemName, 'ar') || left.itemId - right.itemId);
+  const units = [...new Set(basket.map((row) => row.unit))];
+  const topItemName = units.length === 1 ? basket[0]?.itemName || null : null;
+  const netValue = customer.valueIncomplete ? null : customer.knownNetValue;
+  const share = revenueIncomplete || netValue === null || totalNetValue === 0
+    ? null : netValue / totalNetValue;
+  return {
+    partyId: customer.partyId,
+    partyName: customer.partyName,
+    invoices: customer.invoices,
+    distinctItems: basket.length,
+    netValue,
+    missingValueDocs: customer.missingValueDocs,
+    share,
+    lastPurchase: customer.lastPurchase,
+    topItemName,
+    basket
+  };
+}
+
+function sortedCustomerOutputs(aggregation) {
+  const revenueIncomplete = [...aggregation.customers.values()].some((customer) => customer.valueIncomplete);
+  const totalNetValue = revenueIncomplete
+    ? null : [...aggregation.customers.values()].reduce((sum, customer) => sum + customer.knownNetValue, 0);
+  const rows = [...aggregation.customers.values()].map((customer) => ({
+    customer,
+    row: customerOutput(customer, totalNetValue, revenueIncomplete)
+  }));
+  rows.sort((left, right) => {
+    const leftIncomplete = left.row.netValue === null;
+    const rightIncomplete = right.row.netValue === null;
+    if (leftIncomplete !== rightIncomplete) return leftIncomplete ? 1 : -1;
+    if (!leftIncomplete && left.row.netValue !== right.row.netValue) return right.row.netValue - left.row.netValue;
+    if (left.customer.missingValueDocs !== right.customer.missingValueDocs) {
+      return right.customer.missingValueDocs - left.customer.missingValueDocs;
+    }
+    return (right.row.lastPurchase || '').localeCompare(left.row.lastPurchase || '')
+      || left.row.partyName.localeCompare(right.row.partyName, 'ar') || left.row.partyId - right.row.partyId;
+  });
+  return { rows: rows.map((entry) => entry.row), totalNetValue, revenueIncomplete };
+}
+
+function salesValueChart(documents) {
+  const byDate = new Map();
+  for (const document of documents.values()) {
+    const day = byDate.get(document.doc_date) || { sale: 0, saleReturn: 0, saleIncomplete: false, returnIncomplete: false };
+    const key = document.kind === 'sale' ? 'sale' : 'saleReturn';
+    const incompleteKey = document.kind === 'sale' ? 'saleIncomplete' : 'returnIncomplete';
+    if (!document.valueUsable) day[incompleteKey] = true;
+    else day[key] += document.amount;
+    byDate.set(document.doc_date, day);
+  }
+  const labels = [...byDate.keys()].sort();
+  return {
+    type: 'line', key: 'sales_over_time', title: 'صافي المبيعات والمرتجعات عبر الزمن', labels,
+    series: [
+      { key: 'sale', label: 'المبيعات', color: '#1d4ed8', values: labels.map((date) => byDate.get(date).saleIncomplete ? null : byDate.get(date).sale) },
+      { key: 'sale_return', label: 'مرتجعات المبيعات', color: '#d97706', values: labels.map((date) => byDate.get(date).returnIncomplete ? null : byDate.get(date).saleReturn) }
+    ]
+  };
+}
+
+function customerShareChart(customers) {
+  const segments = customers.filter((row) => row.share !== null).map((row) => ({
+    key: String(row.partyId), label: row.partyName, value: row.share, color: '#1d4ed8'
+  }));
+  return { type: 'donut', key: 'customer_share', title: 'حصة العملاء من صافي المبيعات', segments };
+}
+
+function salesQuality(aggregation) {
+  const missing = [...aggregation.customers.values()].reduce((sum, row) => sum + row.missingValueDocs, 0);
+  const mixed = [...aggregation.customers.values()].reduce((sum, row) => sum + row.mixedValueDocs, 0);
+  const quality = [
+    { level: 'ok', code: 'customer_material_excluded', text: 'استُبعدت مستندات دفعات العملاء والحركات المملوكة للعملاء من المبيعات.' },
+    { level: 'ok', code: 'sales_scope', text: 'المبيعات فقط ناقص مرتجعات المبيعات؛ لا تشمل السحب أو النقل أو التسويات.' },
+    { level: 'ok', code: 'units_separated', text: 'ترتيب المنتجات والكميات داخل الوحدة نفسها فقط؛ لا تُجمع وحدات مختلفة.' }
+  ];
+  quality.push(missing
+    ? { level: 'warn', code: 'invoice_values_missing', text: `توجد ${missing} مستندات بقيمة فاتورة ناقصة أو غير صالحة؛ الإيراد والحصص غير متاحة.` }
+    : { level: 'ok', code: 'invoice_values_complete', text: 'قيم الفواتير المطلوبة مكتملة.' });
+  if (mixed) quality.push({
+    level: 'warn', code: 'invoice_values_mixed',
+    text: `توجد ${mixed} مستندات أجور نفخ قد تحتوي قيمة منتجات وأجراً معاً؛ حُفظت الكميات وأصبحت قيمة الإيراد غير متاحة.`
+  });
+  if (aggregation.invalidQuantityLines) quality.push({
+    level: 'warn', code: 'sales_quantities_invalid',
+    text: `توجد ${aggregation.invalidQuantityLines} سطور بكميات غير صالحة؛ لم تدخل في الكميات.`
+  });
+  return quality;
+}
+
+const SALES_PROVENANCE = {
+  rules: [
+    'المبيعات فقط ناقص مرتجعات المبيعات، ولا تشمل السحب أو النقل أو التسويات.',
+    'تُستبعد دفعات العملاء والحركات المملوكة للعملاء.',
+    'قيمة الفاتورة النصية تُحلّل مرة واحدة لكل مستند.',
+    'القيمة الناقصة أو القيمة المختلطة بأجر نفخ تجعل الإيراد والحصة غير متاحين، لا صفراً.',
+    'تُرتّب المنتجات بالكمية الصافية داخل الوحدة نفسها فقط.',
+    'المنتج الجاهز يحدد بربط ready_made النشط ولا يدخل الإنتاج.'
+  ],
+  source: 'documents/doc_lines/stock_moves/items/parties + smart_profiles/smart_profile_items/smart_prices'
+};
+
+function runCustomersReport(payload) {
+  const filters = salesFilters(payload);
+  const aggregation = aggregateSales(filters);
+  const customerData = sortedCustomerOutputs(aggregation);
+  const rows = customerData.rows;
+  const missingValueDocs = rows.reduce((sum, row) => sum + row.missingValueDocs, 0);
+  const possiblyMixedValueDocs = [...aggregation.customers.values()].reduce((sum, row) => sum + row.mixedValueDocs, 0);
+  const incompleteCustomers = rows.filter((row) => row.netValue === null).length;
+  const activeCustomers = [...aggregation.customers.values()].filter((row) => row.saleDocuments > 0).length;
+  const multiItemCustomers = rows.filter((row) => row.distinctItems > 1).length;
+  const invoices = rows.reduce((sum, row) => sum + row.invoices, 0);
+  return {
+    page: 'customers',
+    title: 'العملاء والمبيعات',
+    subtitle: `${filters.dateFrom} — ${filters.dateTo}`,
+    generatedAt: new Date().toISOString(),
+    filters,
+    summary: [
+      { key: 'net_value', label: 'صافي قيمة المبيعات', value: customerData.totalNetValue, unit: 'ريال', tone: customerData.totalNetValue === null ? 'warn' : 'info' },
+      { key: 'active_customers', label: 'العملاء المشترون', value: activeCustomers, unit: 'عميل', tone: 'info' },
+      { key: 'invoices', label: 'الفواتير والمرتجعات', value: invoices, unit: 'مستند', tone: 'info' },
+      { key: 'multi_item_rate', label: 'نسبة العملاء متعددي الأصناف', value: rows.length ? multiItemCustomers / rows.length : null, unit: 'نسبة', tone: 'info' }
+    ],
+    rows,
+    totals: {
+      invoices,
+      customers: rows.length,
+      activeCustomers,
+      netValue: customerData.totalNetValue,
+      missingValueDocs,
+      possiblyMixedValueDocs,
+      incompleteCustomers,
+      multiItemCustomers
+    },
+    charts: [salesValueChart(aggregation.documents), customerShareChart(rows)],
+    quality: salesQuality(aggregation),
+    provenance: SALES_PROVENANCE
+  };
+}
+
+function customerRankingRow(section, rank, row) {
+  return {
+    section, rank, entityType: 'customer', id: row.partyId, name: row.partyName, unit: null,
+    netQty: null, netValue: row.netValue, invoices: row.invoices, distinctItems: row.distinctItems,
+    share: row.share, lastPurchase: row.lastPurchase, basket: row.basket
+  };
+}
+
+function productRankingRow(section, rank, product, unitNetQty) {
+  return {
+    section, rank, entityType: 'item', id: product.itemId, name: product.itemName, unit: product.unit,
+    netQty: product.netQty, netValue: null, invoices: product.invoices.size, distinctItems: 1,
+    share: unitNetQty === 0 ? null : product.netQty / unitNetQty,
+    lastPurchase: product.lastPurchase, basket: null
+  };
+}
+
+function rankedProducts(aggregation) {
+  const groups = new Map();
+  for (const product of aggregation.products.values()) {
+    if (product.grossQty <= 0) continue;
+    const entries = groups.get(product.unit) || [];
+    entries.push(product);
+    groups.set(product.unit, entries);
+  }
+  return [...groups.entries()].sort(([left], [right]) => left.localeCompare(right, 'ar')).map(([unit, products]) => {
+    const totalNetQty = products.reduce((sum, product) => sum + product.netQty, 0);
+    const byTop = [...products].sort((left, right) => right.netQty - left.netQty
+      || left.itemName.localeCompare(right.itemName, 'ar') || left.itemId - right.itemId);
+    const byBottom = [...products].sort((left, right) => left.netQty - right.netQty
+      || left.itemName.localeCompare(right.itemName, 'ar') || left.itemId - right.itemId);
+    return {
+      unit,
+      top: byTop.map((product, index) => productRankingRow('top_products', index + 1, product, totalNetQty)),
+      bottom: byBottom.map((product, index) => productRankingRow('bottom_products', index + 1, product, totalNetQty))
+    };
+  });
+}
+
+function inactiveRankingRows(filters, buyerIds) {
+  const parties = db.prepare("SELECT id,name FROM parties WHERE type IN ('customer','both') ORDER BY name,id").all()
+    .filter((party) => !filters.partyIds.length || filters.partyIds.includes(party.id));
+  if (!parties.length) return [];
+  const lastSales = db.prepare(
+    `SELECT d.party_id,MAX(d.doc_date) AS last_purchase
+     FROM documents d
+     WHERE d.kind='sale' AND d.doc_date<=? AND d.party_id IS NOT NULL AND d.batch_id IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM stock_moves m
+         WHERE m.doc_id=d.id AND m.doc_type=d.kind AND m.is_customer=1
+       )
+     GROUP BY d.party_id`
+  ).all(filters.dateTo);
+  const lastByParty = new Map(lastSales.map((row) => [row.party_id, row.last_purchase]));
+  return parties.filter((party) => !buyerIds.has(party.id)).map((party) => ({
+    section: 'inactive_customers', rank: null, entityType: 'customer', id: party.id, name: party.name, unit: null,
+    netQty: null, netValue: null, invoices: 0, distinctItems: 0, share: null,
+    lastPurchase: lastByParty.get(party.id) || null, basket: []
+  }));
+}
+
+function runRankingReport(payload) {
+  const filters = salesFilters(payload);
+  const aggregation = aggregateSales(filters);
+  const customerData = sortedCustomerOutputs(aggregation);
+  const productsByUnit = rankedProducts(aggregation);
+  const completeBuyers = customerData.rows.filter((row) => row.netValue !== null
+    && aggregation.customers.get(row.partyId).saleDocuments > 0);
+  const incompleteCustomers = customerData.rows.filter((row) => row.netValue === null)
+    .map((row) => customerRankingRow('incomplete_customers', null, row));
+  const buyerIds = new Set([...aggregation.customers.values()].filter((row) => row.saleDocuments > 0).map((row) => row.partyId));
+  const incompleteIds = new Set(incompleteCustomers.map((row) => row.id));
+  const inactiveCustomers = inactiveRankingRows(filters, buyerIds)
+    .filter((row) => !incompleteIds.has(row.id));
+  const topCustomers = completeBuyers.map((row, index) => customerRankingRow('top_customers', index + 1, row));
+  const bottomCustomers = [...completeBuyers].reverse().map((row, index) => customerRankingRow('bottom_customers', index + 1, row));
+  const topProducts = productsByUnit.flatMap((group) => group.top);
+  const bottomProducts = productsByUnit.flatMap((group) => group.bottom);
+  const rows = [...topProducts, ...bottomProducts, ...topCustomers, ...bottomCustomers, ...inactiveCustomers, ...incompleteCustomers];
+  const charts = productsByUnit.map((group) => ({
+    type: 'bars', key: `top_products_${group.unit}`, title: `الأكثر مبيعاً — ${group.unit}`,
+    labels: group.top.map((row) => row.name),
+    series: [{ key: 'net_qty', label: 'الكمية الصافية', color: '#059669', values: group.top.map((row) => row.netQty) }]
+  }));
+  charts.push({
+    type: 'bars', key: 'top_customers_value', title: 'العملاء الأكثر شراءً',
+    labels: topCustomers.map((row) => row.name),
+    series: [{ key: 'net_value', label: 'صافي قيمة المبيعات', color: '#1d4ed8', values: topCustomers.map((row) => row.netValue) }]
+  });
+  return {
+    page: 'ranking',
+    title: 'الأكثر والأقل مبيعاً',
+    subtitle: `${filters.dateFrom} — ${filters.dateTo}`,
+    generatedAt: new Date().toISOString(),
+    filters,
+    summary: [
+      { key: 'products', label: 'الأصناف المباعة', value: topProducts.length, unit: 'صنف', tone: 'info' },
+      { key: 'buyers', label: 'العملاء المشترون', value: topCustomers.length + incompleteCustomers.length, unit: 'عميل', tone: 'info' },
+      { key: 'inactive', label: 'العملاء غير النشطين', value: inactiveCustomers.length, unit: 'عميل', tone: 'neutral' },
+      { key: 'incomplete', label: 'إيرادات العملاء غير المكتملة', value: incompleteCustomers.length, unit: 'عميل', tone: incompleteCustomers.length ? 'warn' : 'ok' }
+    ],
+    rows,
+    totals: { productsByUnit, topCustomers, bottomCustomers, inactiveCustomers, incompleteCustomers },
+    charts,
+    quality: salesQuality(aggregation),
+    provenance: SALES_PROVENANCE
+  };
+}
+
+function activeReadyMappings(filters, profileId) {
+  const where = ["m.role='ready_made'", 'm.active=1', 'sp.active=1'];
+  const params = [];
+  if (profileId) {
+    where.push('m.profile_id=?');
+    params.push(profileId);
+  }
+  if (filters.itemIds.length) {
+    where.push(`m.item_id IN (${filters.itemIds.map(() => '?').join(',')})`);
+    params.push(...filters.itemIds);
+  }
+  if (filters.category) {
+    where.push('i.category=?');
+    params.push(filters.category);
+  }
+  const rows = db.prepare(
+    `SELECT m.profile_id,m.item_id,i.name AS item_name,i.base_unit
+     FROM smart_profile_items m
+     JOIN smart_profiles sp ON sp.id=m.profile_id
+     JOIN items i ON i.id=m.item_id
+     WHERE ${where.join(' AND ')}
+     ORDER BY m.item_id,m.profile_id,m.id`
+  ).all(...params);
+  const mappings = new Map();
+  let ambiguous = 0;
+  for (const row of rows) {
+    if (mappings.has(row.item_id)) {
+      ambiguous += 1;
+      continue;
+    }
+    mappings.set(row.item_id, {
+      itemId: row.item_id, itemName: row.item_name || '—', unit: text(row.base_unit) || UNDEFINED_UNIT,
+      profileId: row.profile_id
+    });
+  }
+  return { mappings: [...mappings.values()], ambiguous };
+}
+
+function runReadyReport(payload) {
+  const filters = salesFilters(payload);
+  const profileId = optionalId(payload.profileId, 'معرّف القالب');
+  const allowFallback = payload.allowCurrentPriceFallback === true;
+  const aggregation = aggregateSales(filters);
+  const ready = activeReadyMappings(filters, profileId);
+  const productByItem = new Map([...aggregation.products.values()].map((product) => [product.itemId, product]));
+  const priceCache = new Map();
+  const priceFor = (mapping, role) => {
+    const key = `${mapping.profileId}|${role}`;
+    if (!priceCache.has(key)) priceCache.set(key, productionPrice(mapping.profileId, role, filters.dateTo, allowFallback));
+    return priceCache.get(key);
+  };
+  const rows = ready.mappings.map((mapping) => {
+    const product = productByItem.get(mapping.itemId);
+    const netQty = product ? product.netQty : 0;
+    const cost = priceFor(mapping, 'ready_cost');
+    const salePrice = priceFor(mapping, 'ready_sale_price');
+    const costValue = cost ? cost.amount : null;
+    const salePriceValue = salePrice ? salePrice.amount : null;
+    const estimatedRevenue = salePriceValue === null ? null : netQty * salePriceValue;
+    const estimatedCost = costValue === null ? null : netQty * costValue;
+    return {
+      itemId: mapping.itemId,
+      itemName: mapping.itemName,
+      unit: mapping.unit,
+      netQty,
+      cost: costValue,
+      salePrice: salePriceValue,
+      estimatedRevenue,
+      estimatedCost,
+      estimatedProfit: estimatedRevenue === null || estimatedCost === null ? null : estimatedRevenue - estimatedCost,
+      estimated: !!((cost && cost.estimated) || (salePrice && salePrice.estimated))
+    };
+  }).sort((left, right) => left.unit.localeCompare(right.unit, 'ar') || right.netQty - left.netQty
+    || left.itemName.localeCompare(right.itemName, 'ar') || left.itemId - right.itemId);
+  const quantitiesByUnit = new Map();
+  for (const row of rows) quantitiesByUnit.set(row.unit, (quantitiesByUnit.get(row.unit) || 0) + row.netQty);
+  const netQtyByUnit = [...quantitiesByUnit.entries()].sort(([left], [right]) => left.localeCompare(right, 'ar'))
+    .map(([unit, netQty]) => ({ unit, netQty }));
+  const pricesMissing = rows.some((row) => row.cost === null || row.salePrice === null);
+  const pricesComplete = !pricesMissing;
+  const sum = (key) => pricesComplete ? rows.reduce((total, row) => total + row[key], 0) : null;
+  const quality = [
+    { level: 'ok', code: 'ready_separate_from_production', text: 'المنتجات الجاهزة تدخل المبيعات والتكلفة والربح فقط ولا تدخل مطابقة الإنتاج.' },
+    ready.mappings.length
+      ? { level: 'ok', code: 'ready_mappings_active', text: 'الأصناف الجاهزة مأخوذة من روابط ready_made النشطة فقط.' }
+      : { level: 'warn', code: 'ready_mappings_missing', text: 'لا توجد روابط منتجات جاهزة نشطة.' },
+    pricesMissing
+      ? { level: 'warn', code: 'ready_prices_missing', text: 'أسعار أو تكاليف بعض المنتجات الجاهزة غير متاحة؛ الإيراد والتكلفة والربح غير متاحة.' }
+      : { level: 'ok', code: 'ready_prices_complete', text: 'أسعار وتكاليف المنتجات الجاهزة المطلوبة متاحة.' }
+  ];
+  if (ready.ambiguous) quality.push({
+    level: 'warn', code: 'ready_mapping_ambiguous',
+    text: `يوجد ${ready.ambiguous} روابط جاهزة مكررة بين القوالب؛ استُخدم أول قالب نشط دون جمع الكميات.`
+  });
+  const quantity = netQtyByUnit.length === 1 ? netQtyByUnit[0].netQty : null;
+  return {
+    page: 'ready',
+    title: 'المنتجات الجاهزة',
+    subtitle: `${filters.dateFrom} — ${filters.dateTo}`,
+    generatedAt: new Date().toISOString(),
+    filters: { ...filters, profileId, allowCurrentPriceFallback: allowFallback },
+    summary: [
+      { key: 'ready_items', label: 'الأصناف الجاهزة', value: rows.length, unit: 'صنف', tone: 'info' },
+      { key: 'net_qty', label: 'صافي الكمية', value: quantity, unit: netQtyByUnit.length === 1 ? netQtyByUnit[0].unit : 'وحدات متعددة', tone: 'info' },
+      { key: 'estimated_revenue', label: 'الإيراد التقديري', value: sum('estimatedRevenue'), unit: 'ريال', tone: pricesComplete ? 'info' : 'warn' },
+      { key: 'estimated_profit', label: 'الربح التقديري', value: sum('estimatedProfit'), unit: 'ريال', tone: pricesComplete ? 'info' : 'warn' }
+    ],
+    rows,
+    totals: {
+      netQtyByUnit,
+      estimatedRevenue: sum('estimatedRevenue'),
+      estimatedCost: sum('estimatedCost'),
+      estimatedProfit: sum('estimatedProfit'),
+      estimated: rows.some((row) => row.estimated),
+      pricesMissing
+    },
+    charts: [{
+      type: 'bars', key: 'ready_value', title: 'الإيراد والتكلفة والربح التقديري',
+      labels: rows.map((row) => row.itemName),
+      series: [
+        { key: 'revenue', label: 'الإيراد', color: '#1d4ed8', values: rows.map((row) => row.estimatedRevenue) },
+        { key: 'cost', label: 'التكلفة', color: '#d97706', values: rows.map((row) => row.estimatedCost) },
+        { key: 'profit', label: 'الربح', color: '#059669', values: rows.map((row) => row.estimatedProfit) }
+      ]
+    }],
+    quality,
+    provenance: {
+      rules: [
+        'الأصناف الجاهزة من روابط ready_made النشطة في القوالب النشطة.',
+        'الكمية صافي المبيعات ناقص المرتجعات، دون خلط وحدات مختلفة.',
+        'الإيراد والتكلفة والربح تقديرية من الأسعار المؤرخة، وتصبح null عند نقص سعر أو تكلفة.',
+        'المنتجات الجاهزة لا تدخل issued أو accounted أو مردود الإنتاج.'
+      ],
+      source: 'documents/doc_lines/stock_moves + smart_profiles/smart_profile_items/smart_prices'
+    }
+  };
+}
+
+function runProductionReport(input = {}) {
   database();
   const payload = input || {};
-  if (text(payload.page) !== 'production') throw new Error('صفحة التقرير الذكي غير مدعومة');
   const { dateFrom, dateTo } = productionDates(payload);
   const warehouseIds = productionWarehouses(payload.warehouseIds);
   const closed = payload.closed == null ? true : payload.closed !== false;
@@ -957,6 +1535,19 @@ function runSmartReport(input = {}) {
       source: 'documents/doc_lines/stock_moves + smart_profiles/smart_prices/smart_targets/smart_periods'
     }
   };
+}
+
+function runSmartReport(input = {}) {
+  database();
+  const payload = input || {};
+  const page = text(payload.page);
+  if (page === 'production') return runProductionReport(payload);
+  if (SALES_PAGES.has(page)) {
+    if (page === 'customers') return runCustomersReport(payload);
+    if (page === 'ranking') return runRankingReport(payload);
+    return runReadyReport(payload);
+  }
+  throw new Error('صفحة التقرير الذكي غير مدعومة');
 }
 
 module.exports = {
