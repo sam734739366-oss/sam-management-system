@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * tools/v19-smart-reports-ui-check.js — Task 5 renderer contract in a real window.
+ * tools/v19-smart-reports-ui-check.js — Task 5 shell and Task 6 result renderer in a real window.
  * Uses a newly-created temporary database only; never opens the customer DB.
  *
  * Run: env -u ELECTRON_RUN_AS_NODE npx --no-install electron tools/v19-smart-reports-ui-check.js
@@ -36,6 +36,200 @@ const MUTATION_APIS = new Set([
   'addItem', 'updateItem', 'deleteItem', 'addParty', 'updateParty', 'deleteParty',
   'addWarehouse', 'updateWarehouse', 'deleteWarehouse'
 ]);
+
+function resultFixture(page, parts) {
+  return {
+    page,
+    title: 'تقرير اختبار',
+    subtitle: 'فترة ثابتة مستقلة عن خادم التقارير',
+    generatedAt: '2026-11-28T12:00:00.000Z',
+    filters: { page },
+    summary: [],
+    rows: [],
+    totals: {},
+    charts: [],
+    quality: [{ level: 'ok', code: 'fixture_ok', text: 'بيانات fixture مكتملة.' }],
+    provenance: { rules: ['قاعدة اختبار ثابتة.'], source: 'v19 renderer fixture' },
+    ...parts
+  };
+}
+
+const RESULT_FIXTURES = {
+  production: resultFixture('production', {
+    title: 'مطابقة الإنتاج والتكاليف',
+    summary: [
+      { key: 'issued', label: 'الخام المصروف', value: 21600, unit: 'أمبول', tone: 'info' },
+      { key: 'accounted', label: 'الكمية المفسّرة', value: 20700, unit: 'أمبول', tone: 'info' },
+      { key: 'difference', label: 'الفرق غير المفسّر', value: 900, unit: 'أمبول', tone: 'bad' },
+      { key: 'good', label: 'الإنتاج السليم', value: 18000, unit: 'أمبول', tone: 'ok' },
+      { key: 'defect_rate', label: 'نسبة التالف', value: 0.0694444, unit: 'نسبة', tone: 'warn' },
+      { key: 'raw_cost', label: 'تكلفة الخام', value: 10800, unit: 'ريال يمني', tone: 'info' },
+      { key: 'production_value', label: 'قيمة الإنتاج', value: 4500, unit: 'ريال يمني', tone: 'info' },
+      { key: 'margin', label: 'هامش الإنتاج التقديري', value: null, unit: 'ريال يمني', tone: 'warn' }
+    ],
+    rows: [
+      {
+        profileId: 7, profileName: 'قالب 1080', condition: 'combined', unit: 'أمبول',
+        issued: 21600, good: 18000, defectPre: 600, defectPost: 900, rawReturn: 1200,
+        accounted: 20700, difference: 900, status: 'shortage', attribution: 'combined',
+        yieldRate: 0.8333333, defectRate: 0.0694444, baselineMedian: 0.05, baselineP75: 0.08,
+        target: null, defectStatus: 'high', rawCost: 10800, productionValue: 4500,
+        margin: null, estimated: false
+      },
+      {
+        profileId: 7, profileName: 'قالب 1080', condition: 'new', unit: 'أمبول',
+        issued: 12000, good: null, defectPre: 200, defectPost: 300, rawReturn: null,
+        accounted: null, difference: null, status: 'incomplete', attribution: 'manual',
+        yieldRate: null, defectRate: 0.0416667, baselineMedian: 0.03, baselineP75: 0.05,
+        target: 0.04, defectStatus: 'above_target', rawCost: 6000, productionValue: null,
+        margin: null, estimated: false
+      },
+      {
+        profileId: 7, profileName: 'قالب 1080', condition: 'reworked', unit: 'أمبول',
+        issued: 9600, good: null, defectPre: 400, defectPost: 600, rawReturn: null,
+        accounted: null, difference: null, status: 'incomplete', attribution: 'manual',
+        yieldRate: null, defectRate: 0.1041667, baselineMedian: 0.09, baselineP75: 0.12,
+        target: 0.1, defectStatus: 'high', rawCost: 4800, productionValue: null,
+        margin: null, estimated: false
+      }
+    ],
+    totals: {
+      issued: 21600, good: 18000, defectPre: 600, defectPost: 900, rawReturn: 1200,
+      accounted: 20700, difference: 900, yieldRate: 0.8333333, defectRate: 0.0694444,
+      rawCost: 10800, productionValue: 4500, margin: null, estimated: false,
+      unitsCompatible: true, mappingsComplete: true, closed: true
+    },
+    charts: [
+      {
+        type: 'stack', key: 'production_reconciliation', title: 'مطابقة الخام والمخرجات', total: 21600,
+        segments: [
+          { key: 'good', label: 'سليم', value: 18000, color: '#059669' },
+          { key: 'defect_pre', label: 'تالف قبل الإنتاج', value: 600, color: '#dc2626' },
+          { key: 'defect_post', label: 'تالف بعد الإنتاج', value: 900, color: '#d97706' },
+          { key: 'raw_return', label: 'خام مرتجع', value: 1200, color: '#1d4ed8' },
+          { key: 'difference', label: 'فرق غير مفسّر', value: 900, color: '#7c3aed' }
+        ]
+      },
+      {
+        type: 'bars', key: 'defects_by_condition', title: 'مقارنة التالف: جديد ومحرز',
+        labels: ['خام جديد', 'خام محرز'],
+        series: [{ key: 'defect_rate', label: 'نسبة التالف', color: '#dc2626', values: [0.0416667, 0.1041667] }]
+      }
+    ],
+    quality: [
+      { level: 'ok', code: 'mappings_complete', text: 'روابط الإنتاج مكتملة.' },
+      { level: 'warn', code: 'condition_allocation_manual', text: 'توزيع التالف بين الجديد والمحرز يدوي.' },
+      { level: 'bad', code: 'ledger_mismatch', text: 'توجد اختلافات تحتاج مراجعة.' }
+    ]
+  }),
+  customers: resultFixture('customers', {
+    title: 'العملاء والمبيعات',
+    summary: [
+      { key: 'customers', label: 'عدد العملاء', value: 2, unit: 'عميل', tone: 'info' },
+      { key: 'invoices', label: 'الفواتير', value: 3, unit: 'فاتورة', tone: 'info' },
+      { key: 'net_value', label: 'صافي المبيعات', value: 4500, unit: 'ريال يمني', tone: 'ok' },
+      { key: 'missing_value_docs', label: 'فواتير بلا قيمة', value: 1, unit: 'فاتورة', tone: 'warn' }
+    ],
+    rows: [
+      {
+        partyId: 11, partyName: 'عميل ألف', invoices: 2, distinctItems: 2, netValue: 3000,
+        missingValueDocs: 0, share: 0.6666667, lastPurchase: '2026-11-20', topItemName: 'منتج أ',
+        basket: [
+          { itemId: 1, itemName: 'منتج أ', unit: 'علبة', netQty: 80 },
+          { itemId: 2, itemName: 'منتج ب', unit: 'علبة', netQty: 20 }
+        ]
+      },
+      {
+        partyId: 12, partyName: 'عميل باء', invoices: 1, distinctItems: 1, netValue: 1500,
+        missingValueDocs: 1, share: 0.3333333, lastPurchase: '2026-11-10', topItemName: 'منتج ج',
+        basket: [{ itemId: 3, itemName: 'منتج ج', unit: 'حبة', netQty: 50 }]
+      }
+    ],
+    totals: { customers: 2, invoices: 3, netValue: 4500, missingValueDocs: 1 },
+    charts: [{
+      type: 'donut', key: 'customer_share', title: 'حصة العملاء من المبيعات',
+      segments: [
+        { key: 'customer_11', label: 'عميل ألف', value: 3000, color: '#1d4ed8' },
+        { key: 'customer_12', label: 'عميل باء', value: 1500, color: '#059669' }
+      ]
+    }]
+  }),
+  ranking: resultFixture('ranking', {
+    title: 'الأكثر والأقل مبيعاً',
+    summary: [
+      { key: 'products', label: 'الأصناف المصنفة', value: 3, unit: 'صنف', tone: 'info' },
+      { key: 'customers', label: 'العملاء المصنفون', value: 3, unit: 'عميل', tone: 'info' }
+    ],
+    rows: [
+      { section: 'top_products', rank: 1, entityType: 'item', id: 1, name: 'منتج أ', unit: 'علبة', netQty: 100, netValue: 3000, invoices: 2, distinctItems: 1, share: 0.5, lastPurchase: '2026-11-20', basket: [] },
+      { section: 'bottom_products', rank: 1, entityType: 'item', id: 2, name: 'منتج ب', unit: 'علبة', netQty: 10, netValue: 300, invoices: 1, distinctItems: 1, share: 0.02, lastPurchase: '2026-11-10', basket: [] },
+      { section: 'top_customers', rank: 1, entityType: 'customer', id: 11, name: 'عميل ألف', unit: '', netQty: 100, netValue: 3000, invoices: 2, distinctItems: 2, share: 0.6666667, lastPurchase: '2026-11-20', basket: [{ itemId: 1, itemName: 'منتج أ', unit: 'علبة', netQty: 80 }] },
+      { section: 'bottom_customers', rank: 1, entityType: 'customer', id: 12, name: 'عميل باء', unit: '', netQty: 50, netValue: 1500, invoices: 1, distinctItems: 1, share: 0.3333333, lastPurchase: '2026-11-10', basket: [{ itemId: 3, itemName: 'منتج ج', unit: 'حبة', netQty: 50 }] },
+      { section: 'inactive_customers', rank: 1, entityType: 'customer', id: 13, name: 'عميل غير نشط', unit: '', netQty: 0, netValue: 0, invoices: 0, distinctItems: 0, share: 0, lastPurchase: '2026-01-01', basket: [] },
+      { section: 'incomplete_customers', rank: 1, entityType: 'customer', id: 14, name: 'عميل ناقص البيانات', unit: '', netQty: null, netValue: null, invoices: 1, distinctItems: null, share: null, lastPurchase: null, basket: [] }
+    ],
+    totals: {
+      productsByUnit: [{ unit: 'علبة', top: [{ name: 'منتج أ', netQty: 100 }], bottom: [{ name: 'منتج ب', netQty: 10 }] }]
+    },
+    charts: [{
+      type: 'stack', key: 'customer_baskets', title: 'سلال العملاء الأكثر شراءً', total: 100,
+      segments: [
+        { key: 'item_1', label: 'منتج أ', value: 80, color: '#1d4ed8' },
+        { key: 'item_3', label: 'منتج ج', value: 20, color: '#059669' }
+      ]
+    }]
+  }),
+  ready: resultFixture('ready', {
+    title: 'المنتجات الجاهزة',
+    summary: [
+      { key: 'net_qty', label: 'صافي الكمية', value: 150, unit: 'علبة', tone: 'info' },
+      { key: 'estimated_revenue', label: 'الإيراد التقديري', value: 4500, unit: 'ريال يمني', tone: 'ok' },
+      { key: 'estimated_cost', label: 'التكلفة التقديرية', value: null, unit: 'ريال يمني', tone: 'warn' },
+      { key: 'estimated_profit', label: 'الربح التقديري', value: null, unit: 'ريال يمني', tone: 'warn' }
+    ],
+    rows: [
+      { itemId: 21, itemName: 'جاهز أ', unit: 'علبة', netQty: 100, cost: 500, salePrice: 45, estimatedRevenue: 4500, estimatedCost: 500, estimatedProfit: 4000, estimated: false },
+      { itemId: 22, itemName: 'جاهز ب', unit: 'علبة', netQty: 50, cost: null, salePrice: null, estimatedRevenue: null, estimatedCost: null, estimatedProfit: null, estimated: false }
+    ],
+    totals: { netQty: 150, estimatedRevenue: 4500, estimatedCost: null, estimatedProfit: null },
+    charts: [{
+      type: 'bars', key: 'ready_quantities', title: 'كميات المنتجات الجاهزة',
+      labels: ['جاهز أ', 'جاهز ب'],
+      series: [{ key: 'net_qty', label: 'صافي الكمية', color: '#059669', values: [100, 50] }]
+    }]
+  }),
+  plans: resultFixture('plans', {
+    title: 'الخطط المستقبلية',
+    summary: [
+      { key: 'horizon_days', label: 'أفق التخطيط', value: 90, unit: 'يوم', tone: 'info' },
+      { key: 'wape', label: 'خطأ التوقع WAPE', value: 0.18, unit: 'نسبة', tone: 'ok' },
+      { key: 'history_days', label: 'أيام التاريخ', value: 180, unit: 'يوم', tone: 'info' },
+      { key: 'confidence', label: 'مستوى الثقة', value: 'متوسط', unit: '', tone: 'warn' }
+    ],
+    rows: [
+      { horizonDays: 30, itemId: 31, itemName: 'صنف مستقبلي', unit: 'علبة', historyDays: 180, meanDaily: 4, forecast: 120, conservative: 100, optimistic: 140, wape: 0.18, dataSufficient: true, backtestSufficient: true, confidence: 'medium' },
+      { horizonDays: 90, itemId: 31, itemName: 'صنف مستقبلي', unit: 'علبة', historyDays: 180, meanDaily: 4, forecast: 360, conservative: 300, optimistic: 420, wape: 0.18, dataSufficient: true, backtestSufficient: true, confidence: 'medium' },
+      { horizonDays: 365, itemId: 31, itemName: 'صنف مستقبلي', unit: 'علبة', historyDays: 180, meanDaily: 4, forecast: 1460, conservative: 1200, optimistic: 1720, wape: 0.18, dataSufficient: true, backtestSufficient: true, confidence: 'medium' }
+    ],
+    totals: {
+      horizonDays: 90, dataSufficient: true, historyDays: 180, wape: 0.18,
+      backtestSufficient: true, confidence: 'medium',
+      actions: [
+        { type: 'restock', title: 'أعد توريد صنف مستقبلي', reason: 'الطلب المتوقع أعلى من المتاح.', horizonDays: 90, kpi: 'forecast', expectedRange: '300 — 420', confidence: 'medium' },
+        { type: 'review', title: 'راجع دقة التوقع', reason: 'تحسن WAPE قبل زيادة المخزون.', horizonDays: 90, kpi: 'wape', expectedRange: null, confidence: 'medium' }
+      ]
+    },
+    charts: [{
+      type: 'line', key: 'forecast_line', title: 'التوقع حسب الأفق',
+      labels: ['30 يوم', '90 يوم', '365 يوم'],
+      series: [
+        { key: 'conservative', label: 'محافظ', color: '#d97706', values: [100, 300, 1200] },
+        { key: 'forecast', label: 'أساسي', color: '#1d4ed8', values: [120, 360, 1460] },
+        { key: 'optimistic', label: 'متفائل', color: '#059669', values: [140, 420, 1720] }
+      ]
+    }]
+  })
+};
 
 let pass = 0;
 let fail = 0;
@@ -198,6 +392,11 @@ async function run() {
     return true;
   })()`;
   const clickModalSave = () => js(clickModalSaveCode());
+  const selectAndRun = (page) => js(`(async () => {
+    document.querySelector('#srTabs [data-sr-tab="${page}"]').click();
+    const outcome = await SamSmartReports.run();
+    return { ok: outcome.ok, page: SamSmartReports.state.result && SamSmartReports.state.result.page };
+  })()`);
 
   await win.loadFile(path.join(RENDERER, 'login.html'));
   await waitFor(() => js(`!!window.sam && !!window.sam.auth`), 'preload bridge');
@@ -218,10 +417,20 @@ async function run() {
   await js(`(() => {
     window.__smartCalls = [];
     window.__smartPayloads = [];
+    window.__smartRunPayloads = [];
+    window.__smartFixtures = ${JSON.stringify(RESULT_FIXTURES)};
+    window.__smartFailRun = false;
     const original = SamDB.call.bind(SamDB);
     SamDB.call = async (name, ...args) => {
       window.__smartCalls.push(name);
       window.__smartPayloads.push({ name, args });
+      if (name === 'smartReportRun') {
+        window.__smartRunPayloads.push({ name, args });
+        if (window.__smartFailRun) throw new Error('خطأ fixture متعمد');
+        const fixture = window.__smartFixtures[args[0] && args[0].page];
+        if (!fixture) throw new Error('fixture غير موجود للصفحة المطلوبة');
+        return JSON.parse(JSON.stringify(fixture));
+      }
       return original(name, ...args);
     };
   })()`);
@@ -363,7 +572,7 @@ async function run() {
       && !document.getElementById('srPrices').textContent.includes('تقديري');
     return shown && validAgain;
   })()`));
-  check('manual defect allocation validates non-negative numbers and builds numeric filters', await js(`(() => {
+  check('manual defect allocation validates non-negative numbers and builds numeric filters', await js(`(async () => {
     const ids = ['srAllocPreNew','srAllocPreReworked','srAllocPostNew','srAllocPostReworked'];
     const inputs = ids.map(id => document.getElementById(id));
     if (inputs.some(input => !input) || !document.getElementById('srAllocationNote')) return false;
@@ -376,13 +585,16 @@ async function run() {
     inputs.forEach((input, index) => {
       input.value = values[index]; input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const result = SamSmartReports.run();
+    const result = await SamSmartReports.run();
     const allocation = result.filters && result.filters.defectAllocation;
+    const sent = window.__smartRunPayloads.at(-1)?.args[0].defectAllocation;
     inputs.forEach(input => { input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); });
-    const blank = SamSmartReports.run().filters.defectAllocation;
-    return result.code === 'pending'
+    const blank = await SamSmartReports.run();
+    return result.ok === true
       && JSON.stringify(allocation) === JSON.stringify({ preNew: 1, preReworked: 2, postNew: 3, postReworked: 4 })
-      && JSON.stringify(blank) === JSON.stringify({ preNew: null, preReworked: null, postNew: null, postReworked: null });
+      && JSON.stringify(sent) === JSON.stringify(allocation)
+      && blank.ok === true
+      && JSON.stringify(blank.filters.defectAllocation) === JSON.stringify({ preNew: null, preReworked: null, postNew: null, postReworked: null });
   })()`));
 
   check('the profile manager renders its add action', await js(`!!document.getElementById('srAddProfile')`));
@@ -569,25 +781,217 @@ async function run() {
     inlineTargets.some((target) => target.condition === 'new' && target.defect_rate === 0.025)
       && inlineTargets.some((target) => target.condition === 'reworked' && target.defect_rate === 0.03), inlineTargets);
 
-  check('F5 targets the active smart report instead of the hidden document report', await js(`(() => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true }));
-    return document.getElementById('srOutput').textContent.includes('التنفيذ غير مكتمل');
+  await js(`(() => {
+    const quality = document.getElementById('srShowQuality');
+    quality.checked = true;
+    quality.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+
+  eq('production runs against the injected SmartReportResult fixture', await selectAndRun('production'), { ok: true, page: 'production' });
+  const productionView = await js(`(() => {
+    const output = document.getElementById('srOutput');
+    const margin = output.querySelector('[data-sr-key="margin"] .sr-kpi-value');
+    const charts = [...output.querySelectorAll('.sr-chart svg')].map(svg => ({
+      viewBox: svg.getAttribute('viewBox'), role: svg.getAttribute('role'), text: svg.textContent
+    }));
+    return {
+      text: output.textContent.replace(/\\s+/g, ' ').trim(),
+      margin: margin && margin.textContent.trim(),
+      charts,
+      canvas: output.querySelectorAll('canvas').length,
+      quality: [...output.querySelectorAll('[data-sr-quality]')].map(node => node.dataset.srQuality),
+      table: output.querySelector('.sr-production-table')?.textContent.replace(/\\s+/g, ' ').trim() || ''
+    };
+  })()`);
+  check('production renders KPI cards, reconciliation, defect bars, table, costs, and quality badges',
+    productionView.text.includes('الخام المصروف') && productionView.text.includes('مطابقة الخام والمخرجات')
+      && productionView.text.includes('مقارنة التالف: جديد ومحرز') && productionView.text.includes('تكلفة الخام')
+      && productionView.table.includes('قالب 1080') && productionView.quality.length === 3, productionView);
+  eq('a null production margin renders an em dash instead of fake zero', productionView.margin, '—');
+  check('production charts are accessible inline SVG without canvas',
+    productionView.charts.length >= 2 && productionView.canvas === 0
+      && productionView.charts.every(chart => !!chart.viewBox && chart.role === 'img'), productionView.charts);
+  eq('production quality badges preserve ok/warn/bad levels', productionView.quality, ['ok', 'warn', 'bad']);
+
+  const exportSnapshot = await js(`(() => {
+    const deepFrozen = value => !value || typeof value !== 'object'
+      || (Object.isFrozen(value) && Object.values(value).every(deepFrozen));
+    const sheets = Array.isArray(SamSmartReports.state.exportSheets) ? SamSmartReports.state.exportSheets : [];
+    const details = sheets.find(sheet => sheet.id === 'details');
+    const summary = sheets.find(sheet => sheet.id === 'summary');
+    const combined = details && details.rows.find(row => row.condition === 'combined');
+    window.__exportSnapshot = sheets;
+    window.__exportSnapshotJson = JSON.stringify(sheets);
+    return {
+      frozen: deepFrozen(sheets),
+      ids: sheets.map(sheet => sheet.id),
+      names: sheets.map(sheet => sheet.sheetName),
+      fullColumns: details ? details.columns.length : 0,
+      printColumns: details ? details.printColumnKeys.length : 0,
+      margin: combined ? combined.margin : undefined,
+      numericIssued: combined ? typeof combined.issued : undefined,
+      summaryValueNum: !!summary && summary.columns.find(column => column.key === 'value')?.num === true,
+      columnsValid: !!details && details.columns.every(column => column.key && column.header)
+        && details.rows.every(row => details.columns.every(column => Object.prototype.hasOwnProperty.call(row, column.key)))
+    };
+  })()`);
+  check('production derives deeply immutable summary/details/quality/chart export sheets',
+    exportSnapshot.frozen && exportSnapshot.ids.includes('summary') && exportSnapshot.ids.includes('details')
+      && exportSnapshot.ids.includes('quality') && exportSnapshot.ids.includes('charts'), exportSnapshot);
+  eq('export sheet names match the Task 7 contract', exportSnapshot.names, ['الملخص', 'التفاصيل', 'جودة البيانات', 'الرسوم']);
+  check('export details keep full numeric/null columns while naming a print subset',
+    exportSnapshot.fullColumns > exportSnapshot.printColumns && exportSnapshot.numericIssued === 'number'
+      && exportSnapshot.summaryValueNum && exportSnapshot.margin === null && exportSnapshot.columnsValid, exportSnapshot);
+
+  await js(`(() => {
+    window.__productionFixtureBackup = JSON.parse(JSON.stringify(window.__smartFixtures.production));
+    const fixture = window.__smartFixtures.production;
+    const row = fixture.rows.find(entry => entry.condition === 'reworked');
+    row.attribution = 'unavailable';
+    row.defectPre = null;
+    row.defectPost = null;
+    row.defectRate = null;
+    row.defectStatus = 'no_data';
+    fixture.charts[1].labels = ['خام جديد'];
+    fixture.charts[1].series[0].values = [0.0416667];
+    return true;
+  })()`);
+  await selectAndRun('production');
+  check('unallocated new/reworked defects show an unavailable rate instead of a guessed zero', await js(`(() => {
+    const row = [...document.querySelectorAll('[data-sr-production-condition]')]
+      .find(node => node.dataset.srProductionCondition === 'reworked');
+    const rate = row?.querySelector('[data-sr-field="defectRate"]');
+    return !!rate && rate.textContent.includes('غير متاحة') && !rate.textContent.includes('0%');
+  })()`));
+  await js(`(() => {
+    window.__smartFixtures.production = window.__productionFixtureBackup;
+    delete window.__productionFixtureBackup;
+    return true;
+  })()`);
+
+  eq('customers runs against its fixture', await selectAndRun('customers'), { ok: true, page: 'customers' });
+  const customersView = await js(`(() => {
+    const details = document.querySelector('[data-sr-basket="11"]');
+    const summary = details && details.querySelector('summary');
+    const before = details ? details.open : null;
+    if (summary) summary.click();
+    return {
+      text: document.getElementById('srOutput').textContent.replace(/\\s+/g, ' ').trim(),
+      before,
+      open: details ? details.open : false,
+      basket: details ? details.textContent.replace(/\\s+/g, ' ').trim() : '',
+      svg: [...document.querySelectorAll('#srOutput .sr-chart svg')].map(node => ({ role: node.getAttribute('role'), viewBox: node.getAttribute('viewBox') }))
+    };
+  })()`);
+  check('customers renders KPIs, the customer table, and a working basket drilldown',
+    customersView.text.includes('عميل ألف') && customersView.text.includes('صافي المبيعات')
+      && customersView.before === false && customersView.open && customersView.basket.includes('منتج أ')
+      && customersView.basket.includes('80'), customersView);
+  check('customer share uses an accessible inline donut SVG',
+    customersView.svg.length >= 1 && customersView.svg.every(chart => chart.role === 'img' && !!chart.viewBox), customersView.svg);
+  check('a new result replaces export sheets without mutating the previous snapshot', await js(`(() => {
+    const current = SamSmartReports.state.exportSheets;
+    return current !== window.__exportSnapshot && JSON.stringify(window.__exportSnapshot) === window.__exportSnapshotJson
+      && Object.isFrozen(window.__exportSnapshot);
   })()`));
 
+  eq('ranking runs against its fixture', await selectAndRun('ranking'), { ok: true, page: 'ranking' });
+  const rankingView = await js(`(() => {
+    const output = document.getElementById('srOutput');
+    return {
+      text: output.textContent.replace(/\\s+/g, ' ').trim(),
+      sections: [...output.querySelectorAll('[data-sr-ranking-section]')].map(node => node.dataset.srRankingSection),
+      charts: [...output.querySelectorAll('.sr-chart svg')].map(node => node.textContent),
+      barTitles: [...output.querySelectorAll('.sr-chart svg rect title')].map(node => node.textContent.trim())
+    };
+  })()`);
+  check('ranking renders four top/bottom tables plus inactive and incomplete customer lists',
+    rankingView.text.includes('العملاء الأقل شراءً') && rankingView.text.includes('العملاء غير النشطين')
+      && rankingView.text.includes('عملاء ببيانات ناقصة') && rankingView.sections.length === 6, rankingView);
+  check('ranking renders stacked customer baskets as inline SVG',
+    rankingView.charts.some(text => text.includes('سلال العملاء الأكثر شراءً')), rankingView.charts);
+  check('ranking unit bars align bottom-product values with their own labels',
+    rankingView.barTitles.includes('منتج ب — الأقل مبيعاً: 10')
+      && !rankingView.barTitles.includes('منتج أ — الأقل مبيعاً: 10'), rankingView.barTitles);
+
+  eq('ready-made runs against its fixture', await selectAndRun('ready'), { ok: true, page: 'ready' });
+  const readyView = await js(`(() => {
+    const output = document.getElementById('srOutput');
+    const missing = output.querySelector('[data-sr-ready-item="22"]');
+    return {
+      text: output.textContent.replace(/\\s+/g, ' ').trim(),
+      cost: missing?.querySelector('[data-sr-field="estimatedCost"]')?.textContent.trim(),
+      profit: missing?.querySelector('[data-sr-field="estimatedProfit"]')?.textContent.trim(),
+      revenue: missing?.querySelector('[data-sr-field="estimatedRevenue"]')?.textContent.trim(),
+      svg: output.querySelectorAll('.sr-chart svg').length
+    };
+  })()`);
+  check('ready-made renders sales/cost/profit and preserves missing money as em dashes',
+    readyView.text.includes('جاهز أ') && readyView.text.includes('الإيراد التقديري')
+      && readyView.cost === '—' && readyView.profit === '—' && readyView.revenue === '—', readyView);
+  check('ready-made quantities render as accessible inline SVG bars', readyView.svg >= 1);
+
+  eq('plans runs against its fixture', await selectAndRun('plans'), { ok: true, page: 'plans' });
+  const plansView = await js(`(() => {
+    const output = document.getElementById('srOutput');
+    return {
+      text: output.textContent.replace(/\\s+/g, ' ').trim(),
+      horizons: [...output.querySelectorAll('[data-sr-horizon]')].map(node => Number(node.dataset.srHorizon)),
+      lines: output.querySelectorAll('.sr-chart svg polyline').length,
+      svg: [...output.querySelectorAll('.sr-chart svg')].map(node => ({ role: node.getAttribute('role'), viewBox: node.getAttribute('viewBox') }))
+    };
+  })()`);
+  check('plans renders horizon cards, WAPE, three scenarios, forecast rows, and actions',
+    plansView.text.includes('WAPE') && plansView.text.includes('محافظ') && plansView.text.includes('أساسي')
+      && plansView.text.includes('متفائل') && plansView.text.includes('أعد توريد صنف مستقبلي')
+      && plansView.text.includes('النطاق: —') && plansView.horizons.length === 3, plansView);
+  eq('plan horizon cards cover 30, 90, and 365 days', plansView.horizons, [30, 90, 365]);
+  check('plan scenarios render as accessible inline SVG lines',
+    plansView.lines === 3 && plansView.svg.every(chart => chart.role === 'img' && !!chart.viewBox), plansView.svg);
+
+  const failedRun = await js(`(async () => {
+    window.__smartFailRun = true;
+    const outcome = await SamSmartReports.run();
+    const failed = {
+      ok: outcome.ok,
+      code: outcome.code,
+      message: outcome.message,
+      text: document.getElementById('srOutput').textContent,
+      result: SamSmartReports.state.result,
+      sheets: SamSmartReports.state.exportSheets
+    };
+    window.__smartFailRun = false;
+    return failed;
+  })()`);
+  check('report failures show an Arabic message and clear stale result/export state',
+    failedRun.ok === false && failedRun.code === 'run_failed' && /[؀-ۿ]/.test(failedRun.message)
+      && failedRun.text.includes('تعذّر') && failedRun.result === null
+      && Array.isArray(failedRun.sheets) && failedRun.sheets.length === 0, failedRun);
+
+  await selectAndRun('production');
+  const beforeF5 = await js(`window.__smartRunPayloads.length`);
+  check('F5 targets the active smart report instead of the hidden document report', await js(`(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true }));
+    return true;
+  })()`).then(() => waitFor(() => js(`window.__smartRunPayloads.length > ${beforeF5}
+    && SamSmartReports.state.result && SamSmartReports.state.result.page === 'production'
+    && document.getElementById('srOutput').textContent.includes('مطابقة الإنتاج والتكاليف')`), 'F5 smart report').catch(() => false)));
+
   const pending = await js(`(() => ({
-    run: SamSmartReports.run(),
     print: SamSmartReports.print(),
     pdf: SamSmartReports.pdf(),
     excel: SamSmartReports.excel(),
     sheet: SamSmartReports.sheetNode(),
-    result: SamSmartReports.state.result
+    result: SamSmartReports.state.result,
+    sheets: Array.isArray(SamSmartReports.state.exportSheets) ? SamSmartReports.state.exportSheets.length : 0
   }))()`);
-  check('Task 5 run/export stubs never claim success',
-    pending.run.ok === false && pending.print.ok === false && pending.pdf.ok === false
-      && pending.excel.ok === false && pending.sheet === null && pending.result === null, pending);
+  check('Task 6 keeps export IO pending while retaining the rendered result snapshot',
+    pending.print.ok === false && pending.pdf.ok === false && pending.excel.ok === false
+      && pending.sheet === null && pending.result && pending.result.page === 'production' && pending.sheets >= 3, pending);
   const pendingCalls = await js(`window.__smartCalls.slice()`);
-  check('stubs do not call report or export APIs',
-    !pendingCalls.includes('smartReportRun') && !pendingCalls.includes('saveXlsx') && !pendingCalls.includes('printToPDF'), pendingCalls);
+  check('report execution calls smartReportRun but export stubs call no export APIs',
+    pendingCalls.includes('smartReportRun') && !pendingCalls.includes('saveXlsx') && !pendingCalls.includes('printToPDF'), pendingCalls);
 
   win.setSize(720, 900);
   await nextFrame();
