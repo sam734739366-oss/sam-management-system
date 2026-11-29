@@ -1131,20 +1131,23 @@ async function run() {
     && SamSmartReports.state.result && SamSmartReports.state.result.page === 'production'
     && document.getElementById('srOutput').textContent.includes('مطابقة الإنتاج والتكاليف')`), 'F5 smart report').catch(() => false)));
 
-  const pending = await js(`(() => ({
-    print: SamSmartReports.print(),
-    pdf: SamSmartReports.pdf(),
-    excel: SamSmartReports.excel(),
-    sheet: SamSmartReports.sheetNode(),
+  // v20 owns real export integration; inspect the contracts without invoking async exports.
+  const exportReady = await js(`(() => ({
+    print: typeof SamSmartReports.print,
+    pdf: typeof SamSmartReports.pdf,
+    excel: typeof SamSmartReports.excel,
+    sheetNode: typeof SamSmartReports.sheetNode,
     result: SamSmartReports.state.result,
+    rendered: document.getElementById('srOutput').textContent.includes('مطابقة الإنتاج والتكاليف'),
     sheets: Array.isArray(SamSmartReports.state.exportSheets) ? SamSmartReports.state.exportSheets.length : 0
   }))()`);
-  check('Task 6 keeps export IO pending while retaining the rendered result snapshot',
-    pending.print.ok === false && pending.pdf.ok === false && pending.excel.ok === false
-      && pending.sheet === null && pending.result && pending.result.page === 'production' && pending.sheets >= 3, pending);
-  const pendingCalls = await js(`window.__smartCalls.slice()`);
-  check('report execution calls smartReportRun but export stubs call no export APIs',
-    pendingCalls.includes('smartReportRun') && !pendingCalls.includes('saveXlsx') && !pendingCalls.includes('printToPDF'), pendingCalls);
+  check('Task 7B exposes export actions and retains the rendered production result',
+    exportReady.print === 'function' && exportReady.pdf === 'function'
+      && exportReady.excel === 'function' && exportReady.sheetNode === 'function'
+      && exportReady.result && exportReady.result.page === 'production' && exportReady.rendered
+      && exportReady.sheets >= 3, exportReady);
+  const reportCalls = await js(`window.__smartCalls.slice()`);
+  check('report execution calls smartReportRun', reportCalls.includes('smartReportRun'), reportCalls);
 
   win.setSize(720, 900);
   await nextFrame();
