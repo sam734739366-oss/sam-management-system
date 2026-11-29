@@ -65,15 +65,17 @@ function loadExcelJS() {
  * export died — so the name is cleaned up instead.
  */
 function safeSheetName(name, fallback = 'التقرير') {
-  let s = String(name == null ? '' : name)
+  const clean = (value) => String(value == null ? '' : value)
     .replace(ILLEGAL_SHEET_CHARS, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^'+|'+$/g, '')
     .trim();
-  if (!s) s = fallback;
-  if (s.length > MAX_SHEET_NAME) s = s.slice(0, MAX_SHEET_NAME).trim();
-  return s || fallback;
+  let s = clean(name);
+  if (!s) s = clean(fallback);
+  if (s.length > MAX_SHEET_NAME) s = clean(s.slice(0, MAX_SHEET_NAME));
+  if (!s || s.toLowerCase() === 'history') s = 'التقرير';
+  return s;
 }
 
 /** Allocate a tab name after sanitation, because Excel treats names as
@@ -90,31 +92,74 @@ function uniqueSheetName(wb, name) {
   }
 }
 
+/** Array callbacks skip holes, so validation must prove every slot exists. */
+function isDenseArray(value) {
+  if (!Array.isArray(value)) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, index)) return false;
+  }
+  return true;
+}
+
 /** Multi-sheet input is explicit: reject malformed sections instead of
  * silently turning them into an empty worksheet. Legacy flat input keeps its
  * historical optional-field behaviour in writeSheet. */
 function validateSheets(sheets) {
-  if (!Array.isArray(sheets) || sheets.length === 0) {
+  if (!isDenseArray(sheets) || sheets.length === 0) {
     throw new Error('يجب تحديد ورقة عمل واحدة على الأقل لتصدير Excel');
   }
   for (let index = 0; index < sheets.length; index += 1) {
     const sheet = sheets[index];
     const invalid = () => new Error(`مواصفات ورقة العمل ${index + 1} غير صالحة`);
     if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) throw invalid();
-    if (!Array.isArray(sheet.columns) || !Array.isArray(sheet.rows)) throw invalid();
-    if (sheet.meta !== undefined && !Array.isArray(sheet.meta)) throw invalid();
-    if (sheet.totals !== undefined && !Array.isArray(sheet.totals)) throw invalid();
-    if (sheet.columns.some((column) => (
-      !column || typeof column !== 'object' || Array.isArray(column)
-      || typeof column.key !== 'string' || !column.key
-    ))) throw invalid();
-    if (sheet.rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) throw invalid();
-    if (sheet.meta && sheet.meta.some((pair) => !Array.isArray(pair) || pair.length < 2)) throw invalid();
-    if (sheet.totals && sheet.totals.some((total) => (
-      !total || typeof total !== 'object' || Array.isArray(total)
-      || typeof total.key !== 'string' || !total.key
-    ))) throw invalid();
+    if (!isDenseArray(sheet.columns) || !isDenseArray(sheet.rows)) throw invalid();
+    if (sheet.meta !== undefined && !isDenseArray(sheet.meta)) throw invalid();
+    if (sheet.totals !== undefined && !isDenseArray(sheet.totals)) throw invalid();
+    for (const column of sheet.columns) {
+      if (!column || typeof column !== 'object' || Array.isArray(column)
+        || typeof column.header !== 'string' || !column.header.trim()
+        || typeof column.key !== 'string' || !column.key.trim()) throw invalid();
+    }
+    for (const row of sheet.rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) throw invalid();
+    }
+    if (sheet.meta !== undefined) {
+      for (const pair of sheet.meta) {
+        if (!isDenseArray(pair) || pair.length < 2) throw invalid();
+      }
+    }
+    if (sheet.totals !== undefined) {
+      for (const total of sheet.totals) {
+        if (!total || typeof total !== 'object' || Array.isArray(total)
+          || typeof total.key !== 'string' || !total.key.trim()) throw invalid();
+      }
+    }
   }
+}
+
+/** Plan every generated row before Excel creates the worksheet. */
+function planSheetLayout(spec) {
+  const s = (spec && typeof spec === 'object') ? spec : {};
+  const columns = Array.isArray(s.columns) ? s.columns : [];
+  const rows = Array.isArray(s.rows) ? s.rows : [];
+  const meta = Array.isArray(s.meta) ? s.meta : [];
+  const totals = Array.isArray(s.totals) ? s.totals : [];
+  const hasTitle = !!s.title;
+  const hasSubtitle = !!s.subtitle;
+  const brandRows = (hasTitle ? 1 : 0) + (hasSubtitle ? 1 : 0) + meta.length;
+  /* the brand block, then one empty line, then the header */
+  const headerRow = 1 + brandRows + (brandRows ? 1 : 0);
+
+  /* Count every generated Excel row, including the title/meta/header block,
+     the no-data message, and a separate totals caption when one is needed. */
+  const summed = new Set(totals.map((total) => total && total.key));
+  const captionCol = columns.findIndex((column) => !summed.has(column.key));
+  const totalRows = rows.length && totals.length ? (captionCol < 0 ? 2 : 1) : 0;
+  const outputRows = headerRow + rows.length + (rows.length ? totalRows : 1);
+  if (outputRows > MAX_EXCEL_ROWS) {
+    throw new Error(`يتجاوز عدد صفوف ورقة العمل الحد الأقصى لـ Excel (${MAX_EXCEL_ROWS} صف)`);
+  }
+  return { brandRows, headerRow, captionCol, outputRows };
 }
 
 /* ------------------------------------------------------------------ *
@@ -210,19 +255,8 @@ async function writeSheet(wb, spec) {
   /* ---- the layout is known before the sheet is created ---- */
   const hasTitle = !!s.title;
   const hasSubtitle = !!s.subtitle;
-  const brandRows = (hasTitle ? 1 : 0) + (hasSubtitle ? 1 : 0) + meta.length;
-  /* the brand block, then one empty line, then the header */
-  const headerRow = 1 + brandRows + (brandRows ? 1 : 0);
-
-  /* Count every generated Excel row, including the title/meta/header block,
-     the no-data message, and a separate totals caption when one is needed. */
-  const summed = new Set(totals.map((total) => total && total.key));
-  const captionCol = columns.findIndex((column) => !summed.has(column.key));
-  const totalRows = rows.length && totals.length ? (captionCol < 0 ? 2 : 1) : 0;
-  const outputRows = headerRow + rows.length + (rows.length ? totalRows : 1);
-  if (outputRows > MAX_EXCEL_ROWS) {
-    throw new Error(`يتجاوز عدد صفوف ورقة العمل الحد الأقصى لـ Excel (${MAX_EXCEL_ROWS} صف)`);
-  }
+  const { brandRows, headerRow, captionCol: plannedCaptionCol } = planSheetLayout(s);
+  let captionCol = plannedCaptionCol;
 
   /* ---- the widths, so the page can be prepared for them ---- */
   const widths = columns.map((col) => {
@@ -464,4 +498,4 @@ async function writeWorkbook(spec) {
   };
 }
 
-module.exports = { writeWorkbook, safeSheetName, toNumber };
+module.exports = { writeWorkbook, safeSheetName, planSheetLayout, toNumber };

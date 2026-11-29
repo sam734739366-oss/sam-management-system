@@ -16,7 +16,7 @@ const ExcelJS = require('exceljs');
 const ROOT = path.resolve(__dirname, '..');
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'sam-v20-export-'));
 const ARABIC = /[؀-ۿ]/;
-const { writeWorkbook } = require(path.join(ROOT, 'src', 'main', 'xlsx.js'));
+const { writeWorkbook, safeSheetName, planSheetLayout } = require(path.join(ROOT, 'src', 'main', 'xlsx.js'));
 
 let pass = 0;
 let fail = 0;
@@ -72,6 +72,24 @@ async function withPdfHandler({ dialogResult, printToPDF }, run) {
 function siblingArtifacts(file) {
   const base = path.basename(file);
   return fs.readdirSync(path.dirname(file)).filter((name) => name.startsWith(base) && name !== base);
+}
+
+function sparseArray(length, lastValue) {
+  const value = new Array(length);
+  if (length && arguments.length > 1) value[length - 1] = lastValue;
+  return value;
+}
+
+async function withoutWorkbookCreation(run) {
+  const OriginalWorkbook = ExcelJS.Workbook;
+  ExcelJS.Workbook = function unexpectedWorkbookCreation() {
+    throw new Error('malformed sheets must fail before workbook creation');
+  };
+  try {
+    await run();
+  } finally {
+    ExcelJS.Workbook = OriginalWorkbook;
+  }
 }
 
 function valuesOf(row) {
@@ -267,6 +285,39 @@ async function checkUniqueSanitizedNames() {
   assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), info.sheets.map((sheet) => sheet.name));
 }
 
+async function checkTruncatedSheetNameIsResanitized() {
+  const name = `${'A'.repeat(30)}'B`;
+  const expected = 'A'.repeat(30);
+  assert.equal(safeSheetName(name), expected);
+
+  const file = path.join(OUT, 'truncated-apostrophe.xlsx');
+  const info = await writeWorkbook({
+    filePath: file,
+    sheets: [{ sheetName: name, columns: [{ header: 'قيمة', key: 'value' }], rows: [{ value: 1 }] }]
+  });
+  assert.deepEqual(info.sheets.map((sheet) => sheet.name), [expected]);
+  const workbook = await readWorkbook(file);
+  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), [expected]);
+}
+
+async function checkReservedHistorySheetNamesAreAvoided() {
+  assert.equal(safeSheetName('History'), 'التقرير');
+  assert.equal(safeSheetName('hIsToRy'), 'التقرير');
+
+  const file = path.join(OUT, 'reserved-history.xlsx');
+  const info = await writeWorkbook({
+    filePath: file,
+    sheets: ['History', 'history', "'HISTORY'"].map((sheetName) => ({
+      sheetName,
+      columns: [{ header: 'قيمة', key: 'value' }],
+      rows: [{ value: 1 }]
+    }))
+  });
+  assert.deepEqual(info.sheets.map((sheet) => sheet.name), ['التقرير', 'التقرير 2', 'التقرير 3']);
+  const workbook = await readWorkbook(file);
+  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['التقرير', 'التقرير 2', 'التقرير 3']);
+}
+
 async function checkExplicitSingleSheetShape() {
   const file = path.join(OUT, 'explicit-one.xlsx');
   const info = await writeWorkbook({
@@ -277,6 +328,64 @@ async function checkExplicitSingleSheetShape() {
   assert.deepEqual(info.sheets, [{ name: 'التقرير', rows: 1, columns: 1 }]);
   assert.equal(info.rows, 1);
   assert.equal(info.columns, 1);
+}
+
+async function checkExcelRenameFailure() {
+  const file = path.join(OUT, 'rename-failure.xlsx');
+  fs.writeFileSync(file, 'existing workbook sentinel');
+  const originalRename = fs.renameSync;
+  fs.renameSync = function failingRename(source, target) {
+    if (path.resolve(String(target)) === path.resolve(file)) {
+      throw new Error('simulated Excel replace failure');
+    }
+    return originalRename.apply(this, arguments);
+  };
+  try {
+    await assert.rejects(
+      () => writeWorkbook({
+        filePath: file,
+        columns: [{ header: 'قيمة', key: 'value', num: true }],
+        rows: [{ value: 1 }]
+      }),
+      (error) => ARABIC.test(String(error && error.message))
+    );
+  } finally {
+    fs.renameSync = originalRename;
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), 'existing workbook sentinel');
+  assert.deepEqual(fs.readdirSync(OUT).filter((name) => name.startsWith('rename-failure.xlsx')), ['rename-failure.xlsx']);
+}
+
+async function checkRowLimitBoundaryAndOverhead() {
+  const columns = [{ header: 'قيمة', key: 'value' }];
+  const cases = [
+    ['header only', { rows: new Array(1048575).fill({ value: 1 }) }, 1048576],
+    ['title and metadata', {
+      title: 'تقرير',
+      meta: [['الفترة', 'نوفمبر']],
+      rows: new Array(1048572).fill({ value: 1 })
+    }, 1048576],
+    ['separate totals caption', {
+      rows: new Array(1048573).fill({ value: 1 }),
+      totals: [{ key: 'value', value: 1 }]
+    }, 1048576],
+    ['no-data message', { rows: [] }, 2]
+  ];
+
+  for (const [label, fields, expectedRows] of cases) {
+    const layout = planSheetLayout({ columns, ...fields });
+    assert.equal(layout.outputRows, expectedRows, label);
+  }
+
+  assert.throws(
+    () => planSheetLayout({
+      columns,
+      title: 'تقرير',
+      meta: [['الفترة', 'نوفمبر']],
+      rows: new Array(1048573).fill({ value: 1 })
+    }),
+    (error) => ARABIC.test(String(error && error.message)) && String(error.message).includes('1048576')
+  );
 }
 
 async function checkPdfAtomicSuccessAndUniqueTemp() {
@@ -405,13 +514,18 @@ async function main() {
   await test('legacy empty report keeps its no-data row and success shape', checkLegacyEmptyWorkbook);
   await test('two-sheet workbook keeps every column, row, total, number, and null', checkTwoSheetWorkbook);
   await test('sanitized, truncated, and case-insensitive sheet names become unique', checkUniqueSanitizedNames);
+  await test('truncated sheet names are re-sanitized before Excel sees them', checkTruncatedSheetNameIsResanitized);
+  await test('reserved History sheet names are avoided case-insensitively', checkReservedHistorySheetNamesAreAvoided);
   await test('an explicit one-entry sheets array uses the multi-sheet success shape', checkExplicitSingleSheetShape);
+  await test('Excel replacement failure preserves the target and removes its temporary file', checkExcelRenameFailure);
+  await test('Excel row-limit boundary includes layout and totals overhead exactly', checkRowLimitBoundaryAndOverhead);
   await test('PDF success replaces the target through distinct temporary files', checkPdfAtomicSuccessAndUniqueTemp);
   await test('PDF cancellation preserves the target and creates no temporary file', checkPdfCancellation);
   await test('PDF print failure preserves the target and creates no temporary file', checkPdfPrintFailure);
   await test('PDF temporary write failure removes the partial file and preserves the target', checkPdfTempWriteFailure);
   await test('PDF replacement failure removes the temporary file and preserves the target', checkPdfRenameFailure);
 
+  const sparseSheets = sparseArray(2, { columns: [], rows: [] });
   const malformedCases = [
   ['empty array', []],
   ['object instead of array', {}],
@@ -419,38 +533,56 @@ async function main() {
   ['undefined instead of array', undefined],
   ['null sheet', [null]],
   ['array sheet', [[]]],
+  ['sparse sheets', sparseSheets],
   ['sheet without columns or rows', [{}]],
   ['non-array columns', [{ columns: {}, rows: [] }]],
   ['non-array rows', [{ columns: [], rows: {} }]],
   ['non-array meta', [{ columns: [], rows: [], meta: {} }]],
   ['non-array totals', [{ columns: [], rows: [], totals: {} }]],
   ['null column', [{ columns: [null], rows: [] }]],
+  ['sparse columns', [{ columns: sparseArray(2, { header: 'قيمة', key: 'value' }), rows: [] }]],
+  ['column without header', [{ columns: [{ key: 'value' }], rows: [] }]],
+  ['column with empty header', [{ columns: [{ header: '', key: 'value' }], rows: [] }]],
+  ['column with whitespace header', [{ columns: [{ header: '   ', key: 'value' }], rows: [] }]],
+  ['column with non-string header', [{ columns: [{ header: 7, key: 'value' }], rows: [] }]],
   ['column without key', [{ columns: [{ header: 'قيمة' }], rows: [] }]],
+  ['column with empty key', [{ columns: [{ header: 'قيمة', key: '' }], rows: [] }]],
+  ['column with whitespace key', [{ columns: [{ header: 'قيمة', key: '   ' }], rows: [] }]],
+  ['column with non-string key', [{ columns: [{ header: 'قيمة', key: 7 }], rows: [] }]],
   ['primitive row', [{ columns: [], rows: [7] }]],
+  ['sparse rows', [{ columns: [], rows: sparseArray(1) }]],
   ['malformed meta pair', [{ columns: [], rows: [], meta: [['الفترة']] }]],
+  ['sparse meta pair', [{ columns: [], rows: [], meta: [sparseArray(2)] }]],
+  ['sparse meta', [{ columns: [], rows: [], meta: sparseArray(1) }]],
   ['null total', [{ columns: [], rows: [], totals: [null] }]],
+  ['total without key', [{ columns: [], rows: [], totals: [{ value: 1 }] }]],
+  ['total with whitespace key', [{ columns: [], rows: [], totals: [{ key: '   ', value: 1 }] }]],
+  ['sparse totals', [{ columns: [], rows: [], totals: sparseArray(1) }]],
   ['valid sheet followed by malformed sheet', [{ columns: [], rows: [] }, null]]
 ];
 
 for (const [label, sheets] of malformedCases) {
   await test(`malformed sheets fail in Arabic: ${label}`, async () => {
     const file = path.join(OUT, `malformed-${malformedCases.findIndex((entry) => entry[0] === label)}.xlsx`);
-    await assert.rejects(
+    await withoutWorkbookCreation(() => assert.rejects(
       () => writeWorkbook({ filePath: file, sheets }),
       (error) => ARABIC.test(String(error && error.message))
-    );
+    ));
     assert.equal(fs.existsSync(file), false);
   });
 }
 
-await test('Excel row overflow fails in Arabic without replacing the target', async () => {
+await test('later-sheet Excel row overflow fails in Arabic without replacing the target', async () => {
   const file = path.join(OUT, 'row-overflow.xlsx');
   fs.writeFileSync(file, 'existing workbook sentinel');
-  const rows = new Array(1048576);
+  const rows = new Array(1048576).fill({ value: 1 });
   await assert.rejects(
     () => writeWorkbook({
       filePath: file,
-      sheets: [{ columns: [{ header: 'قيمة', key: 'value', num: true }], rows }]
+      sheets: [
+        { columns: [{ header: 'قيمة', key: 'value', num: true }], rows: [{ value: 1 }] },
+        { columns: [{ header: 'قيمة', key: 'value', num: true }], rows }
+      ]
     }),
     (error) => ARABIC.test(String(error && error.message)) && String(error.message).includes('1048576')
   );
