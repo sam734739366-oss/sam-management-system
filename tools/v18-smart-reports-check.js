@@ -1488,6 +1488,56 @@ async function run() {
       eq('plan actions are deterministic across runs', repeated && repeated.actions, p30.actions);
     }
 
+    const mixedHistory30 = planReport('mixed long and short 30-day histories execute', {
+      ...planFilter, itemIds: [planConstant.id, planBoundary.id]
+    });
+    if (mixedHistory30) {
+      eq('30-day sufficiency and backtest eligibility use each item own first sale', {
+        rows: mixedHistory30.rows.map((row) => ({
+          itemId: row.itemId, historyDays: row.historyDays, forecast: row.forecast,
+          dataSufficient: row.dataSufficient, wape: row.wape,
+          backtestSufficient: row.backtestSufficient, confidence: row.confidence
+        })),
+        totals: {
+          historyDays: mixedHistory30.totals.historyDays,
+          dataSufficient: mixedHistory30.totals.dataSufficient,
+          backtestSufficient: mixedHistory30.totals.backtestSufficient
+        }
+      }, {
+        rows: [
+          { itemId: planConstant.id, historyDays: 120, forecast: 300, dataSufficient: true, wape: 0, backtestSufficient: true, confidence: 'high' },
+          { itemId: planBoundary.id, historyDays: 31, forecast: 0, dataSufficient: true, wape: null, backtestSufficient: false, confidence: 'unmeasured' }
+        ],
+        totals: { historyDays: 120, dataSufficient: true, backtestSufficient: false }
+      });
+    }
+    const mixedHistory90 = planReport('mixed long and short 90-day histories execute', {
+      ...planFilter, horizonDays: 90, itemIds: [planConstant.id, planBoundary.id]
+    });
+    if (mixedHistory90) {
+      eq('90-day history sufficiency never borrows another item longer history', {
+        rows: mixedHistory90.rows.map((row) => ({
+          itemId: row.itemId, historyDays: row.historyDays, forecast: row.forecast,
+          dataSufficient: row.dataSufficient, backtestSufficient: row.backtestSufficient
+        })),
+        dataSufficient: mixedHistory90.totals.dataSufficient,
+        backtestSufficient: mixedHistory90.totals.backtestSufficient
+      }, {
+        rows: [
+          { itemId: planConstant.id, historyDays: 120, forecast: 900, dataSufficient: true, backtestSufficient: false },
+          { itemId: planBoundary.id, historyDays: 31, forecast: null, dataSufficient: false, backtestSufficient: false }
+        ],
+        dataSufficient: false,
+        backtestSufficient: false
+      });
+    }
+
+    if (mixedHistory30 && mixedHistory90) {
+      check('mixed-item history quality distinguishes sufficient and insufficient rows',
+        mixedHistory30.quality.some((entry) => entry.code === 'plan_backtest_insufficient' && entry.text.includes('بعض الأصناف'))
+        && mixedHistory90.quality.some((entry) => entry.code === 'plan_history_insufficient' && entry.text.includes('بعض الأصناف')));
+    }
+
     const p90 = planReport('90-day sufficient plan executes', { ...planFilter, horizonDays: 90 });
     if (p90) {
       eq('90-day forecast uses all last 90 calendar days', {
@@ -1544,6 +1594,49 @@ async function run() {
           backtestSufficient: true, confidence: fixture.confidence
         });
       }
+    }
+
+    const mixedUnitAccuracy = planReport('mixed-unit WAPE roll-up executes', {
+      ...planFilter, itemIds: [planHigh.id, planBag.id]
+    });
+    if (mixedUnitAccuracy) {
+      eq('mixed-unit WAPE keeps rows unit-safe and refuses a pooled page value', {
+        rows: mixedUnitAccuracy.rows.map((row) => ({
+          itemId: row.itemId, unit: row.unit, wape: row.wape, confidence: row.confidence
+        })),
+        totals: {
+          wape: mixedUnitAccuracy.totals.wape,
+          confidence: mixedUnitAccuracy.totals.confidence,
+          wapeByUnit: mixedUnitAccuracy.totals.wapeByUnit
+        }
+      }, {
+        rows: [
+          { itemId: planHigh.id, unit: 'علبة', wape: 0.2, confidence: 'high' },
+          { itemId: planBag.id, unit: 'كيس', wape: 0, confidence: 'high' }
+        ],
+        totals: {
+          wape: null,
+          confidence: 'unmeasured',
+          wapeByUnit: [{ unit: 'علبة', wape: 0.2 }, { unit: 'كيس', wape: 0 }]
+        }
+      });
+      check('mixed-unit WAPE emits an Arabic quality warning',
+        mixedUnitAccuracy.quality.some((entry) => entry.level === 'warn'
+          && entry.code === 'plan_wape_mixed_units' && entry.text.includes('وحدات') && entry.text.includes('WAPE')));
+    }
+
+    const mixedConfidenceActions = planReport('mixed-item availability actions execute', {
+      ...planFilter, itemIds: [planHigh.id, planMedium.id]
+    });
+    if (mixedConfidenceActions) {
+      const selected = mixedConfidenceActions.rows.find((row) => row.itemId === planHigh.id);
+      const availability = mixedConfidenceActions.actions.find((action) => action.type === 'protect_availability');
+      eq('availability action uses the selected forecast row confidence, not page confidence', {
+        selected: selected && selected.confidence,
+        page: mixedConfidenceActions.totals.confidence,
+        action: availability && availability.confidence,
+        selectedItem: !!availability && availability.title.includes(planHigh.name)
+      }, { selected: 'high', page: 'medium', action: 'high', selectedItem: true });
     }
 
     const pReturn = planReport('daily net return plan executes', { ...planFilter, itemIds: [planReturn.id] });

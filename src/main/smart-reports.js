@@ -951,6 +951,7 @@ function emptySalesProduct(line) {
     returnQty: 0,
     netQty: 0,
     invoices: new Set(),
+    firstPurchase: null,
     lastPurchase: null
   };
 }
@@ -1011,6 +1012,7 @@ function aggregateSales(filters) {
       }
       if (document.kind === 'sale') {
         product.grossQty += pieces;
+        if (!product.firstPurchase || document.doc_date < product.firstPurchase) product.firstPurchase = document.doc_date;
         if (!product.lastPurchase || document.doc_date > product.lastPurchase) product.lastPurchase = document.doc_date;
       } else product.returnQty += pieces;
       product.netQty = product.grossQty - product.returnQty;
@@ -1529,7 +1531,7 @@ function planActions(aggregation, rows, dateTo, horizonDays, dataSufficient, con
       actions.push(planAction(
         'protect_availability', `راجع توفر ${row.itemName}`,
         `هذا أعلى توقع في وحدة ${unit}: ${planQuantityText(row.forecast)} خلال ${horizonDays} يوماً. راجع المخزون والتوريد يدوياً؛ لا يُنشأ أمر شراء أو إنتاج تلقائي.`,
-        horizonDays, 'forecast', planExpectedRange(row), confidence
+        horizonDays, 'forecast', planExpectedRange(row), row.confidence
       ));
     }
   }
@@ -1570,17 +1572,11 @@ function runPlansReport(payload) {
   const dateTo = calendarDate(payload.dateTo, 'تاريخ نهاية التقرير') || localToday();
   const salesScope = salesFilters({ ...payload, dateFrom: '0001-01-01', dateTo });
   const aggregation = aggregateSales(salesScope);
-  let historyFrom = null;
-  for (const document of aggregation.documents.values()) {
-    if (!historyFrom || document.doc_date < historyFrom) historyFrom = document.doc_date;
-  }
-  const historyDays = historyFrom ? planDaysBetween(historyFrom, dateTo) + 1 : 0;
-  const dataSufficient = historyDays >= horizonDays;
-  const backtestSufficient = historyDays >= horizonDays * 4;
-
   const calculations = [...aggregation.products.values()].map((product) => {
     const productKey = JSON.stringify([product.itemId, product.unit]);
     const daily = aggregation.dailyByProduct.get(productKey) || new Map();
+    const historyDays = product.firstPurchase ? planDaysBetween(product.firstPurchase, dateTo) + 1 : 0;
+    const dataSufficient = historyDays >= horizonDays;
     const recentTotal = dataSufficient ? planSumRange(daily, planRange(dateTo, 0, horizonDays)) : null;
     const meanDaily = recentTotal === null ? null : recentTotal / horizonDays;
     const forecast = meanDaily === null ? null : meanDaily * horizonDays;
@@ -1605,9 +1601,27 @@ function runPlansReport(payload) {
     || (right.row.forecast ?? -Infinity) - (left.row.forecast ?? -Infinity)
     || planTextCompare(left.row.itemName, right.row.itemName) || left.row.itemId - right.row.itemId);
   const rows = calculations.map((entry) => entry.row);
-  const totalAbsErrors = calculations.reduce((sum, entry) => sum + entry.absErrors, 0);
-  const totalActual = calculations.reduce((sum, entry) => sum + entry.actual, 0);
-  const wape = backtestSufficient && totalActual > 0 ? totalAbsErrors / totalActual : null;
+  const historyDays = rows.reduce((maximum, row) => Math.max(maximum, row.historyDays), 0);
+  const dataSufficient = rows.length > 0 && rows.every((row) => row.dataSufficient);
+  const backtestSufficient = rows.length > 0 && rows.every((row) => row.backtestSufficient);
+  const insufficientHistoryRows = rows.filter((row) => !row.dataSufficient).length;
+  const insufficientBacktestRows = rows.filter((row) => !row.backtestSufficient).length;
+  const wapeByUnitCalculation = new Map();
+  for (const entry of calculations) {
+    let total = wapeByUnitCalculation.get(entry.row.unit);
+    if (!total) {
+      total = { unit: entry.row.unit, absErrors: 0, actual: 0, eligible: false };
+      wapeByUnitCalculation.set(entry.row.unit, total);
+    }
+    total.absErrors += entry.absErrors;
+    total.actual += entry.actual;
+    total.eligible = total.eligible || entry.row.backtestSufficient;
+  }
+  const wapeUnmeasurableUnits = [...wapeByUnitCalculation.values()]
+    .filter((total) => total.eligible && total.actual <= 0).map((total) => total.unit).sort(planTextCompare);
+  const wapeByUnit = [...wapeByUnitCalculation.values()].sort((left, right) => planTextCompare(left.unit, right.unit))
+    .map((total) => ({ unit: total.unit, wape: total.eligible && total.actual > 0 ? total.absErrors / total.actual : null }));
+  const wape = wapeByUnit.length === 1 ? wapeByUnit[0].wape : null;
   const confidence = planConfidence(wape);
 
   const unitTotals = new Map();
@@ -1631,20 +1645,27 @@ function runPlansReport(payload) {
     factor: scenario.factor,
     byUnit: forecastByUnit.map((total) => ({ unit: total.unit, quantity: total[scenario.field] }))
   }));
-  const actions = planActions(aggregation, rows, dateTo, horizonDays, dataSufficient, confidence);
+  const actions = planActions(aggregation, rows, dateTo, horizonDays, rows.some((row) => row.dataSufficient), confidence);
 
   const quality = [
     dataSufficient
       ? { level: 'ok', code: 'plan_history_sufficient', text: `التاريخ المتاح ${historyDays} يوماً يكفي لخطة ${horizonDays} يوماً.` }
-      : { level: 'warn', code: 'plan_history_insufficient', text: `لا يوجد تاريخ كافٍ للخطة ${horizonDays} يوماً؛ المتاح ${historyDays} يوماً والتوقع العددي غير متاح.` },
+      : insufficientHistoryRows < rows.length
+        ? { level: 'warn', code: 'plan_history_insufficient', text: `بعض الأصناف (${insufficientHistoryRows}) لا يتوفر لها تاريخ كافٍ للخطة ${horizonDays} يوماً؛ كفاية التاريخ محسوبة لكل صنف ووحدة على حدة.` }
+        : { level: 'warn', code: 'plan_history_insufficient', text: `لا يوجد تاريخ كافٍ للخطة ${horizonDays} يوماً؛ المتاح ${historyDays} يوماً والتوقع العددي غير متاح.` },
     backtestSufficient
       ? { level: 'ok', code: 'plan_backtest_sufficient', text: `يتوفر تاريخ ${historyDays} يوماً لثلاثة اختبارات غير متداخلة بعد ${horizonDays * 4} يوماً.` }
-      : { level: 'warn', code: 'plan_backtest_insufficient', text: `اختبار WAPE يحتاج ${horizonDays * 4} يوماً؛ المتاح ${historyDays} يوماً، لذلك الثقة غير مقاسة.` },
+      : insufficientBacktestRows < rows.length
+        ? { level: 'warn', code: 'plan_backtest_insufficient', text: `بعض الأصناف (${insufficientBacktestRows}) لا يتوفر لها ${horizonDays * 4} يوماً لاختبار WAPE؛ لم تُحسب لها WAPE وثقتها غير مقاسة.` }
+        : { level: 'warn', code: 'plan_backtest_insufficient', text: `اختبار WAPE يحتاج ${horizonDays * 4} يوماً؛ المتاح ${historyDays} يوماً، لذلك الثقة غير مقاسة.` },
     ...salesQuality(aggregation)
   ];
   if (!rows.length) quality.push({ level: 'warn', code: 'plan_no_sales', text: 'لا توجد مبيعات مملوكة للمصنع ضمن الفلاتر المحددة.' });
-  if (backtestSufficient && totalActual <= 0) {
-    quality.push({ level: 'warn', code: 'plan_wape_unmeasurable', text: 'مجموع الكميات الفعلية في اختبارات التوقع غير موجب؛ WAPE غير متاح ولا يُعرض صفراً بديلاً.' });
+  if (wapeByUnit.length > 1) {
+    quality.push({ level: 'warn', code: 'plan_wape_mixed_units', text: 'توجد وحدات متعددة؛ لا يُجمع WAPE بين وحدات غير متوافقة، ويُعرض WAPE لكل وحدة على حدة.' });
+  }
+  if (wapeUnmeasurableUnits.length) {
+    quality.push({ level: 'warn', code: 'plan_wape_unmeasurable', text: `مجموع الكميات الفعلية في اختبارات التوقع غير موجب للوحدات: ${wapeUnmeasurableUnits.join('، ')}؛ WAPE غير متاح ولا يُعرض صفراً بديلاً.` });
   }
 
   const confidenceLabels = { high: 'مرتفع', medium: 'متوسط', low: 'منخفض', unmeasured: 'غير مقاس' };
@@ -1681,17 +1702,17 @@ function runPlansReport(payload) {
     rows,
     totals: {
       horizonDays, dataSufficient, historyDays, wape, backtestSufficient, confidence,
-      forecastByUnit, actions
+      forecastByUnit, wapeByUnit, actions
     },
     charts,
     quality,
     provenance: {
       rules: [
         'المبيعات المملوكة للمصنع فقط ناقص مرتجعات المبيعات؛ تُستبعد دفعات العملاء والحركات المملوكة للعملاء.',
-        'التاريخ تقويمي من أول مستند مبيعات حتى تاريخ النهاية، وأيام عدم البيع تدخل بصفر.',
+        'التاريخ تقويمي محسوب لكل صنف ووحدة من أول بيع له حتى تاريخ النهاية، وأيام عدم البيع تدخل بصفر.',
         'التوقع هو متوسط صافي الكمية اليومية في آخر H يوماً مضروباً في H، لكل صنف ووحدة.',
-        'عند توفر 4H يوماً تُستخدم ثلاثة اختبارات H غير متداخلة، ويتوقع كل اختبار من متوسط H السابق.',
-        'WAPE مجموع القيم المطلقة للأخطاء مقسوماً على مجموع الكميات الفعلية؛ مرتفع حتى 20%، متوسط حتى 35%، ومنخفض بعدها.',
+        'عند توفر 4H يوماً للصنف تُستخدم ثلاثة اختبارات H غير متداخلة، ويتوقع كل اختبار من متوسط H السابق.',
+        'WAPE مجموع القيم المطلقة للأخطاء مقسوماً على مجموع الكميات الفعلية داخل الوحدة نفسها؛ لا يُجمع بين وحدات مختلفة، ومرتفع حتى 20%، متوسط حتى 35%، ومنخفض بعدها.',
         'السيناريوهات 0.9/1.0/1.1 من التوقع، والنطاق من المحافظ إلى المتفائل وليس وعداً بالنتيجة.',
         'الإجراءات اقتراحات قابلة للتفسير فقط؛ لا أوامر شراء أو إنتاج تلقائية ولا نسبة نجاح مضمونة.'
       ],
