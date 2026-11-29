@@ -405,16 +405,22 @@ async function writeSheet(wb, spec) {
       const cell = row.getCell(i + 1);
       const hit = totals.find((t) => t && t.key === col.key);
       if (hit) {
-        const n = toNumber(hit.value);
-        if (n.kind === 'number') {
-          cell.value = n.value;
-          cell.numFmt = numFmtFor(col);
-        } else if (n.kind === 'text') {
-          cell.value = n.value;
+        if (col.num) {
+          const n = toNumber(hit.value);
+          if (n.kind === 'number') {
+            cell.value = n.value;
+            cell.numFmt = numFmtFor(col);
+          } else if (n.kind === 'text') {
+            cell.value = n.value;
+          } else {
+            cell.value = null;
+          }
+          cell.alignment = { horizontal: 'right', readingOrder: 'ltr' };
         } else {
-          cell.value = null;
+          /* text totals are report data, not numbers to extract from text */
+          cell.value = hit.value == null ? null : String(hit.value);
+          cell.alignment = { horizontal: 'right', readingOrder: 'rtl' };
         }
-        cell.alignment = { horizontal: 'right', readingOrder: 'ltr' };
       } else if (i === captionCol) {
         cell.value = caption;
         cell.alignment = { horizontal: 'right', readingOrder: 'rtl' };
