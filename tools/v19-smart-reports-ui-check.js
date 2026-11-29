@@ -33,7 +33,10 @@ const PRICE_ROLES = [
 ];
 const MUTATION_APIS = new Set([
   'saveDocument', 'saveIssue', 'saveReceipt', 'deleteDocument', 'deleteMove',
-  'addItem', 'updateItem', 'deleteItem', 'addParty', 'updateParty', 'deleteParty',
+  'deleteIssue', 'deleteReceipt', 'saveTolling', 'deleteTolling', 'deleteScrap',
+  'saveArchive', 'deleteArchive',
+  'addItem', 'updateItem', 'deleteItem', 'deleteItemImpact',
+  'addParty', 'updateParty', 'deleteParty',
   'addWarehouse', 'updateWarehouse', 'deleteWarehouse'
 ]);
 
@@ -281,6 +284,15 @@ function businessSnapshot() {
   return out;
 }
 
+function stockSnapshot() {
+  return {
+    documents: probe.prepare('SELECT COUNT(*) n FROM documents').get().n,
+    lines: probe.prepare('SELECT COUNT(*) n FROM doc_lines').get().n,
+    moves: probe.prepare('SELECT COUNT(*) n FROM stock_moves').get().n,
+    pieces: probe.prepare('SELECT COALESCE(SUM(piece_delta),0) n FROM stock_moves').get().n
+  };
+}
+
 async function run() {
   db = require(path.join(ROOT, 'src', 'main', 'db.js'));
   const info = db.init(DATA);
@@ -290,7 +302,7 @@ async function run() {
   const session = require(path.join(ROOT, 'src', 'main', 'session.js'));
   session.ensureSeed();
   db.addWarehouse({ code: 'W1', name: 'المخزن الرئيسي', location: 'صنعاء' });
-  db.addWarehouse({ code: 'W2', name: 'المخزن الفرعي', location: 'عدن' });
+  const W2 = db.addWarehouse({ code: 'W2', name: 'المخزن الفرعي', location: 'عدن' }).id;
   const W1 = db.getMainWarehouse().id;
   const rawNew = db.addItem({ code: 'RAW-NEW', name: 'خام جديد', base_unit: 'أمبول', category: 'خام' });
   const rawReworked = db.addItem({ code: 'RAW-REWORK', name: 'خام محرز', base_unit: 'أمبول', category: 'خام' });
@@ -337,7 +349,6 @@ async function run() {
   require(path.join(ROOT, 'src', 'main', 'ipc'))(() => win);
   ipcMain.handle('update:state', () => ({ ok: true, data: { status: 'idle', percent: 0 } }));
 
-  const rendererErrors = [];
   win = new BrowserWindow({
     width: 1440, height: 900, show: false,
     webPreferences: {
@@ -396,11 +407,16 @@ async function run() {
     return true;
   })()`;
   const clickModalSave = () => js(clickModalSaveCode());
-  const selectAndRun = (page) => js(`(async () => {
-    document.querySelector('#srTabs [data-sr-tab="${page}"]').click();
-    const outcome = await SamSmartReports.run();
-    return { ok: outcome.ok, page: SamSmartReports.state.result && SamSmartReports.state.result.page };
-  })()`);
+  const selectAndRun = async (page) => {
+    const before = stockSnapshot();
+    const outcome = await js(`(async () => {
+      document.querySelector('#srTabs [data-sr-tab="${page}"]').click();
+      const outcome = await SamSmartReports.run();
+      return { ok: outcome.ok, page: SamSmartReports.state.result && SamSmartReports.state.result.page };
+    })()`);
+    eq(`${page} UI run preserves document/line/move counts and piece sum`, stockSnapshot(), before);
+    return outcome;
+  };
 
   await win.loadFile(path.join(RENDERER, 'login.html'));
   await waitFor(() => js(`!!window.sam && !!window.sam.auth`), 'preload bridge');
@@ -424,16 +440,37 @@ async function run() {
     window.__smartRunPayloads = [];
     window.__smartFixtures = ${JSON.stringify(RESULT_FIXTURES)};
     window.__smartFailRun = false;
-    const original = SamDB.call.bind(SamDB);
+    window.__smartUseRealReports = false;
+    window.__smartFilterProbe = null;
+    window.__smartClosedProbe = false;
+    window.__smartRealCall = SamDB.call.bind(SamDB);
+    const original = window.__smartRealCall;
     SamDB.call = async (name, ...args) => {
       window.__smartCalls.push(name);
       window.__smartPayloads.push({ name, args });
       if (name === 'smartReportRun') {
         window.__smartRunPayloads.push({ name, args });
         if (window.__smartFailRun) throw new Error('خطأ fixture متعمد');
+        if (window.__smartUseRealReports) return original(name, ...args);
         const fixture = window.__smartFixtures[args[0] && args[0].page];
         if (!fixture) throw new Error('fixture غير موجود للصفحة المطلوبة');
-        return JSON.parse(JSON.stringify(fixture));
+        const result = JSON.parse(JSON.stringify(fixture));
+        const filters = args[0] || {};
+        result.filters = { ...result.filters, ...filters };
+        if (window.__smartClosedProbe && result.page === 'production') {
+          const combined = result.rows.find(row => row.condition === 'combined');
+          if (combined) combined.status = filters.closed === false ? 'wip' : 'shortage';
+          result.totals.closed = filters.closed !== false;
+        }
+        if (window.__smartFilterProbe) {
+          const key = window.__smartFilterProbe;
+          const raw = filters[key];
+          const value = key === 'defectAllocation' ? JSON.stringify(raw || {})
+            : Array.isArray(raw) ? raw.join(',') : String(raw);
+          result.subtitle = 'نتيجة الفلتر: ' + value;
+          result.summary = [{ key: 'filter_probe', label: 'قيمة الفلتر', value, unit: '', tone: 'info' }];
+        }
+        return result;
       }
       return original(name, ...args);
     };
@@ -1057,6 +1094,9 @@ async function run() {
   check('ready-made renders sales/cost/profit and preserves missing money as em dashes',
     readyView.text.includes('جاهز أ') && readyView.text.includes('الإيراد التقديري')
       && readyView.cost === '—' && readyView.profit === '—' && readyView.revenue === '—', readyView);
+  check('ready-made tab excludes production reconciliation labels and totals',
+    !readyView.text.includes('الخام المصروف') && !readyView.text.includes('الكمية المفسّرة')
+      && !readyView.text.includes('21,600') && !readyView.text.includes('20,700'), readyView.text);
   check('ready-made quantities render as accessible inline SVG bars', readyView.svg >= 1);
   eq('snake_case ready-made money KPIs all use the money icon',
     readyView.moneyIcons, ['#i-money', '#i-money', '#i-money']);
@@ -1103,6 +1143,242 @@ async function run() {
     { type: plansView.exportTotals.actionType, data: plansView.exportTotals.dataSufficient, backtest: plansView.exportTotals.backtestSufficient },
     { type: 'string', data: 'نعم', backtest: 'نعم' });
 
+  const probeText = (value) => Array.isArray(value) ? value.join(',')
+    : value && typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const runFilterProbe = async (key) => {
+    const before = stockSnapshot();
+    const outcome = await js(`(async () => {
+      window.__smartFilterProbe = ${JSON.stringify(key)};
+      const outcome = await SamSmartReports.run();
+      const output = document.getElementById('srOutput');
+      return {
+        ok: outcome.ok === true,
+        sent: outcome.filters && outcome.filters[${JSON.stringify(key)}],
+        shown: output.querySelector('[data-sr-key="filter_probe"] .sr-kpi-value')?.textContent.trim() || '',
+        rows: SamSmartReports.state.result ? SamSmartReports.state.result.rows.length : -1
+      };
+    })()`);
+    eq(`${key} filter run preserves document/line/move counts and piece sum`, stockSnapshot(), before);
+    return outcome;
+  };
+  const verifyFilterProbe = async (name, page, key, setBaseline, setChanged, reset) => {
+    await js(`document.querySelector('#srTabs [data-sr-tab="${page}"]').click()`);
+    await setBaseline();
+    const before = await runFilterProbe(key);
+    await setChanged();
+    const after = await runFilterProbe(key);
+    check(`${name} changes the executed filter and rendered result`,
+      before.ok && after.ok && JSON.stringify(before.sent) !== JSON.stringify(after.sent)
+      && after.shown === probeText(after.sent) && after.shown !== before.shown,
+      { before, after });
+    if (reset) {
+      await reset();
+      const restored = await runFilterProbe(key);
+      check(`${name} restores the baseline result when reset`,
+        restored.ok && JSON.stringify(restored.sent) === JSON.stringify(before.sent)
+        && restored.shown === before.shown, { before, restored });
+    }
+  };
+  const setDates = (from, to) => js(`(() => {
+    const fromInput = document.getElementById('srFrom');
+    const toInput = document.getElementById('srTo');
+    fromInput.value = ${JSON.stringify(from)}; fromInput.dispatchEvent(new Event('change', { bubbles: true }));
+    toInput.value = ${JSON.stringify(to)}; toInput.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  const setClosed = (closed) => js(`document.querySelector('#srClosed [data-closed="${closed}"]').click()`);
+  const setCheckbox = (id, checked) => js(`(() => {
+    const input = document.getElementById(${JSON.stringify(id)});
+    input.checked = ${checked ? 'true' : 'false'};
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  const setAllocation = (value) => js(`(() => {
+    const input = document.getElementById('srAllocPreNew');
+    input.value = ${JSON.stringify(value)}; input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+
+  await verifyFilterProbe('profile selector', 'production', 'profileId',
+    async () => {
+      await pickCombo('#srProfileSelect', 'قالب كبير للاختبار');
+      await waitFor(() => js(`SamSmartReports.state.profileId === ${seededProfile.id}`), 'baseline profile');
+    },
+    async () => {
+      await pickCombo('#srProfileSelect', 'قالب الاختبار الجديد');
+      await waitFor(() => js(`SamSmartReports.state.profileId === ${newProfileId}`), 'changed profile');
+    },
+    async () => {
+      await pickCombo('#srProfileSelect', 'قالب كبير للاختبار');
+      await waitFor(() => js(`SamSmartReports.state.profileId === ${seededProfile.id}`), 'reset profile');
+    });
+  await verifyFilterProbe('from-date input', 'production', 'dateFrom',
+    () => setDates('2026-11-01', '2026-11-15'),
+    () => setDates('2026-11-02', '2026-11-15'),
+    () => setDates('2026-11-01', '2026-11-15'));
+  await verifyFilterProbe('to-date input', 'production', 'dateTo',
+    () => setDates('2026-11-01', '2026-11-15'),
+    () => setDates('2026-11-01', '2026-11-16'),
+    () => setDates('2026-11-01', '2026-11-15'));
+  await verifyFilterProbe('closed/WIP selector', 'production', 'closed',
+    () => setClosed(true), () => setClosed(false), () => setClosed(true));
+  await verifyFilterProbe('warehouse multi-select', 'production', 'warehouseIds',
+    async () => {
+      await pickCombo('#srWarehouses', 'الكل');
+      await waitFor(() => js(`SamSmartReports.state.warehouseIds.length === 0`), 'baseline warehouses');
+    },
+    async () => {
+      await pickCombo('#srWarehouses', 'الكل');
+      await waitFor(() => js(`SamSmartReports.state.warehouseIds.length === 0`), 'cleared baseline warehouse');
+      await pickCombo('#srWarehouses', 'المخزن الفرعي');
+      await waitFor(() => js(`SamSmartReports.state.warehouseIds.length === 1
+        && SamSmartReports.state.warehouseIds[0] === ${W2}`), 'changed warehouse');
+    },
+    async () => {
+      await pickCombo('#srWarehouses', 'الكل');
+      await waitFor(() => js(`SamSmartReports.state.warehouseIds.length === 0`), 'cleared warehouses');
+    });
+  await verifyFilterProbe('current-price fallback', 'production', 'allowCurrentPriceFallback',
+    () => setCheckbox('srCurrentPrice', false), () => setCheckbox('srCurrentPrice', true),
+    () => setCheckbox('srCurrentPrice', false));
+  await verifyFilterProbe('manual defect allocation', 'production', 'defectAllocation',
+    () => setAllocation(''), () => setAllocation('7'), () => setAllocation(''));
+  await verifyFilterProbe('customer multi-select', 'customers', 'partyIds',
+    async () => {
+      await pickCombo('#srParties', 'الكل');
+      await waitFor(() => js(`SamSmartReports.state.partyIds.length === 0`), 'baseline customers');
+    },
+    async () => {
+      await pickCombo('#srParties', 'عميل الاختبار');
+      await waitFor(() => js(`SamSmartReports.state.partyIds.length === 1`), 'changed customer');
+    },
+    async () => {
+      await pickCombo('#srParties', 'الكل');
+      await waitFor(() => js(`SamSmartReports.state.partyIds.length === 0`), 'cleared customers');
+    });
+  await verifyFilterProbe('item multi-select', 'customers', 'itemIds',
+    async () => {
+      await pickCombo('#srItems', 'الكل');
+      await waitFor(() => js(`SamSmartReports.state.itemIds.length === 0`), 'baseline items');
+    },
+    async () => {
+      await pickCombo('#srItems', 'خام جديد');
+      await waitFor(() => js(`SamSmartReports.state.itemIds.length === 1`), 'changed item');
+    },
+    async () => {
+      await pickCombo('#srItems', 'الكل');
+      await waitFor(() => js(`SamSmartReports.state.itemIds.length === 0`), 'cleared items');
+    });
+  await verifyFilterProbe('plan horizon selector', 'plans', 'horizonDays',
+    () => js(`document.querySelector('#srHorizons [data-horizon="30"]').click()`),
+    () => js(`document.querySelector('#srHorizons [data-horizon="90"]').click()`),
+    () => js(`document.querySelector('#srHorizons [data-horizon="30"]').click()`));
+  await verifyFilterProbe('period shortcut', 'production', 'dateFrom',
+    () => setDates('2026-11-01', '2026-11-15'),
+    () => js(`document.querySelector('#srPeriods [data-period="d30"]').click()`),
+    () => setDates('2026-11-01', '2026-11-15'));
+  await verifyFilterProbe('ready-made item multi-select', 'ready', 'itemIds',
+    async () => {
+      await pickCombo('#srItems', 'الكل');
+      await waitFor(() => js(`SamSmartReports.state.itemIds.length === 0`), 'baseline ready items');
+    },
+    async () => {
+      await pickCombo('#srItems', 'منتج جاهز');
+      await waitFor(() => js(`SamSmartReports.state.itemIds.length === 1`), 'changed ready item');
+    },
+    async () => {
+      await pickCombo('#srItems', 'الكل');
+      await waitFor(() => js(`SamSmartReports.state.itemIds.length === 0`), 'cleared ready items');
+    });
+  await js(`window.__smartFilterProbe = null`);
+
+  await js(`(() => {
+    window.__smartUseRealReports = true;
+    document.querySelector('#srTabs [data-sr-tab="customers"]').click();
+    const from = document.getElementById('srFrom');
+    const to = document.getElementById('srTo');
+    from.value = '2020-01-01'; from.dispatchEvent(new Event('change', { bubbles: true }));
+    to.value = '2020-01-02'; to.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  const realEmptyBefore = stockSnapshot();
+  const realEmpty = await js(`(async () => {
+    const outcome = await SamSmartReports.run();
+    const output = document.getElementById('srOutput');
+    return {
+      ok: outcome.ok === true,
+      rows: SamSmartReports.state.result && SamSmartReports.state.result.rows.length,
+      emptyRows: output.querySelectorAll('.sr-table-empty').length,
+      text: output.textContent.replace(/\\s+/g, ' ').trim()
+    };
+  })()`);
+  check('a real no-match date filter renders a genuine empty state',
+    realEmpty.ok && realEmpty.rows === 0 && realEmpty.emptyRows > 0
+      && realEmpty.text.includes('لا توجد بيانات'), realEmpty);
+  eq('real empty-state run preserves document/line/move counts and piece sum', stockSnapshot(), realEmptyBefore);
+  await js(`(() => {
+    window.__smartUseRealReports = false;
+    const from = document.getElementById('srFrom');
+    const to = document.getElementById('srTo');
+    from.value = '2026-11-01'; from.dispatchEvent(new Event('change', { bubbles: true }));
+    to.value = '2026-11-15'; to.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+
+  await js(`window.__smartClosedProbe = true`);
+  await setClosed(true);
+  await selectAndRun('production');
+  const closedStatus = await js(`(() => {
+    const row = [...document.querySelectorAll('[data-sr-production-condition]')]
+      .find(node => node.dataset.srProductionCondition === 'combined');
+    return row?.querySelector('[data-sr-field="status"]')?.textContent.trim() || '';
+  })()`);
+  await setClosed(false);
+  await selectAndRun('production');
+  const wipStatus = await js(`(() => {
+    const row = [...document.querySelectorAll('[data-sr-production-condition]')]
+      .find(node => node.dataset.srProductionCondition === 'combined');
+    return row?.querySelector('[data-sr-field="status"]')?.textContent.trim() || '';
+  })()`);
+  check('closed/WIP changes the rendered production status without labeling WIP a shortage',
+    closedStatus === 'عجز غير مفسّر' && wipStatus === 'قيد التشغيل', { closedStatus, wipStatus });
+  await js(`window.__smartClosedProbe = false`);
+  await setClosed(true);
+
+  await js(`(() => {
+    window.__productionPriceBackup = JSON.parse(JSON.stringify(window.__smartFixtures.production));
+    const fixture = window.__smartFixtures.production;
+    const combined = fixture.rows.find(row => row.condition === 'combined');
+    combined.rawCost = null; combined.productionValue = null; combined.margin = null;
+    for (const key of ['raw_cost', 'production_value', 'margin']) {
+      const summary = fixture.summary.find(item => item.key === key);
+      if (summary) summary.value = null;
+    }
+    return true;
+  })()`);
+  await selectAndRun('production');
+  const missingProductionPrices = await js(`(() => {
+    const row = [...document.querySelectorAll('[data-sr-production-condition]')]
+      .find(node => node.dataset.srProductionCondition === 'combined');
+    return ['rawCost', 'productionValue', 'margin'].map(key =>
+      row?.querySelector('[data-sr-field="' + key + '"]')?.textContent.trim() || '');
+  })()`);
+  eq('missing production prices and margin render em dashes, never fake zero', missingProductionPrices, ['—', '—', '—']);
+  await js(`(() => {
+    window.__smartFixtures.production = window.__productionPriceBackup;
+    delete window.__productionPriceBackup;
+    return true;
+  })()`);
+
+  await setCheckbox('srShowQuality', false);
+  await selectAndRun('production');
+  const hiddenQuality = await js(`document.querySelectorAll('#srOutput [data-sr-quality]').length`);
+  await setCheckbox('srShowQuality', true);
+  await selectAndRun('production');
+  const shownQuality = await js(`document.querySelectorAll('#srOutput [data-sr-quality]').length`);
+  check('the visible quality option changes the rendered report', hiddenQuality === 0 && shownQuality === 3,
+    { hiddenQuality, shownQuality });
+
   const failedRun = await js(`(async () => {
     window.__smartFailRun = true;
     const outcome = await SamSmartReports.run();
@@ -1148,6 +1424,8 @@ async function run() {
       && exportReady.sheets >= 3, exportReady);
   const reportCalls = await js(`window.__smartCalls.slice()`);
   check('report execution calls smartReportRun', reportCalls.includes('smartReportRun'), reportCalls);
+  check('all smart workspace and manager actions avoid inventory mutation APIs',
+    reportCalls.every((name) => !MUTATION_APIS.has(name)), reportCalls);
 
   win.setSize(720, 900);
   await nextFrame();

@@ -5,7 +5,8 @@
  * Uses temporary files and an isolated Electron renderer only; it never opens
  * the customer database. Plain Node launches the Electron integration child.
  *
- * Run: node tools/v20-smart-reports-export-check.js
+ * Run: env -u ELECTRON_RUN_AS_NODE npx electron tools/v20-smart-reports-export-check.js
+ * Plain Node remains supported and launches the Electron integration child.
  */
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
@@ -16,6 +17,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const ExcelJS = require('exceljs');
+const ELECTRON = require('electron');
+const IN_ELECTRON = typeof ELECTRON !== 'string';
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'sam-v20-export-'));
@@ -936,7 +939,11 @@ async function checkRealRendererIntegration() {
 }
 
 async function checkRendererElectronIntegration() {
-  const electronPath = require('electron');
+  if (IN_ELECTRON) {
+    await runElectronRendererChecks({ finish: false });
+    return;
+  }
+  const electronPath = ELECTRON;
   assert.equal(typeof electronPath, 'string', 'plain Node must resolve the Electron executable');
   const env = { ...process.env, SAM_V20_RENDERER: '1' };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -950,8 +957,8 @@ async function checkRendererElectronIntegration() {
   });
 }
 
-async function runElectronRendererChecks() {
-  const { app } = require('electron');
+async function runElectronRendererChecks({ finish = true } = {}) {
+  const { app } = ELECTRON;
   app.on('window-all-closed', (event) => event.preventDefault());
   try {
     await test('print preview stays locked after close until pending print IPC completes', checkPreviewWaitsForPendingPrintAfterClose);
@@ -964,9 +971,11 @@ async function runElectronRendererChecks() {
     console.log(`FAIL  Electron renderer integration completed without an exception`);
     console.log(error && error.stack ? error.stack : String(error));
   } finally {
-    fs.rmSync(OUT, { recursive: true, force: true });
-    console.log(`\n==== ${pass} passed, ${fail} failed ====`);
-    require('electron').app.exit(fail ? 1 : 0);
+    if (finish) {
+      fs.rmSync(OUT, { recursive: true, force: true });
+      console.log(`\n==== ${pass} passed, ${fail} failed ====`);
+      ELECTRON.app.exit(fail ? 1 : 0);
+    }
   }
 }
 
@@ -1511,6 +1520,7 @@ if (process.env.SAM_V20_RENDERER === '1') {
   }).finally(() => {
     fs.rmSync(OUT, { recursive: true, force: true });
     console.log(`\n==== ${pass} passed, ${fail} failed ====`);
-    process.exitCode = fail ? 1 : 0;
+    if (IN_ELECTRON) ELECTRON.app.exit(fail ? 1 : 0);
+    else process.exitCode = fail ? 1 : 0;
   });
 }

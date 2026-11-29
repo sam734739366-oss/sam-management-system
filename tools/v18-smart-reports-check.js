@@ -37,12 +37,26 @@ function rejects(name, fn) {
   check(name, !!message, { message });
 }
 
-function businessSnapshot() {
+function businessSnapshot(database = probe) {
   const out = {};
   for (const table of ['documents', 'doc_lines', 'stock_moves']) {
-    out[table] = probe.prepare(`SELECT * FROM ${table} ORDER BY id`).all();
+    out[table] = database.prepare(`SELECT * FROM ${table} ORDER BY id`).all();
   }
   return out;
+}
+
+function stockSnapshot(database = probe) {
+  return {
+    documents: database.prepare('SELECT COUNT(*) n FROM documents').get().n,
+    lines: database.prepare('SELECT COUNT(*) n FROM doc_lines').get().n,
+    moves: database.prepare('SELECT COUNT(*) n FROM stock_moves').get().n,
+    pieces: database.prepare('SELECT COALESCE(SUM(piece_delta),0) n FROM stock_moves').get().n
+  };
+}
+
+function itemStockSnapshot(database = probe) {
+  return database.prepare(`SELECT item_id,COALESCE(SUM(piece_delta),0) pieces
+    FROM stock_moves GROUP BY item_id ORDER BY item_id`).all();
 }
 
 async function run() {
@@ -698,6 +712,7 @@ async function run() {
     writer.prepare("UPDATE stock_moves SET piece_delta=89 WHERE doc_id=? AND doc_type='prod_receipt'").run(ledgerReceipt.id);
 
     const productionBusinessSnapshot = businessSnapshot();
+    const productionStockSnapshot = stockSnapshot();
     beforeBusinessWrites = productionBusinessSnapshot;
     const productionFilter = {
       page: 'production', profileId: p.id, dateFrom: '2026-11-01', dateTo: '2026-11-30',
@@ -1010,14 +1025,18 @@ async function run() {
     eq('all production runs leave documents untouched', businessSnapshot().documents, productionBusinessSnapshot.documents);
     eq('all production runs leave document lines untouched', businessSnapshot().doc_lines, productionBusinessSnapshot.doc_lines);
     eq('all production runs leave stock moves untouched', businessSnapshot().stock_moves, productionBusinessSnapshot.stock_moves);
+    eq('all production runs preserve document/line/move counts and piece sum', stockSnapshot(), productionStockSnapshot);
 
     /* Task 3 uses an isolated sales warehouse and literal, hand-calculated
        fixtures so production history cannot leak into customer analytics. */
     const salesReport = (name, payload) => {
+      const before = stockSnapshot();
       try { return smart.runSmartReport(payload); }
       catch (error) {
         check(name, false, { message: error && error.message ? error.message : String(error) });
         return null;
+      } finally {
+        eq(`${name} preserves document/line/move counts and piece sum`, stockSnapshot(), before);
       }
     };
     const salesWarehouse = db.addWarehouse({ code: 'W-SALES', name: 'مخزن المبيعات', location: 'صنعاء' });
@@ -1181,6 +1200,7 @@ async function run() {
     });
 
     const salesBusinessSnapshot = businessSnapshot();
+    const salesStockSnapshot = stockSnapshot();
     beforeBusinessWrites = salesBusinessSnapshot;
     const salesFilter = { page: 'customers', dateFrom: '2026-11-01', dateTo: '2026-11-30' };
     const customers = salesReport('customers page executes', salesFilter);
@@ -1363,6 +1383,7 @@ async function run() {
     eq('all customer, ranking, and ready runs leave documents untouched', businessSnapshot().documents, salesBusinessSnapshot.documents);
     eq('all customer, ranking, and ready runs leave document lines untouched', businessSnapshot().doc_lines, salesBusinessSnapshot.doc_lines);
     eq('all customer, ranking, and ready runs leave stock moves untouched', businessSnapshot().stock_moves, salesBusinessSnapshot.stock_moves);
+    eq('all customer, ranking, and ready runs preserve document/line/move counts and piece sum', stockSnapshot(), salesStockSnapshot);
 
     /* Task 4 fixtures are created only after the Task 3 assertions so their
        deliberately dense history cannot change customer/ranking baselines. */
@@ -1437,12 +1458,16 @@ async function run() {
     });
 
     const plansBusinessSnapshot = businessSnapshot();
+    const plansStockSnapshot = stockSnapshot();
     beforeBusinessWrites = plansBusinessSnapshot;
     const planReport = (name, payload) => {
+      const before = stockSnapshot();
       try { return smart.runSmartReport(payload); }
       catch (error) {
         check(name, false, { message: error && error.message ? error.message : String(error) });
         return null;
+      } finally {
+        eq(`${name} preserves document/line/move counts and piece sum`, stockSnapshot(), before);
       }
     };
     const planFilter = {
@@ -1703,6 +1728,7 @@ async function run() {
     eq('all plan runs leave documents untouched', businessSnapshot().documents, plansBusinessSnapshot.documents);
     eq('all plan runs leave document lines untouched', businessSnapshot().doc_lines, plansBusinessSnapshot.doc_lines);
     eq('all plan runs leave stock moves untouched', businessSnapshot().stock_moves, plansBusinessSnapshot.stock_moves);
+    eq('all plan runs preserve document/line/move counts and piece sum', stockSnapshot(), plansStockSnapshot);
 
     rejects('production rejects an unsupported page', () => smart.runSmartReport({ page: 'unsupported' }));
     rejects('production rejects reversed dates', () => smart.runSmartReport({
@@ -1798,6 +1824,29 @@ async function run() {
   eq('IPC configuration still leaves documents untouched', businessSnapshot(), beforeBusinessWrites);
   eq('database integrity check passes', probe.pragma('integrity_check', { simple: true }), 'ok');
   eq('foreign key check passes', probe.pragma('foreign_key_check'), []);
+
+  /* Task 8: migrate a consistent backup of the populated temporary database,
+     never the customer file. The SQLite backup API includes committed WAL data. */
+  const migrationBusiness = businessSnapshot();
+  const migrationStock = stockSnapshot();
+  const migrationItemStock = itemStockSnapshot();
+  const copyDir = path.join(DATA, 'migration-copy');
+  const copyFile = path.join(copyDir, 'sam.db');
+  fs.mkdirSync(copyDir, { recursive: true });
+  await probe.backup(copyFile);
+  try { writer.close(); } catch (error) { /* cleanup only */ }
+  writer = null;
+  try { probe.close(); } catch (error) { /* cleanup only */ }
+  probe = null;
+  db.close();
+  const copyInfo = db.init(copyDir);
+  eq('migration check opens only its temporary database copy', copyInfo.path, copyFile);
+  probe = new Database(copyFile, { readonly: true });
+  eq('migrated temporary copy passes integrity_check', probe.pragma('integrity_check', { simple: true }), 'ok');
+  eq('migrated temporary copy has no foreign-key violations', probe.pragma('foreign_key_check'), []);
+  eq('migration preserves every document, line, and stock-move row', businessSnapshot(), migrationBusiness);
+  eq('migration preserves document/line/move counts and piece sum', stockSnapshot(), migrationStock);
+  eq('migration preserves every per-item stock sum', itemStockSnapshot(), migrationItemStock);
 }
 
 run().catch((error) => {
