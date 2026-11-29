@@ -562,7 +562,10 @@
        share one physical A4 page, so the paper can be cut in half and each
        half still carries a complete permit.
        The preview shows the real paper: a white sheet on a desk, with the
-       page number and the paper size, exactly as it will be printed. */
+       page number and the paper size, exactly as it will be printed.
+       opts.onPrintResult receives the real printer IPC result. The returned
+       promise keeps its legacy false close value, but stays pending while a
+       print is in progress so callers can keep their export lock. */
     opts = opts || {};
     const pages = (Array.isArray(opts.pages) && opts.pages.length) ? opts.pages : [opts];
     const half = !!opts.half;
@@ -913,17 +916,53 @@
       zFit.addEventListener('click', () => { fitMode = true; fit(); });
 
       let pop = null;
+      let closed = false;
+      let printPromise = null;
       const close = () => {
+        if (closed) return;
+        closed = true;
         global.removeEventListener('resize', fit);
         if (pop) pop();
         ov.remove();
-        resolve(false);
+        /* Closing is still the legacy false result, but it must not release
+           an export while the printer is still using the staged document. */
+        if (!printPromise) resolve(false);
       };
-      const doPrintNow = async () => { await doPrint(built, { landscape: land, paper }); };
+      const publishPrintResult = (result) => {
+        if (typeof opts.onPrintResult !== 'function') return;
+        try { opts.onPrintResult(result); } catch (error) { console.error(error); }
+      };
+      const doPrintNow = () => {
+        if (printPromise) return printPromise;
+        bPrint.disabled = true;
+        bPdf.disabled = true;
+        printPromise = Promise.resolve()
+          .then(() => doPrint(built, { landscape: land, paper }))
+          .then((result) => {
+            publishPrintResult(result);
+            return result;
+          }, (error) => {
+            const reason = error && error.message ? error.message : String(error || '');
+            const result = {
+              ok: false,
+              error: /[؀-ۿ]/.test(reason) ? reason : `تعذّرت الطباعة: ${reason || 'خطأ غير معروف'}`
+            };
+            publishPrintResult(result);
+            return result;
+          })
+          .finally(() => {
+            printPromise = null;
+            bPrint.disabled = false;
+            bPdf.disabled = false;
+            if (closed) resolve(false);
+          });
+        return printPromise;
+      };
       pop = pushKeys({ save: null, print: doPrintNow });
       bClose.addEventListener('click', close);
       bPrint.addEventListener('click', doPrintNow);
       bPdf.addEventListener('click', async () => {
+        if (printPromise) return;
         /* the PDF is captured from the live page, so the document must be
            staged in the print host first — same path as the printer. */
         const release = stageForPrint(built);
@@ -951,9 +990,11 @@
 
   /** stage the document in the print host so print / PDF capture only the sheet.
       returns a release function that restores the page. */
+  let printStageToken = 0;
   function stageForPrint(node) {
     const host = document.getElementById('printHost');
     if (!host) return null;
+    const token = ++printStageToken;
     const clone = node.cloneNode(true);
     /* the preview scales the sheet to fit the window — that must not follow
        the document into the printed output */
@@ -962,6 +1003,11 @@
     host.appendChild(clone);
     document.body.classList.add('is-printing');
     return () => {
+      /* doPrint deliberately keeps its document staged for 400ms after the
+         IPC callback. A newer export may own the host by then; stale cleanup
+         must never remove that newer document or its printing state. */
+      if (token !== printStageToken) return;
+      printStageToken += 1;
       document.body.classList.remove('is-printing');
       host.innerHTML = '';
     };

@@ -414,6 +414,20 @@ async function checkRendererPrintSerializesPreviewAndPdf() {
   assert.deepEqual(renderer.calls.report, []);
 }
 
+async function checkRendererPrintCallbackDistinguishesMissingResult() {
+  const renderer = loadRenderer();
+  renderer.install();
+  renderer.SamUI.printPreview = async (options) => {
+    renderer.calls.preview.push(options);
+    options.onPrintResult(undefined);
+    return false;
+  };
+  const outcome = await renderer.api.print();
+  assert.equal(outcome.ok, false);
+  assert.notEqual(outcome.canceled, true, 'a print IPC without a result is a failure, not preview cancellation');
+  assert.ok(ARABIC.test(outcome.message));
+}
+
 async function checkRendererPdfAndExcelAreSerialized() {
   const renderer = loadRenderer();
   renderer.install();
@@ -569,11 +583,11 @@ async function capturePdf(win, file, landscape) {
   return pdfWords(file);
 }
 
-async function checkRealRendererIntegration() {
+async function withSmartRenderer(run, name = 'focused') {
   const { app, BrowserWindow } = require('electron');
   await app.whenReady();
   const rendererUrl = pathToFileURL(path.join(ROOT, 'src', 'renderer')).href;
-  const htmlFile = path.join(OUT, 'renderer.html');
+  const htmlFile = path.join(OUT, `${name}.html`);
   const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
     <base href="${rendererUrl}/">
     <link rel="stylesheet" href="css/theme.css"><link rel="stylesheet" href="css/app.css">
@@ -610,7 +624,143 @@ async function checkRealRendererIntegration() {
     })()`);
     await js(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'js', 'ui.js'), 'utf8'));
     await js(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'js', 'smartreports.js'), 'utf8'));
+    await run({ js, win });
+    assert.deepEqual(errors, []);
+  } finally {
+    win.destroy();
+  }
+}
 
+async function preparePendingPrint(js) {
+  const ready = await js('SamSmartReports.run()');
+  assert.equal(ready.ok, true);
+  await js(`(() => {
+    window.__printCalls = [];
+    window.__printResolvers = [];
+    window.__printRequest = null;
+    window.sam.win.print = (options) => new Promise(resolve => {
+      window.__printCalls.push(options);
+      window.__printResolvers.push(resolve);
+      window.__printRequest = options;
+    });
+    window.__finishPrint = (result) => {
+      const resolvers = window.__printResolvers.splice(0);
+      resolvers.forEach(resolve => resolve(result));
+    };
+  })()`);
+}
+
+async function checkPreviewWaitsForPendingPrintAfterClose() {
+  await withSmartRenderer(async ({ js }) => {
+    await preparePendingPrint(js);
+    const printing = js('SamSmartReports.print()');
+    await waitForRenderer(() => js("!!document.querySelector('.pv')"), 'print preview');
+    await js(`(() => {
+      const button = document.querySelector('.pv button.btn-primary');
+      button.click();
+      button.click();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true, cancelable: true }));
+    })()`);
+    await waitForRenderer(() => js('window.__printCalls.length > 0'), 'print IPC');
+    const printCalls = await js('window.__printCalls.length');
+    const printDisabled = await js("document.querySelector('.pv button.btn-primary').disabled");
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    const previewClosed = await js("!!document.querySelector('.pv')") === false;
+    const hostPrinting = await js("document.body.classList.contains('is-printing')");
+    const overlapping = await js('SamSmartReports.pdf()');
+    const pending = await Promise.race([
+      printing.then(() => 'settled'),
+      new Promise((resolve) => setTimeout(() => resolve('pending'), 100))
+    ]);
+    await js('window.__finishPrint({ ok: true })');
+    const outcome = await printing;
+    assert.equal(printCalls, 1, 'print clicks and Ctrl+P must share one in-flight job');
+    assert.equal(printDisabled, true);
+    assert.equal(previewClosed, true);
+    assert.equal(hostPrinting, true);
+    assert.equal(overlapping.code, 'busy');
+    assert.equal(pending, 'pending', 'closing the preview must not settle the export while print IPC is pending');
+    assert.equal(outcome.ok, true);
+  }, 'preview-pending-close');
+}
+
+async function checkPreviewReportsSuccessfulPrint() {
+  await withSmartRenderer(async ({ js }) => {
+    await preparePendingPrint(js);
+    const printing = js('SamSmartReports.print()');
+    await waitForRenderer(() => js("!!document.querySelector('.pv')"), 'print preview');
+    await js(`document.querySelector('.pv button.btn-primary').click()`);
+    await waitForRenderer(() => js('window.__printCalls.length === 1'), 'print IPC');
+    await js('window.__finishPrint({ ok: true })');
+    await waitForRenderer(() => js("!document.querySelector('.pv button.btn-primary').disabled"), 'print completion');
+    await js(`document.querySelector('.pv button.btn-ghost:last-child').click()`);
+    assert.deepEqual(await printing, { ok: true });
+  }, 'preview-print-success');
+}
+
+async function checkPreviewReportsRealPrintFailure() {
+  await withSmartRenderer(async ({ js }) => {
+    await preparePendingPrint(js);
+    const printing = js('SamSmartReports.print()');
+    await waitForRenderer(() => js("!!document.querySelector('.pv')"), 'print preview');
+    await js(`document.querySelector('.pv button.btn-primary').click()`);
+    await waitForRenderer(() => js('window.__printCalls.length === 1'), 'print IPC');
+    await js(`window.__finishPrint({ ok: false, error: 'رفضت الطابعة مهمة الطباعة' })`);
+    await waitForRenderer(() => js("!document.querySelector('.pv button.btn-primary').disabled"), 'print completion');
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    const outcome = await printing;
+    assert.equal(outcome.ok, false);
+    assert.notEqual(outcome.canceled, true, 'a failed print is not preview cancellation');
+    assert.ok(ARABIC.test(outcome.message));
+    assert.match(outcome.message, /رفضت الطابعة مهمة الطباعة/);
+  }, 'preview-print-failure');
+}
+
+async function checkPreviewCleanupCannotClearNewerExportHost() {
+  await withSmartRenderer(async ({ js }) => {
+    await preparePendingPrint(js);
+    await js(`(() => {
+      window.__pdfRequest = null;
+      window.sam.win.savePdf = (options) => new Promise(resolve => {
+        window.__pdfRequest = options;
+        window.__finishPdf = resolve;
+      });
+    })()`);
+    const printing = js('SamSmartReports.print()');
+    await waitForRenderer(() => js("!!document.querySelector('.pv')"), 'print preview');
+    await js(`document.querySelector('.pv button.btn-primary').click()`);
+    await waitForRenderer(() => js('window.__printCalls.length === 1'), 'print IPC');
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await js('window.__finishPrint({ ok: true })');
+    await printing;
+    const pdfing = js('SamSmartReports.pdf()');
+    await waitForRenderer(() => js('!!window.__pdfRequest'), 'new PDF staging');
+    const staged = await js(`(() => {
+      window.__pdfHostNode = document.querySelector('#printHost .pv-pages');
+      return {
+        text: document.getElementById('printHost').textContent,
+        printing: document.body.classList.contains('is-printing')
+      };
+    })()`);
+    assert.equal(staged.printing, true);
+    assert.match(staged.text, /21,600/);
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    const afterOldCleanup = await js(`(() => ({
+      sameNode: document.querySelector('#printHost .pv-pages') === window.__pdfHostNode,
+      printing: document.body.classList.contains('is-printing'),
+      sheets: document.querySelectorAll('#printHost .sheet').length
+    }))()`);
+    await js(`window.__finishPdf({ ok: true, path: ${JSON.stringify(path.join(OUT, 'preview-host-race.pdf'))} })`);
+    const pdfOutcome = await pdfing;
+    assert.equal(afterOldCleanup.sameNode, true, 'the old 400ms print cleanup must not remove the newer PDF host');
+    assert.equal(afterOldCleanup.printing, true);
+    assert.equal(afterOldCleanup.sheets, 4);
+    assert.equal(pdfOutcome.ok, true);
+  }, 'preview-host-race');
+}
+
+async function checkRealRendererIntegration() {
+  await withSmartRenderer(async ({ js, win }) => {
     const screen = await js(`(async () => {
       const outcome = await SamSmartReports.run();
       window.__frozenJson = JSON.stringify(SamSmartReports.state.exportSheets);
@@ -782,10 +932,7 @@ async function checkRealRendererIntegration() {
     assert.deepEqual(parity.reportCalls, ['smartReportRun']);
     assert.equal(parity.unchanged, true);
     assert.equal(parity.resultPage, 'production');
-    assert.deepEqual(errors, []);
-  } finally {
-    win.destroy();
-  }
+  }, 'renderer');
 }
 
 async function checkRendererElectronIntegration() {
@@ -804,7 +951,13 @@ async function checkRendererElectronIntegration() {
 }
 
 async function runElectronRendererChecks() {
+  const { app } = require('electron');
+  app.on('window-all-closed', (event) => event.preventDefault());
   try {
+    await test('print preview stays locked after close until pending print IPC completes', checkPreviewWaitsForPendingPrintAfterClose);
+    await test('print preview propagates a successful print IPC result', checkPreviewReportsSuccessfulPrint);
+    await test('print preview propagates the real Arabic print failure', checkPreviewReportsRealPrintFailure);
+    await test('stale print cleanup cannot clear a newer export host', checkPreviewCleanupCannotClearNewerExportHost);
     await test('real renderer screen/preview/PDF/Excel parity uses one frozen A4/A5 result', checkRealRendererIntegration);
   } catch (error) {
     fail += 1;
@@ -1204,6 +1357,7 @@ async function main() {
   await test('renderer Excel specs preserve flat compatibility and full multi-sheet data', checkRendererExcelSpecs);
   await test('renderer PDF uses every frozen sheet without running the report', checkRendererPdfUsesEveryFrozenSheet);
   await test('renderer preview holds the export lock and closing it is not print success', checkRendererPrintSerializesPreviewAndPdf);
+  await test('renderer print callback treats a missing IPC result as failure, not cancellation', checkRendererPrintCallbackDistinguishesMissingResult);
   await test('renderer PDF and Excel actions cannot overlap', checkRendererPdfAndExcelAreSerialized);
   await test('missing results and export failures produce Arabic errors without false success', checkRendererMissingResultAndFailures);
   await test('one A5 landscape geometry is used and an in-flight PDF keeps its snapshot', checkRendererGeometryAndSnapshotCapture);

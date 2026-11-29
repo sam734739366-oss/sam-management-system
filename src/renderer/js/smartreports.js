@@ -2248,17 +2248,24 @@
     return serializeExport('print', async (result, sheets) => {
       const geometry = exportGeometry();
       const pages = sheets.map((sheet, index) => sheetOpts(index, geometry, { result, sheets }));
+      let printResult;
+      let didPrint = false;
       await SamUI.printPreview({
         title: result.title,
         landscape: geometry.landscape,
         paper: geometry.paper,
         pages,
         signatures: [],
-        kind: 'report'
+        kind: 'report',
+        onPrintResult: (response) => { didPrint = true; printResult = response; }
       });
-      /* printPreview resolves when its overlay closes; it does not report the
-         printer IPC result. Closing must never be celebrated as print success. */
-      return exportCanceled('print');
+      /* printPreview keeps its legacy false close value and waits for any
+         in-flight printer IPC before resolving. Only that IPC result can
+         report success; closing without printing remains cancellation. */
+      if (!didPrint) return exportCanceled('print');
+      if (printResult && printResult.ok === true) return { ok: true };
+      return exportFailure('print', printResult && printResult.error
+        ? printResult.error : 'لم تُرجع عملية الطباعة نتيجة صالحة.');
     });
   }
 
