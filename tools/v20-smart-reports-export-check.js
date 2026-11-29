@@ -1,16 +1,20 @@
 'use strict';
 
 /**
- * Task 7A — focused, real-file checks for the Excel/PDF export core.
- * Uses temporary files only; it never opens the customer database.
+ * Task 7B — focused export-core, renderer-adapter, and real PDF/Excel checks.
+ * Uses temporary files and an isolated Electron renderer only; it never opens
+ * the customer database. Plain Node launches the Electron integration child.
  *
  * Run: node tools/v20-smart-reports-export-check.js
  */
 const assert = require('node:assert/strict');
+const cp = require('node:child_process');
 const fs = require('node:fs');
 const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
+const { pathToFileURL } = require('node:url');
 const ExcelJS = require('exceljs');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -121,10 +125,696 @@ function rowsBelow(worksheet, header) {
 function totalsRow(worksheet) {
   let found = null;
   worksheet.eachRow({ includeEmpty: false }, (row) => {
-    if (String(row.getCell(1).value || '') === 'الإجمالي') found = row;
+    if (String(row.getCell(1).value || '').startsWith('الإجمالي')) found = row;
   });
   assert.ok(found, 'missing totals row');
   return found;
+}
+
+/* ---------------- renderer adapter and integration checks ---------------- */
+
+const RESULT_FIXTURE = {
+  page: 'production',
+  title: 'مطابقة الإنتاج والتكاليف',
+  subtitle: 'فترة ثابتة لاختبار التصدير',
+  generatedAt: '2026-11-28T12:00:00.000Z',
+  filters: { page: 'production' },
+  summary: [
+    { key: 'issued', label: 'الخام المصروف', value: 21600, unit: 'أمبول', tone: 'info' },
+    { key: 'production_value', label: 'قيمة الإنتاج', value: 4500, unit: 'ريال يمني', tone: 'ok' },
+    { key: 'margin', label: 'هامش الإنتاج التقديري', value: null, unit: 'ريال يمني', tone: 'warn' }
+  ],
+  rows: [{
+    profileId: 7, profileName: 'قالب 1080', condition: 'combined', unit: 'أمبول',
+    issued: 21600, good: 18000, defectPre: 600, defectPost: 900, rawReturn: 1200,
+    accounted: 20700, difference: 900, status: 'shortage', attribution: 'combined',
+    yieldRate: 0.8333333, defectRate: 0.0694444, baselineMedian: 0.05, baselineP75: 0.08,
+    target: null, defectStatus: 'high', rawCost: 10800, productionValue: 4500,
+    margin: null, estimated: false
+  }],
+  totals: {
+    issued: 21600, good: 18000, accounted: 20700, difference: 900,
+    rawCost: 10800, productionValue: 4500, margin: null,
+    unitsCompatible: true, mappingsComplete: true, closed: true
+  },
+  charts: [{
+    type: 'stack', key: 'production_reconciliation', title: 'مطابقة الخام والمخرجات', total: 21600,
+    segments: [
+      { key: 'good', label: 'سليم', value: 18000, color: '#059669' },
+      { key: 'difference', label: 'فرق غير مفسّر', value: 900, color: '#7c3aed' }
+    ]
+  }],
+  quality: [{ level: 'ok', code: 'fixture_ok', text: 'بيانات الاختبار مكتملة.' }],
+  provenance: { rules: ['قاعدة اختبار'], source: 'v20 renderer fixture' }
+};
+
+const EXPORT_SHEETS_FIXTURE = [
+  {
+    id: 'summary', sheetName: 'الملخص', title: 'مطابقة الإنتاج والتكاليف — الملخص', subtitle: RESULT_FIXTURE.subtitle,
+    meta: [['وقت الإنشاء', RESULT_FIXTURE.generatedAt], ['مصدر البيانات', 'v20 renderer fixture']],
+    columns: [
+      { key: 'key', header: 'المفتاح', num: false, money: false, fmt: null, pct: false, width: 18 },
+      { key: 'label', header: 'المؤشر', num: false, money: false, fmt: null, pct: false, width: 30 },
+      { key: 'value', header: 'القيمة', num: true, money: false, fmt: '#,##0.00', pct: false, width: 18 },
+      { key: 'unit', header: 'الوحدة', num: false, money: false, fmt: null, pct: false, width: 16 },
+      { key: 'tone', header: 'الحالة', num: false, money: false, fmt: null, pct: false, width: 14 }
+    ],
+    rows: RESULT_FIXTURE.summary.map(({ key, label, value, unit, tone }) => ({ key, label, value, unit, tone })),
+    totals: [], printColumnKeys: ['key', 'label', 'value', 'unit', 'tone']
+  },
+  {
+    id: 'details', sheetName: 'التفاصيل', title: 'مطابقة الإنتاج والتكاليف — التفاصيل', subtitle: RESULT_FIXTURE.subtitle,
+    meta: [['وقت الإنشاء', RESULT_FIXTURE.generatedAt], ['فلاتر التقرير', '{"page":"production"}']],
+    columns: [
+      { key: 'profileId', header: 'معرّف القالب', num: true, money: false, fmt: '#,##0.00', pct: false, width: 18 },
+      { key: 'issued', header: 'الخام المصروف', num: true, money: false, fmt: '#,##0.00', pct: false, width: 18 },
+      { key: 'productionValue', header: 'قيمة الإنتاج', num: true, money: true, fmt: '#,##0.00', pct: false, width: 18 },
+      { key: 'yieldRate', header: 'نسبة السليم', num: true, money: false, fmt: '0.00%', pct: true, width: 18 },
+      { key: 'baselineMedian', header: 'الوسيط التاريخي', num: true, money: false, fmt: '0.00%', pct: true, width: 18 },
+      { key: 'note', header: 'ملاحظة', num: false, money: false, fmt: null, pct: false, width: 24 }
+    ],
+    rows: [{
+      profileId: 7, issued: 21600, productionValue: 4500, yieldRate: 0.8333333,
+      baselineMedian: 0.05, note: '<img src=x onerror="alert(1)">'
+    }],
+    totals: [
+      { key: 'issued', value: 21600, label: 'الإجمالي: الخام المصروف' },
+      { key: 'productionValue', value: 4500, label: 'الإجمالي: قيمة الإنتاج' }
+    ],
+    printColumnKeys: ['issued', 'productionValue', 'yieldRate', 'note']
+  },
+  {
+    id: 'quality', sheetName: 'جودة البيانات', title: 'مطابقة الإنتاج والتكاليف — جودة البيانات', subtitle: RESULT_FIXTURE.subtitle,
+    meta: [['مصدر البيانات', 'v20 renderer fixture']],
+    columns: [
+      { key: 'level', header: 'المستوى', num: false, money: false, fmt: null, pct: false, width: 14 },
+      { key: 'code', header: 'الرمز', num: false, money: false, fmt: null, pct: false, width: 28 },
+      { key: 'text', header: 'الوصف', num: false, money: false, fmt: null, pct: false, width: 70 }
+    ],
+    rows: RESULT_FIXTURE.quality.map(({ level, code, text }) => ({ level, code, text })),
+    totals: [], printColumnKeys: ['level', 'code', 'text']
+  },
+  {
+    id: 'charts', sheetName: 'الرسوم', title: 'مطابقة الإنتاج والتكاليف — الرسوم', subtitle: RESULT_FIXTURE.subtitle,
+    meta: [['مصدر البيانات', 'v20 renderer fixture']],
+    columns: [
+      { key: 'type', header: 'نوع الرسم', num: false, money: false, fmt: null, pct: false, width: 14 },
+      { key: 'title', header: 'العنوان', num: false, money: false, fmt: null, pct: false, width: 34 },
+      { key: 'series', header: 'السلسلة', num: false, money: false, fmt: null, pct: false, width: 22 },
+      { key: 'value', header: 'القيمة', num: true, money: false, fmt: '#,##0.00', pct: false, width: 18 }
+    ],
+    rows: [
+      { type: 'stack', title: 'مطابقة الخام والمخرجات', series: 'سليم', value: 18000 },
+      { type: 'stack', title: 'مطابقة الخام والمخرجات', series: 'فرق غير مفسّر', value: 900 }
+    ],
+    totals: [], printColumnKeys: ['type', 'title', 'series', 'value']
+  }
+];
+
+function freezeDeep(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    Object.values(value).forEach(freezeDeep);
+  }
+  return value;
+}
+
+function fixtureClone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function fakeNode(tag, className, html = '') {
+  const node = {
+    tagName: String(tag || 'div').toUpperCase(), className: className || '', innerHTML: html,
+    children: [], style: {}, dataset: {},
+    appendChild(child) { this.children.push(child); return child; },
+    append(...children) { this.children.push(...children); },
+    cloneNode() { return fakeNode(this.tagName, this.className, this.innerHTML); }
+  };
+  return node;
+}
+
+function nodeText(node) {
+  if (!node) return '';
+  return [node.innerHTML || '', node.textContent || '', ...(node.children || []).map(nodeText)].join(' ');
+}
+
+function loadRenderer({ geometry = null } = {}) {
+  const calls = { sheets: [], preview: [], pdf: [], excel: [], report: [] };
+  const toasts = [];
+  const document = {
+    getElementById: () => null,
+    querySelector: (selector) => {
+      if (!geometry) return null;
+      if (selector.includes('[data-paper]')) return { dataset: { paper: geometry.paper } };
+      if (selector.includes('[data-orient]')) return { dataset: { orient: geometry.landscape ? 'landscape' : 'portrait' } };
+      return null;
+    },
+    addEventListener: () => {}
+  };
+  const SamUI = {
+    CURRENCY: 'ريال يمني',
+    WATERMARK: 'SAM 775158678',
+    el: (tag, className, html) => fakeNode(tag, className, html),
+    esc: (value) => String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
+    toast: (message, kind) => toasts.push({ message, kind }),
+    combo: () => fakeNode('div'), modal: () => fakeNode('div'), field: () => fakeNode('label'),
+    input: () => fakeNode('input'), textarea: () => fakeNode('textarea'), iconTile: () => '',
+    sheet: (options) => {
+      calls.sheets.push(options);
+      const className = `sheet${options.landscape ? ' landscape' : ''}${options.paper === 'a5' ? ' a5' : ''}`;
+      return { ...fakeNode('section', className, options.bodyHtml), sheetOptions: options };
+    },
+    printPreview: async (options) => { calls.preview.push(options); return false; },
+    exportPdf: async (node, options) => { calls.pdf.push({ node, options }); return { ok: true, path: 'smart-report.pdf' }; }
+  };
+  const sandbox = {
+    console, setTimeout, clearTimeout, Date, JSON, Object, Array, Number, String, Boolean, Promise,
+    document, SamUI,
+    SamDB: { call: async (name) => { calls.report.push(name); throw new Error('exports must not run reports'); } },
+    sam: { app: { saveXlsx: async (spec) => { calls.excel.push(spec); return { ok: true, data: { path: 'smart-report.xlsx', rows: 4 } }; } } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    SamSession: { can: () => false }
+  };
+  sandbox.window = sandbox;
+  const context = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'js', 'smartreports.js'), 'utf8'), context, {
+    filename: 'smartreports.js'
+  });
+  const api = sandbox.SamSmartReports;
+  const install = (sheets = EXPORT_SHEETS_FIXTURE) => {
+    api.state.result = freezeDeep(fixtureClone(RESULT_FIXTURE));
+    api.state.exportSheets = freezeDeep(fixtureClone(sheets));
+  };
+  return { api, calls, toasts, SamUI, install, context };
+}
+
+async function checkRendererSheetProjection() {
+  const renderer = loadRenderer();
+  renderer.install();
+  const options = renderer.api.sheetOpts(1);
+  assert.ok(options && typeof options === 'object');
+  assert.equal(options.kind, 'report');
+  assert.deepEqual(Array.from(options.signatures), []);
+  assert.equal(options.paper, 'a4');
+  assert.equal(options.landscape, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(options.head)), [
+    { k: 'وقت الإنشاء', v: RESULT_FIXTURE.generatedAt },
+    { k: 'فلاتر التقرير', v: '{"page":"production"}' }
+  ]);
+  assert.equal(Object.prototype.hasOwnProperty.call(options, 'meta'), false);
+  assert.match(options.bodyHtml, /21,600/);
+  assert.match(options.bodyHtml, /4,500/);
+  assert.match(options.bodyHtml, /83\.33%/);
+  assert.match(options.bodyHtml, /—/);
+  assert.doesNotMatch(options.bodyHtml, /<th>معرّف القالب<\/th>/);
+  assert.doesNotMatch(options.bodyHtml, /<th>الوسيط التاريخي<\/th>/);
+  assert.match(options.bodyHtml, /أُخفي من الورق/);
+  assert.match(options.bodyHtml, /معرّف القالب/);
+  assert.match(options.bodyHtml, /الوسيط التاريخي/);
+  assert.match(options.bodyHtml, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
+  assert.doesNotMatch(options.bodyHtml, /<img src=x/);
+  assert.equal(renderer.calls.sheets.length, 0, 'sheetOpts stays pure until SamUI.sheet builds the node');
+}
+
+async function checkRendererExcelSpecs() {
+  const renderer = loadRenderer();
+  renderer.install();
+  const spec = renderer.api.excelSpec();
+  assert.deepEqual(Object.keys(spec).sort(), ['fileName', 'sheets']);
+  assert.equal(spec.sheets.length, 4);
+  assert.equal(spec.fileName.endsWith('.xlsx'), true);
+  for (let index = 0; index < spec.sheets.length; index += 1) {
+    const part = spec.sheets[index];
+    assert.deepEqual(Object.keys(part).sort(), ['columns', 'meta', 'rows', 'sheetName', 'subtitle', 'title', 'totals']);
+    assert.deepEqual(JSON.parse(JSON.stringify(part.columns)), JSON.parse(JSON.stringify(EXPORT_SHEETS_FIXTURE[index].columns)));
+    assert.deepEqual(JSON.parse(JSON.stringify(part.rows)), JSON.parse(JSON.stringify(EXPORT_SHEETS_FIXTURE[index].rows)));
+    assert.deepEqual(JSON.parse(JSON.stringify(part.totals)), JSON.parse(JSON.stringify(EXPORT_SHEETS_FIXTURE[index].totals)));
+    assert.equal(Object.prototype.hasOwnProperty.call(part, 'printColumnKeys'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(part, 'bodyHtml'), false);
+  }
+  assert.equal(spec.sheets[1].columns.some((column) => column.key === 'profileId'), true);
+  assert.equal(spec.sheets[1].columns.some((column) => column.key === 'baselineMedian'), true);
+  assert.equal(typeof spec.sheets[1].rows[0].issued, 'number');
+
+  renderer.api.state.exportSheets = freezeDeep([fixtureClone(EXPORT_SHEETS_FIXTURE[0])]);
+  const flat = renderer.api.excelSpec();
+  assert.deepEqual(Object.keys(flat).sort(), ['columns', 'fileName', 'meta', 'rows', 'sheetName', 'subtitle', 'title', 'totals']);
+  assert.equal(flat.sheetName, 'الملخص');
+  assert.equal(flat.rows[0].value, 21600);
+  assert.equal(flat.rows[2].value, null);
+}
+
+async function checkRendererPdfUsesEveryFrozenSheet() {
+  const renderer = loadRenderer();
+  renderer.install();
+  const outcome = await renderer.api.pdf();
+  assert.equal(outcome.ok, true);
+  assert.equal(renderer.calls.pdf.length, 1);
+  assert.equal(renderer.calls.sheets.length, 4);
+  assert.equal(renderer.calls.preview.length, 0);
+  assert.equal(renderer.calls.excel.length, 0);
+  assert.deepEqual(renderer.calls.report, []);
+  const { node, options } = renderer.calls.pdf[0];
+  assert.equal(node.className, 'pv-pages');
+  assert.equal(node.children.length, 4);
+  assert.equal(options.landscape, false);
+  assert.equal(options.paper, 'a4');
+  assert.match(options.fileName, /\.pdf$/);
+  assert.match(nodeText(node), /21,600/);
+  assert.match(nodeText(node), /4,500/);
+  assert.match(nodeText(node), /أُخفي من الورق/);
+}
+
+async function checkRendererPrintSerializesPreviewAndPdf() {
+  const renderer = loadRenderer();
+  renderer.install();
+  let closePreview;
+  renderer.SamUI.printPreview = (options) => {
+    renderer.calls.preview.push(options);
+    return new Promise((resolve) => { closePreview = resolve; });
+  };
+  const printing = renderer.api.print();
+  await Promise.resolve();
+  assert.equal(renderer.calls.preview.length, 1);
+  assert.equal(renderer.calls.preview[0].pages.length, 4);
+  assert.equal(renderer.calls.preview[0].paper, 'a4');
+  assert.equal(renderer.calls.preview[0].landscape, false);
+  const overlapping = await renderer.api.pdf();
+  assert.equal(overlapping.ok, false);
+  assert.equal(overlapping.code, 'busy');
+  assert.ok(ARABIC.test(overlapping.message));
+  assert.equal(renderer.calls.pdf.length, 0);
+  closePreview(false);
+  const closed = await printing;
+  assert.equal(closed.ok, false, 'closing preview is not a successful print');
+  assert.equal(closed.canceled, true);
+  assert.deepEqual(renderer.calls.report, []);
+}
+
+async function checkRendererPdfAndExcelAreSerialized() {
+  const renderer = loadRenderer();
+  renderer.install();
+  let finishPdf;
+  renderer.SamUI.exportPdf = (node, options) => {
+    renderer.calls.pdf.push({ node, options });
+    return new Promise((resolve) => { finishPdf = resolve; });
+  };
+  const pdfing = renderer.api.pdf();
+  await Promise.resolve();
+  const overlapping = await renderer.api.excel();
+  assert.equal(overlapping.code, 'busy');
+  assert.equal(renderer.calls.excel.length, 0);
+  finishPdf({ ok: true, path: 'smart-report.pdf' });
+  assert.equal((await pdfing).ok, true);
+  assert.equal((await renderer.api.excel()).ok, true);
+  assert.equal(renderer.calls.excel.length, 1);
+}
+
+async function checkRendererMissingResultAndFailures() {
+  const renderer = loadRenderer();
+  for (const action of ['print', 'pdf', 'excel']) {
+    const outcome = await renderer.api[action]();
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.code, 'missing_result');
+    assert.ok(ARABIC.test(outcome.message));
+  }
+  assert.equal(renderer.api.sheetOpts(), null);
+  assert.equal(renderer.api.excelSpec(), null);
+  assert.equal(renderer.api.sheetNode(), null);
+  assert.equal(renderer.calls.sheets.length + renderer.calls.preview.length + renderer.calls.pdf.length + renderer.calls.excel.length, 0);
+  assert.equal(renderer.toasts.length >= 3, true);
+
+  renderer.install();
+  renderer.SamUI.exportPdf = async () => undefined;
+  let outcome = await renderer.api.pdf();
+  assert.equal(outcome.ok, false);
+  assert.ok(ARABIC.test(outcome.message));
+  renderer.SamUI.exportPdf = async () => { throw new Error('disk full'); };
+  outcome = await renderer.api.pdf();
+  assert.equal(outcome.ok, false);
+  assert.ok(ARABIC.test(outcome.message));
+  renderer.context.sam.app.saveXlsx = async (spec) => {
+    renderer.calls.excel.push(spec);
+    return { ok: false, error: 'disk full' };
+  };
+  outcome = await renderer.api.excel();
+  assert.equal(outcome.ok, false);
+  assert.ok(ARABIC.test(outcome.message));
+  renderer.context.sam.app.saveXlsx = async (spec) => {
+    renderer.calls.excel.push(spec);
+    return { ok: true, data: {} };
+  };
+  outcome = await renderer.api.excel();
+  assert.equal(outcome.ok, false);
+  assert.ok(ARABIC.test(outcome.message));
+  renderer.SamUI.printPreview = async () => { throw new Error('preview failed'); };
+  outcome = await renderer.api.print();
+  assert.equal(outcome.ok, false);
+  assert.ok(ARABIC.test(outcome.message));
+  assert.deepEqual(renderer.calls.report, []);
+}
+
+async function checkRendererGeometryAndSnapshotCapture() {
+  const renderer = loadRenderer({ geometry: { paper: 'a5', landscape: true } });
+  renderer.install();
+  let finishPdf;
+  renderer.SamUI.exportPdf = (node, options) => {
+    renderer.calls.pdf.push({ node, options });
+    return new Promise((resolve) => { finishPdf = resolve; });
+  };
+  const pdfing = renderer.api.pdf();
+  await Promise.resolve();
+  const first = renderer.calls.pdf[0];
+  assert.equal(first.options.paper, 'a5');
+  assert.equal(first.options.landscape, true);
+  assert.equal(first.node.children.length, 4);
+  assert.ok(first.node.children.every((sheet) => sheet.className.includes('a5') && sheet.className.includes('landscape')));
+  assert.ok(renderer.calls.sheets.every((options) => options.paper === 'a5' && options.landscape === true));
+
+  const replacement = fixtureClone([EXPORT_SHEETS_FIXTURE[1]]);
+  replacement[0].rows[0].issued = 999;
+  renderer.api.state.exportSheets = freezeDeep(replacement);
+  finishPdf({ ok: true, path: 'snapshot.pdf' });
+  await pdfing;
+  assert.match(nodeText(first.node), /21,600/);
+  assert.doesNotMatch(nodeText(first.node), /999/);
+}
+
+async function checkRendererExcelWritesRealWorkbook() {
+  const renderer = loadRenderer();
+  renderer.install();
+  const file = path.join(OUT, 'renderer-smart.xlsx');
+  renderer.context.sam.app.saveXlsx = async (spec) => {
+    renderer.calls.excel.push(spec);
+    const info = await writeWorkbook({ ...spec, filePath: file });
+    return { ok: true, data: info };
+  };
+  const outcome = await renderer.api.excel();
+  assert.equal(outcome.ok, true);
+  assert.equal(renderer.calls.report.length, 0);
+  const workbook = await readWorkbook(file);
+  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['الملخص', 'التفاصيل', 'جودة البيانات', 'الرسوم']);
+  const details = workbook.worksheets[1];
+  const header = headerRow(details, 'معرّف القالب');
+  const headers = valuesOf(header);
+  assert.equal(headers.includes('معرّف القالب'), true);
+  assert.equal(headers.includes('الوسيط التاريخي'), true);
+  const body = rowsBelow(details, header).filter((row) => row.number < totalsRow(details).number);
+  assert.equal(body.length, 1);
+  assert.equal(body[0].getCell(headers.indexOf('الخام المصروف') + 1).value, 21600);
+  assert.equal(body[0].getCell(headers.indexOf('قيمة الإنتاج') + 1).value, 4500);
+  assert.equal(body[0].getCell(headers.indexOf('ملاحظة') + 1).value, '<img src=x onerror="alert(1)">');
+  const summary = workbook.worksheets[0];
+  const summaryHeader = headerRow(summary, 'المفتاح');
+  const summaryRows = rowsBelow(summary, summaryHeader);
+  assert.equal(summaryRows[0].getCell(3).value, 21600);
+  assert.equal(summaryRows[1].getCell(3).value, 4500);
+  assert.equal(summaryRows[2].getCell(3).value, null);
+}
+
+function pdfWords(file) {
+  const script = `import fitz,sys,json
+d=fitz.open(sys.argv[1])
+out=[]
+for p in d:
+    words=[{'x1':w[0],'y1':w[1],'x2':w[2],'y2':w[3],'text':w[4]} for w in p.get_text('words')]
+    out.append({'w':p.rect.width,'h':p.rect.height,'words':words})
+print(json.dumps(out))`;
+  const raw = cp.execFileSync('python', ['-c', script, file], { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
+  return JSON.parse(raw.trim().split(/\r?\n/).filter((line) => line.startsWith('[')).pop());
+}
+
+async function waitForRenderer(fn, label, timeout = 15000) {
+  const end = Date.now() + timeout;
+  let last = null;
+  while (Date.now() < end) {
+    last = await fn();
+    if (last) return last;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`timed out waiting for ${label}: ${JSON.stringify(last)}`);
+}
+
+async function capturePdf(win, file, landscape) {
+  const data = await win.webContents.printToPDF({
+    printBackground: true,
+    preferCSSPageSize: true,
+    marginType: 'none',
+    landscape
+  });
+  fs.writeFileSync(file, data);
+  return pdfWords(file);
+}
+
+async function checkRealRendererIntegration() {
+  const { app, BrowserWindow } = require('electron');
+  await app.whenReady();
+  const rendererUrl = pathToFileURL(path.join(ROOT, 'src', 'renderer')).href;
+  const htmlFile = path.join(OUT, 'renderer.html');
+  const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+    <base href="${rendererUrl}/">
+    <link rel="stylesheet" href="css/theme.css"><link rel="stylesheet" href="css/app.css">
+    <link rel="stylesheet" href="css/smartreports.css"><link rel="stylesheet" href="css/print.css">
+    </head><body><div id="toasts"></div><div id="printHost" class="print-host"></div>
+    <div id="srTabs"></div><div id="srInputBody"></div><div id="srOutput"></div><div id="srProfileManager"></div>
+    </body></html>`;
+  fs.writeFileSync(htmlFile, html, 'utf8');
+  const win = new BrowserWindow({ width: 1440, height: 900, show: false });
+  const errors = [];
+  win.webContents.on('page-error', (error) => errors.push(String(error && error.stack || error)));
+  win.webContents.on('console-message', (...args) => {
+    const data = typeof args[0] === 'object' && args[0] ? args[0] : { level: args[1], message: args[2] };
+    const level = typeof data.level === 'string' ? ({ error: 3, warning: 2 })[data.level] ?? 0 : data.level;
+    if (level >= 3) errors.push(String(data.message || ''));
+  });
+  const js = (code) => win.webContents.executeJavaScript(code, true);
+  try {
+    await win.loadFile(htmlFile);
+    await js(`(() => {
+      window.SamSignatures = {
+        hasSignatureChoice: () => true, signaturesFor: () => [], presetFor: () => [],
+        resolveKind: (options) => options && options.kind || 'default',
+        setSignatureChoice: () => {}, resetSignatureChoice: () => {}
+      };
+      window.__reportCalls = [];
+      window.__smartFixture = ${JSON.stringify(RESULT_FIXTURE)};
+      window.SamDB = { call: async (name) => {
+        window.__reportCalls.push(name);
+        if (name === 'smartReportRun') return { ok: true, data: window.__smartFixture };
+        throw new Error('unexpected report API: ' + name);
+      } };
+      window.sam = { app: {}, win: {} };
+    })()`);
+    await js(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'js', 'ui.js'), 'utf8'));
+    await js(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'js', 'smartreports.js'), 'utf8'));
+
+    const screen = await js(`(async () => {
+      const outcome = await SamSmartReports.run();
+      window.__frozenJson = JSON.stringify(SamSmartReports.state.exportSheets);
+      return {
+        ok: outcome.ok,
+        text: document.getElementById('srOutput').textContent,
+        svg: document.querySelectorAll('#srOutput .sr-chart svg').length,
+        sheets: SamSmartReports.state.exportSheets.map(sheet => sheet.id),
+        frozen: Object.isFrozen(SamSmartReports.state.result) && Object.isFrozen(SamSmartReports.state.exportSheets)
+      };
+    })()`);
+    assert.equal(screen.ok, true);
+    assert.match(screen.text, /21,600/);
+    assert.match(screen.text, /4,500/);
+    assert.ok(screen.svg >= 1);
+    assert.deepEqual(screen.sheets, ['summary', 'details', 'quality', 'charts']);
+    assert.equal(screen.frozen, true);
+
+    const printing = js('SamSmartReports.print()');
+    await waitForRenderer(() => js("!!document.querySelector('.pv')"), 'print preview');
+    const preview = await js(`(() => {
+      const details = [...document.querySelectorAll('.pv .sheet')].find(node => node.querySelector('h1') && node.querySelector('h1').textContent.includes('التفاصيل'));
+      return {
+        sheets: document.querySelectorAll('.pv .sheet').length,
+        a5: document.querySelectorAll('.pv-frame.a5').length,
+        landscape: document.querySelectorAll('.pv-frame.land').length,
+        headers: details ? [...details.querySelectorAll('thead th')].map(node => node.textContent) : [],
+        omitted: details ? details.textContent : '',
+        signatures: document.querySelectorAll('.pv .sig-band').length
+      };
+    })()`);
+    assert.equal(preview.sheets, 4);
+    assert.equal(preview.a5, 0);
+    assert.equal(preview.landscape, 0);
+    assert.equal(preview.headers.includes('معرّف القالب'), false);
+    assert.equal(preview.headers.includes('الوسيط التاريخي'), false);
+    assert.match(preview.omitted, /أُخفي من الورق/);
+    assert.match(preview.omitted, /معرّف القالب/);
+    assert.equal(preview.signatures, 0);
+    const busy = await js('SamSmartReports.pdf()');
+    assert.equal(busy.code, 'busy');
+    assert.equal(await js('!!window.__pdfRequest'), false);
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    const previewOutcome = await printing;
+    assert.equal(previewOutcome.ok, false);
+    assert.equal(previewOutcome.canceled, true);
+
+    const pdfPath = path.join(OUT, 'renderer-smart.pdf');
+    await js(`(() => {
+      window.__pdfRequest = null;
+      window.sam.win.savePdf = (options) => new Promise(resolve => {
+        window.__pdfRequest = options;
+        window.__finishPdf = resolve;
+      });
+    })()`);
+    const pdfing = js('SamSmartReports.pdf()');
+    await waitForRenderer(() => js('!!window.__pdfRequest'), 'direct PDF staging');
+    const staged = await js(`(() => {
+      const host = document.getElementById('printHost');
+      const details = [...host.querySelectorAll('.sheet')].find(node => node.querySelector('h1') && node.querySelector('h1').textContent.includes('التفاصيل'));
+      return {
+        sheets: host.querySelectorAll('.sheet').length,
+        printing: document.body.classList.contains('is-printing'),
+        text: host.textContent,
+        headers: details ? [...details.querySelectorAll('thead th')].map(node => node.textContent) : [],
+        landscape: window.__pdfRequest.landscape
+      };
+    })()`);
+    assert.equal(staged.sheets, 4);
+    assert.equal(staged.printing, true);
+    assert.equal(staged.landscape, false);
+    assert.equal(staged.headers.includes('معرّف القالب'), false);
+    assert.match(staged.text, /21,600/);
+    assert.match(staged.text, /4,500/);
+    assert.match(staged.text, /أُخفي من الورق/);
+    const pages = await capturePdf(win, pdfPath, staged.landscape);
+    await js('window.__finishPdf({ ok: true, path: ' + JSON.stringify(pdfPath) + ' })');
+    assert.equal((await pdfing).ok, true);
+    const words = pages.flatMap((page) => page.words.map((word) => word.text));
+    assert.ok(words.some((word) => word.includes('21,600')), 'PDF must contain the frozen issued total');
+    assert.ok(words.some((word) => word.includes('4,500')), 'PDF must contain the frozen production value');
+    const arabicWords = words.map((word) => word.normalize('NFKC').replace(/[\u064B-\u065F\u0670]/g, ''));
+    assert.ok(arabicWords.join('').includes('معرف'), 'PDF must disclose the omitted column');
+    assert.ok(pages.every((page) => page.words.length > 0), 'PDF pages must not be blank');
+    assert.ok(pages.every((page) => Math.abs(page.w - 595) < 2 && Math.abs(page.h - 842) < 2), 'default PDF pages must be A4 portrait');
+
+    await js(`(() => {
+      const controls = document.createElement('div');
+      controls.id = 'drPaper';
+      controls.innerHTML = '<button type="button" class="on" data-paper="a5">A5</button><button type="button" class="on" data-orient="landscape">أفقي</button>';
+      document.body.appendChild(controls);
+      window.__pdfRequest = null;
+    })()`);
+    const a5Path = path.join(OUT, 'renderer-smart-a5-landscape.pdf');
+    const a5Pdfing = js('SamSmartReports.pdf()');
+    await waitForRenderer(() => js('!!window.__pdfRequest'), 'A5 landscape PDF staging');
+    const a5Staged = await js(`(() => ({
+      landscape: window.__pdfRequest.landscape,
+      sheets: document.querySelectorAll('#printHost .sheet.a5.landscape').length,
+      pages: document.querySelectorAll('#printHost .sheet').length
+    }))()`);
+    assert.equal(a5Staged.landscape, true);
+    assert.equal(a5Staged.sheets, 4);
+    assert.equal(a5Staged.pages, 4);
+    const a5Pages = await capturePdf(win, a5Path, a5Staged.landscape);
+    await js('window.__finishPdf({ ok: true, path: ' + JSON.stringify(a5Path) + ' })');
+    assert.equal((await a5Pdfing).ok, true);
+    assert.ok(a5Pages.every((page) => Math.abs(page.w - 595) < 2 && Math.abs(page.h - 420) < 2), 'selected PDF pages must be A5 landscape');
+    assert.ok(a5Pages.every((page) => page.words.length > 0), 'A5 PDF pages must not be blank');
+
+    await js(`(() => {
+      document.querySelector('#drPaper [data-paper]').dataset.paper = 'a4';
+      window.__pdfRequest = null;
+    })()`);
+    const a4LandscapePath = path.join(OUT, 'renderer-smart-a4-landscape.pdf');
+    const a4LandscapePdfing = js('SamSmartReports.pdf()');
+    await waitForRenderer(() => js('!!window.__pdfRequest'), 'A4 landscape PDF staging');
+    const a4LandscapeStaged = await js(`(() => ({
+      landscape: window.__pdfRequest.landscape,
+      sheets: document.querySelectorAll('#printHost .sheet.landscape:not(.a5)').length,
+      pages: document.querySelectorAll('#printHost .print-page.land').length
+    }))()`);
+    assert.equal(a4LandscapeStaged.landscape, true);
+    assert.equal(a4LandscapeStaged.sheets, 4);
+    assert.equal(a4LandscapeStaged.pages, 4);
+    const a4LandscapePages = await capturePdf(win, a4LandscapePath, a4LandscapeStaged.landscape);
+    await js('window.__finishPdf({ ok: true, path: ' + JSON.stringify(a4LandscapePath) + ' })');
+    assert.equal((await a4LandscapePdfing).ok, true);
+    assert.equal(await js('document.body.style.page'), '', 'named host geometry must be restored after export');
+    assert.ok(a4LandscapePages.every((page) => Math.abs(page.w - 842) < 2 && Math.abs(page.h - 595) < 2), 'selected PDF pages must be A4 landscape');
+    assert.ok(a4LandscapePages.every((page) => page.words.length > 0), 'A4 landscape PDF pages must not be blank');
+
+    const excelPath = path.join(OUT, 'renderer-smart.xlsx');
+    const excelOutcome = await js(`(async () => {
+      window.sam.app.saveXlsx = async (spec) => {
+        window.__excelSpec = spec;
+        return { ok: true, data: { path: ${JSON.stringify(excelPath)}, rows: 4, columns: 6, sheetCount: 4 } };
+      };
+      const outcome = await SamSmartReports.excel();
+      return { outcome, spec: window.__excelSpec };
+    })()`);
+    assert.equal(excelOutcome.outcome.ok, true);
+    assert.equal(excelOutcome.spec.sheets.length, 4);
+    assert.equal(excelOutcome.spec.sheets[1].columns.some((column) => column.key === 'profileId'), true);
+    assert.equal(excelOutcome.spec.sheets[1].columns.some((column) => column.key === 'baselineMedian'), true);
+    assert.equal(Object.prototype.hasOwnProperty.call(excelOutcome.spec.sheets[1], 'printColumnKeys'), false);
+    await writeWorkbook({ ...excelOutcome.spec, filePath: excelPath });
+    const workbook = await readWorkbook(excelPath);
+    assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['الملخص', 'التفاصيل', 'جودة البيانات', 'الرسوم']);
+    const summary = workbook.worksheets[0];
+    const summaryRows = rowsBelow(summary, headerRow(summary, 'المفتاح'));
+    assert.equal(summaryRows[0].getCell(3).value, 21600);
+    assert.equal(summaryRows[1].getCell(3).value, 4500);
+    assert.equal(summaryRows[2].getCell(3).value, null);
+    const details = workbook.worksheets[1];
+    const detailHeader = headerRow(details, 'معرّف القالب');
+    const detailHeaders = valuesOf(detailHeader);
+    const detailRows = rowsBelow(details, detailHeader).filter((row) => row.number < totalsRow(details).number);
+    assert.equal(detailRows.length, 1);
+    assert.equal(detailRows[0].getCell(detailHeaders.indexOf('الخام المصروف') + 1).value, 21600);
+    assert.equal(detailRows[0].getCell(detailHeaders.indexOf('قيمة الإنتاج') + 1).value, 4500);
+    assert.equal(detailRows[0].getCell(detailHeaders.indexOf('الوسيط التاريخي') + 1).value, 0.05);
+
+    const parity = await js(`(() => ({
+      reportCalls: window.__reportCalls.slice(),
+      unchanged: window.__frozenJson === JSON.stringify(SamSmartReports.state.exportSheets),
+      resultPage: SamSmartReports.state.result.page
+    }))()`);
+    assert.deepEqual(parity.reportCalls, ['smartReportRun']);
+    assert.equal(parity.unchanged, true);
+    assert.equal(parity.resultPage, 'production');
+    assert.deepEqual(errors, []);
+  } finally {
+    win.destroy();
+  }
+}
+
+async function checkRendererElectronIntegration() {
+  const electronPath = require('electron');
+  assert.equal(typeof electronPath, 'string', 'plain Node must resolve the Electron executable');
+  const env = { ...process.env, SAM_V20_RENDERER: '1' };
+  delete env.ELECTRON_RUN_AS_NODE;
+  await new Promise((resolve, reject) => {
+    const child = cp.spawn(electronPath, [__filename], { cwd: ROOT, env, stdio: 'inherit', windowsHide: true });
+    child.once('error', reject);
+    child.once('exit', (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Electron renderer integration exited with ${code || signal}`));
+    });
+  });
+}
+
+async function runElectronRendererChecks() {
+  try {
+    await test('real renderer screen/preview/PDF/Excel parity uses one frozen A4/A5 result', checkRealRendererIntegration);
+  } catch (error) {
+    fail += 1;
+    console.log(`FAIL  Electron renderer integration completed without an exception`);
+    console.log(error && error.stack ? error.stack : String(error));
+  } finally {
+    fs.rmSync(OUT, { recursive: true, force: true });
+    console.log(`\n==== ${pass} passed, ${fail} failed ====`);
+    require('electron').app.exit(fail ? 1 : 0);
+  }
 }
 
 async function checkLegacyWorkbook() {
@@ -510,6 +1200,15 @@ async function checkPdfRenameFailure() {
 }
 
 async function main() {
+  await test('renderer sheet options project print columns, totals, nulls, and Arabic omissions', checkRendererSheetProjection);
+  await test('renderer Excel specs preserve flat compatibility and full multi-sheet data', checkRendererExcelSpecs);
+  await test('renderer PDF uses every frozen sheet without running the report', checkRendererPdfUsesEveryFrozenSheet);
+  await test('renderer preview holds the export lock and closing it is not print success', checkRendererPrintSerializesPreviewAndPdf);
+  await test('renderer PDF and Excel actions cannot overlap', checkRendererPdfAndExcelAreSerialized);
+  await test('missing results and export failures produce Arabic errors without false success', checkRendererMissingResultAndFailures);
+  await test('one A5 landscape geometry is used and an in-flight PDF keeps its snapshot', checkRendererGeometryAndSnapshotCapture);
+  await test('renderer Excel spec writes a real workbook with full columns and numeric totals', checkRendererExcelWritesRealWorkbook);
+  await test('real renderer screen/preview/PDF/Excel parity uses one frozen result', checkRendererElectronIntegration);
   await test('legacy single-sheet values and success shape stay unchanged', checkLegacyWorkbook);
   await test('legacy empty report keeps its no-data row and success shape', checkLegacyEmptyWorkbook);
   await test('two-sheet workbook keeps every column, row, total, number, and null', checkTwoSheetWorkbook);
@@ -648,12 +1347,16 @@ await test('failed workbook write preserves the target and removes its partial f
 
 }
 
-main().catch((error) => {
-  fail += 1;
-  console.log('FAIL  focused export check completed without an exception');
-  console.log(error && error.stack ? error.stack : String(error));
-}).finally(() => {
-  fs.rmSync(OUT, { recursive: true, force: true });
-  console.log(`\n==== ${pass} passed, ${fail} failed ====`);
-  process.exitCode = fail ? 1 : 0;
-});
+if (process.env.SAM_V20_RENDERER === '1') {
+  runElectronRendererChecks();
+} else {
+  main().catch((error) => {
+    fail += 1;
+    console.log('FAIL  focused export check completed without an exception');
+    console.log(error && error.stack ? error.stack : String(error));
+  }).finally(() => {
+    fs.rmSync(OUT, { recursive: true, force: true });
+    console.log(`\n==== ${pass} passed, ${fail} failed ====`);
+    process.exitCode = fail ? 1 : 0;
+  });
+}

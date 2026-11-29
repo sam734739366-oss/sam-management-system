@@ -1,9 +1,8 @@
 'use strict';
 
 /* =====================================================================
-   Smart reports — workspace, read-only execution, result pages, and SVG
-   charts. Export IO remains a separate Task 7 concern; this module only
-   derives the immutable sheets consumed by that adapter.
+   Smart reports — workspace, read-only execution, result pages, SVG charts,
+   and print/PDF/Excel adapters over one immutable result snapshot.
    No function here writes documents, lines, receipts, issues, or stock
    moves. Configuration writes use only the smart_* APIs.
    ===================================================================== */
@@ -98,6 +97,7 @@
   let loadToken = 0;
   let configToken = 0;
   let runToken = 0;
+  let exportBusy = false;
 
   /* ---------------- small shared helpers ---------------- */
   function localDate(offsetDays = 0) {
@@ -1999,7 +1999,7 @@
     return sheets;
   }
 
-  /* ---------------- execution and intentionally pending export IO ---------------- */
+  /* ---------------- execution and frozen-result export IO ---------------- */
   function renderOutputPlaceholder(loading = false) {
     if (!ui.output) return;
     const tab = TABS.find((item) => item.key === state.tab) || TABS[0];
@@ -2016,11 +2016,170 @@
     ui.output.setAttribute('aria-busy', 'false');
   }
 
-  function pending(kind) {
-    const labels = { print: 'الطباعة', pdf: 'تصدير PDF', excel: 'تصدير Excel' };
-    const message = `${labels[kind]} غير متاح بعد في هذه المرحلة؛ لم تُنفّذ العملية ولم تُكتب أي نتيجة.`;
-    toast(message, 'warn', 6500);
-    return { ok: false, code: 'pending', message };
+  const EXPORT_LABELS = {
+    print: 'تنفيذ الطباعة',
+    pdf: 'حفظ ملف PDF',
+    excel: 'حفظ ملف Excel'
+  };
+
+  function exportError(kind, code, message, tone = 'bad', extra = {}) {
+    toast(message, tone, 6500);
+    return { ok: false, code, message, error: message, ...extra };
+  }
+
+  function exportFailure(kind, error) {
+    const reason = messageOf(error);
+    const message = /[؀-ۿ]/.test(reason) ? reason : `تعذّر ${EXPORT_LABELS[kind]}: ${reason}`;
+    return exportError(kind, 'export_failed', message);
+  }
+
+  function exportCanceled(kind) {
+    const message = kind === 'pdf' || kind === 'excel'
+      ? 'أُلغي حفظ الملف؛ لم تُكتب أي نتيجة جديدة.'
+      : 'أُغلقت المعاينة دون تأكيد الطباعة.';
+    return exportError(kind, 'canceled', message, 'warn', { canceled: true });
+  }
+
+  function serializeExport(kind, action) {
+    if (exportBusy) {
+      return Promise.resolve(exportError(kind, 'busy', 'يوجد تصدير قيد التنفيذ؛ انتظر اكتماله قبل المحاولة مرة أخرى.', 'warn'));
+    }
+    /* Capture both halves of the frozen result before the first await. A new
+       report run may replace state later, but this job must stay internally
+       consistent and must never reread mutable filters or run a report. */
+    const result = state.result;
+    const sheets = state.exportSheets;
+    if (!result || !Array.isArray(sheets) || !sheets.length) {
+      return Promise.resolve(exportError(kind, 'missing_result', 'لا توجد نتيجة تقرير جاهزة للتصدير؛ شغّل التقرير أولاً.'));
+    }
+    exportBusy = true;
+    return Promise.resolve()
+      .then(() => action(result, sheets))
+      .catch((error) => exportFailure(kind, error))
+      .finally(() => { exportBusy = false; });
+  }
+
+  function exportGeometry() {
+    /* Smart reports default to A4 portrait. If the existing paper controls
+       are present, their one selected size/orientation governs the whole job. */
+    const paperChoice = document.querySelector('#srPaper [data-paper].on, #drPaper [data-paper].on');
+    const orientChoice = document.querySelector('#srOrient [data-orient].on, #drPaper [data-orient].on');
+    return {
+      paper: paperChoice && paperChoice.dataset.paper === 'a5' ? 'a5' : 'a4',
+      landscape: !!(orientChoice && orientChoice.dataset.orient === 'landscape')
+    };
+  }
+
+  function exportFileName(result, extension, pageCount = 1) {
+    const page = String(result.page || 'report').replace(/[^a-z0-9_-]+/gi, '-');
+    const day = String(result.generatedAt || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
+    const pages = pageCount > 1 ? `-${pageCount}-pages` : '';
+    return `SAM-smart-${page}-${day}${pages}.${extension}`;
+  }
+
+  function printValue(column, value) {
+    if (missing(value)) return '—';
+    if (typeof value === 'number') {
+      if (column.pct) return `${numberText(value * 100)}%`;
+      if (column.num) return numberText(value);
+    }
+    return String(value);
+  }
+
+  function printTable(sheet, columns) {
+    const widths = columns.map((column) => Math.max(8, Number(column.width) || 18));
+    const totalWidth = widths.reduce((sum, width) => sum + width, 0) || 1;
+    const colgroup = `<colgroup>${widths.map((width) => `<col style="width:${(width / totalWidth * 100).toFixed(2)}%">`).join('')}</colgroup>`;
+    const head = columns.map((column) => `<th>${esc(column.header)}</th>`).join('');
+    const rows = array(sheet.rows).map((row) => `<tr>${columns.map((column) => `<td>${esc(printValue(column, row[column.key]))}</td>`).join('')}</tr>`).join('');
+    const noData = columns.length && !array(sheet.rows).length
+      ? `<tr><td colspan="${columns.length}">لا توجد بيانات</td></tr>` : '';
+    const totals = array(sheet.totals);
+    const visibleTotals = totals.some((total) => columns.some((column) => column.key === total.key));
+    const foot = visibleTotals ? `<tfoot><tr class="tot-row">${columns.map((column) => {
+      const total = totals.find((item) => item.key === column.key);
+      return `<td>${esc(total ? printValue(column, total.value) : '—')}</td>`;
+    }).join('')}</tr></tfoot>` : '';
+    return `<table class="tbl" style="width:100%;table-layout:fixed;font-size:10pt">${colgroup}<thead><tr>${head}</tr></thead><tbody>${rows}${noData}</tbody>${foot}</table>`;
+  }
+
+  function sheetOpts(index = 0, geometry = exportGeometry(), snapshot = { result: state.result, sheets: state.exportSheets }) {
+    const { result, sheets } = snapshot;
+    if (!result || !Array.isArray(sheets) || !sheets.length) return null;
+    const sheet = typeof index === 'string'
+      ? sheets.find((item) => item.id === index) || sheets[0]
+      : sheets[index] || sheets[0];
+    if (!sheet || !Array.isArray(sheet.columns) || !Array.isArray(sheet.printColumnKeys)) {
+      throw new Error('بيانات ورقة التصدير غير صالحة.');
+    }
+    const selected = new Set(array(sheet.printColumnKeys));
+    const columns = sheet.columns.filter((column) => selected.has(column.key));
+    const omitted = sheet.columns.filter((column) => !selected.has(column.key));
+    const omittedText = omitted.map((column) => column.header).join(' · ');
+    const disclosure = omitted.length
+      ? `<p style="margin:0 0 3mm;padding:2.5mm 3mm;border:1px solid #f3c58b;background:#fff8e8;border-radius:2mm;font-size:9pt;font-weight:700;text-align:center">أُخفي من الورق: ${esc(omittedText)} — تبقى متاحة في ملف Excel.</p>` : '';
+    const footer = `SAM Management System — ${sheet.title || 'تقرير ذكي'}`
+      + (omitted.length ? ` · أُخفي من الورق: ${omittedText}` : '');
+    return {
+      title: sheet.title || 'تقرير ذكي',
+      subtitle: sheet.subtitle || '',
+      docRef: `SR-${sheet.id || String(Number(index) + 1)}-${String(result.generatedAt || '').slice(0, 10)}`,
+      docRefLabel: 'رقم التقرير',
+      head: array(sheet.meta).map((pair) => ({
+        k: missing(pair[0]) ? '—' : String(pair[0]),
+        v: missing(pair[1]) ? '—' : String(pair[1])
+      })),
+      bodyHtml: disclosure + printTable(sheet, columns),
+      dense: columns.length > 8,
+      landscape: !!geometry.landscape,
+      paper: geometry.paper === 'a5' ? 'a5' : 'a4',
+      footer,
+      signatures: [],
+      kind: 'report'
+    };
+  }
+
+  function excelPart(sheet) {
+    return {
+      sheetName: sheet.sheetName,
+      title: sheet.title,
+      subtitle: sheet.subtitle,
+      meta: sheet.meta,
+      columns: sheet.columns,
+      rows: sheet.rows,
+      totals: sheet.totals
+    };
+  }
+
+  function excelSpec(result = state.result, sheets = state.exportSheets) {
+    if (!result || !Array.isArray(sheets) || !sheets.length) return null;
+    const fileName = exportFileName(result, 'xlsx');
+    const parts = sheets.map(excelPart);
+    return parts.length === 1 ? { fileName, ...parts[0] } : { fileName, sheets: parts };
+  }
+
+  function paperNode(options, geometry) {
+    const root = el('div', 'pv-pages');
+    const a5 = geometry.paper === 'a5';
+    if (a5) root.style.page = geometry.landscape ? 'a5LandSheet' : 'a5Sheet';
+    options.forEach((option, index) => {
+      const sheet = SamUI.sheet(option);
+      if (a5) {
+        /* SamUI's generic print-page/landscape wrappers are A4. Let the A5
+           sheet own its named page and put the break on the sheet itself. */
+        sheet.style.breakAfter = index < options.length - 1 ? 'page' : 'auto';
+        sheet.style.pageBreakAfter = sheet.style.breakAfter;
+        root.appendChild(sheet);
+        return;
+      }
+      const frame = el('div', `pv-frame${geometry.landscape ? ' land' : ''}`);
+      const page = el('div', `print-page${geometry.landscape ? ' land' : ''}`);
+      if (geometry.landscape) page.style.page = 'landscapeSheet';
+      page.appendChild(sheet);
+      frame.appendChild(page);
+      root.appendChild(frame);
+    });
+    return root;
   }
 
   function reportFilters() {
@@ -2086,19 +2245,76 @@
   }
 
   function print() {
-    return pending('print');
+    return serializeExport('print', async (result, sheets) => {
+      const geometry = exportGeometry();
+      const pages = sheets.map((sheet, index) => sheetOpts(index, geometry, { result, sheets }));
+      await SamUI.printPreview({
+        title: result.title,
+        landscape: geometry.landscape,
+        paper: geometry.paper,
+        pages,
+        signatures: [],
+        kind: 'report'
+      });
+      /* printPreview resolves when its overlay closes; it does not report the
+         printer IPC result. Closing must never be celebrated as print success. */
+      return exportCanceled('print');
+    });
   }
 
   function pdf() {
-    return pending('pdf');
+    return serializeExport('pdf', async (result, sheets) => {
+      const geometry = exportGeometry();
+      const pages = sheets.map((sheet, index) => sheetOpts(index, geometry, { result, sheets }));
+      const node = paperNode(pages, geometry);
+      /* Chromium otherwise surrounds named sheets with blank default pages
+         from the shared host/body. Scope the selected named page to this job. */
+      const namedPage = geometry.paper === 'a5'
+        ? (geometry.landscape ? 'a5LandSheet' : 'a5Sheet')
+        : (geometry.landscape ? 'landscapeSheet' : '');
+      const pageHosts = namedPage
+        ? [document.documentElement, document.body, document.getElementById('printHost')].filter(Boolean) : [];
+      const previousPages = pageHosts.map((host) => host.style.page);
+      pageHosts.forEach((host) => { host.style.page = namedPage; });
+      let response;
+      try {
+        response = await SamUI.exportPdf(node, {
+          landscape: geometry.landscape,
+          paper: geometry.paper,
+          fileName: exportFileName(result, 'pdf', pages.length)
+        });
+      } finally {
+        pageHosts.forEach((host, index) => { host.style.page = previousPages[index]; });
+      }
+      if (response && response.ok === true && response.path) {
+        toast(`تم حفظ الملف: ${response.path}`, 'ok', 5200);
+        return { ok: true, path: response.path };
+      }
+      if (response && response.canceled) return exportCanceled('pdf');
+      return exportFailure('pdf', response && response.error
+        ? response.error : 'لم تُرجع عملية PDF نتيجة صالحة.');
+    });
   }
 
   function excel() {
-    return pending('excel');
+    return serializeExport('excel', async (result, sheets) => {
+      if (!sam.app || typeof sam.app.saveXlsx !== 'function') {
+        throw new Error('واجهة حفظ ملف Excel غير متاحة.');
+      }
+      const response = await sam.app.saveXlsx(excelSpec(result, sheets));
+      if (response && response.ok === true && response.data && response.data.path) {
+        toast(`تم حفظ ملف Excel: ${response.data.path}`, 'ok', 5600);
+        return { ok: true, path: response.data.path, data: response.data };
+      }
+      if (response && response.canceled) return exportCanceled('excel');
+      return exportFailure('excel', response && response.error
+        ? response.error : 'لم تُرجع عملية Excel نتيجة صالحة.');
+    });
   }
 
-  function sheetNode() {
-    return null;
+  function sheetNode(index = 0, geometry = exportGeometry()) {
+    const options = sheetOpts(index, geometry);
+    return options ? SamUI.sheet(options) : null;
   }
 
   /* ---------------- one-time wiring ---------------- */
@@ -2155,5 +2371,5 @@
   }
 
   wire();
-  window.SamSmartReports = { load, show, back, run, print, pdf, excel, sheetNode, state };
+  window.SamSmartReports = { load, show, back, run, print, pdf, excel, sheetOpts, excelSpec, sheetNode, state };
 })();
