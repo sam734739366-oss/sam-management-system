@@ -199,6 +199,7 @@ async function run() {
   });
 
   await win.loadFile(path.join(RENDERER, 'login.html'));
+  await js(`localStorage.removeItem('sam.daily.options.v1')`);
   await js(`sam.auth.login('admin','admin123')`);
   await sleep(2800);
 

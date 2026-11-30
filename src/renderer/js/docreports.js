@@ -32,7 +32,8 @@
     category: { icon: 'i-chart', tone: 'tone-info' },
     customer_statement: { icon: 'i-user', tone: 'tone-sell' },
     supplier_statement: { icon: 'i-truck', tone: 'tone-buy' },
-    item_report: { icon: 'i-box', tone: 'tone-produce' }
+    item_report: { icon: 'i-box', tone: 'tone-produce' },
+    total_stock: { icon: 'i-box', tone: 'tone-ok' }
   };
 
   const PERIODS = [
@@ -52,6 +53,8 @@
     kinds: [],
     kind: 'sale',
     mode: 'detail',
+    warehouseMode: 'detail',
+    includeZero: false,
     from: SamUI.today(),
     to: SamUI.today(),
     /* V9 — every filter holds SEVERAL choices; an empty array means «الكل».
@@ -87,6 +90,8 @@
       const raw = JSON.parse(window.localStorage.getItem(STORE) || '{}');
       if (raw && typeof raw === 'object') {
         if (raw.kind) state.kind = raw.kind;
+        if (raw.warehouseMode === 'detail' || raw.warehouseMode === 'aggregate') state.warehouseMode = raw.warehouseMode;
+        if (typeof raw.includeZero === 'boolean') state.includeZero = raw.includeZero;
         if (raw.paper) state.paper = raw.paper;
         if (raw.orient) state.orient = raw.orient;
         if (Array.isArray(raw.buckets)) state.buckets = raw.buckets;
@@ -100,40 +105,115 @@
     try {
       window.localStorage.setItem(STORE, JSON.stringify({
         kind: state.kind, paper: state.paper, orient: state.orient,
+        warehouseMode: state.warehouseMode, includeZero: state.includeZero,
         buckets: state.buckets, cols: state.cols, modes: state.modes
       }));
     } catch (e) { /* ignore */ }
   }
   const colKey = () => `${state.kind}|${state.mode}`;
   const isCustomerRaw = () => state.kind === 'customer_raw';
-  const isAdvanced = () => ['category', 'customer_statement', 'supplier_statement', 'item_report'].includes(state.kind);
+  const isTotalStock = () => state.kind === 'total_stock';
+  const isAdvanced = () => ['category', 'customer_statement', 'supplier_statement', 'item_report', 'total_stock'].includes(state.kind);
   const isStatement = () => state.kind === 'customer_statement' || state.kind === 'supplier_statement';
   const isItemReport = () => state.kind === 'item_report';
+  const WAREHOUSE_MODE_KINDS = new Set([
+    'sale', 'purchase', 'prod_receipt', 'prod_issue', 'sale_return', 'purchase_return',
+    'tolling_in', 'item_report', 'customer_statement', 'supplier_statement', 'warehouse_flow'
+  ]);
+  const supportsWarehouseMode = () => WAREHOUSE_MODE_KINDS.has(state.kind);
+  const warehouseModeApplies = () => {
+    if (!supportsWarehouseMode()) return false;
+    if (state.kind === 'warehouse_flow') return true;
+    if (state.kind === 'item_report') return state.mode === 'summary';
+    if (isStatement()) return true;
+    return state.mode === 'detail';
+  };
+  const warehouseModeLabel = () => state.warehouseId.length === 1 || !warehouseModeApplies() ? 'تفصيل كل مخزن'
+    : state.warehouseMode === 'aggregate' ? 'إجمالي المخازن' : 'تفصيل كل مخزن';
+  const warehouseModeVisible = () => warehouseModeApplies() && state.warehouseId.length !== 1;
+  const warehouseMeta = () => warehouseModeApplies() ? [['طريقة عرض المخازن', warehouseModeLabel()]] : [];
+  const warehouseSheetMeta = () => warehouseMeta().map(([k, v]) => ({ k, v }));
+  const zeroMeta = () => isTotalStock()
+    ? [['الأصناف صفرية الرصيد', state.includeZero ? 'ظاهرة' : 'مخفية']]
+    : [];
+  const zeroSheetMeta = () => zeroMeta().map(([k, v]) => ({ k, v }));
+  const optionFooter = () => (warehouseModeApplies() ? ` · المخازن: ${warehouseModeLabel()}` : '')
+    + (isTotalStock() ? ` · الأصناف صفرية الرصيد: ${state.includeZero ? 'ظاهرة' : 'مخفية'}` : '');
   const defaultMode = (kind) => {
     if (kind === 'customer_raw' || kind === 'category' || isStatementKind(kind)) return 'detail';
     if (kind === 'item_report') return state.modes[kind] || 'summary';
     return state.modes[kind] || 'detail';
   };
   const isStatementKind = (kind) => kind === 'customer_statement' || kind === 'supplier_statement';
+  const artifactScope = () => isTotalStock() ? 'current' : (state.from || 'all');
 
   /* The tracking report has no document shape, bucket or warehouse filter:
      every visible control must answer a real question, so the irrelevant
      controls are hidden rather than left as decorations. */
+  function ensureOptionControls() {
+    if (document.getElementById('drWhModeField')) return;
+    const whField = document.getElementById('drWhField');
+    if (whField && whField.parentElement) {
+      const field = el('div', 'field');
+      field.id = 'drWhModeField';
+      field.innerHTML = '<span>طريقة عرض المخازن</span><div class="dr-seg" id="drWhMode" role="group" aria-label="طريقة عرض المخازن">'
+        + '<button type="button" data-warehouse-mode="detail" aria-pressed="true">تفصيل كل مخزن</button>'
+        + '<button type="button" data-warehouse-mode="aggregate" aria-pressed="false">إجمالي المخازن</button></div>';
+      whField.insertAdjacentElement('afterend', field);
+    }
+    if (document.getElementById('drIncludeZeroField')) return;
+    const category = document.getElementById('drCategory');
+    const categoryField = category && category.closest('.field');
+    if (categoryField && categoryField.parentElement) {
+      const field = el('label', 'field col-check');
+      field.id = 'drIncludeZeroField';
+      field.style.display = 'none';
+      field.style.flexDirection = 'row';
+      field.style.alignItems = 'center';
+      field.style.minHeight = 'var(--ctl-h)';
+      field.innerHTML = '<input type="checkbox" id="drIncludeZero"><span>إظهار الأصناف صفرية الرصيد</span>';
+      categoryField.insertAdjacentElement('afterend', field);
+    }
+  }
+
   function paintSpecial() {
     if (!refs) return;
     const raw = isCustomerRaw();
-    const fixedShape = raw || state.kind === 'category' || isStatement();
+    const totalStock = isTotalStock();
+    const fixedShape = raw || totalStock || state.kind === 'category' || isStatement();
     const modeSection = document.getElementById('drModeSection');
     const bucketSection = document.getElementById('drBucketsSection');
     const whField = document.getElementById('drWhField');
+    const whModeField = document.getElementById('drWhModeField');
+    const zeroField = document.getElementById('drIncludeZeroField');
     const docField = document.getElementById('drDocField');
     const batchField = document.getElementById('drBatchField');
     const back = document.getElementById('btnDocBack');
+    const showWhMode = warehouseModeVisible();
     if (modeSection) modeSection.style.display = fixedShape ? 'none' : '';
-    if (bucketSection) bucketSection.style.display = raw ? 'none' : '';
-    if (whField) whField.style.display = raw ? 'none' : '';
-    if (docField) docField.style.display = state.docIds.length ? '' : 'none';
-    if (batchField) batchField.style.display = state.batchIds.length ? '' : 'none';
+    if (bucketSection) bucketSection.style.display = raw || totalStock ? 'none' : '';
+    if (whField) whField.style.display = raw || totalStock ? 'none' : '';
+    if (whModeField) {
+      whModeField.style.display = showWhMode ? '' : 'none';
+      [...whModeField.querySelectorAll('button')].forEach((b) => {
+        const on = b.dataset.warehouseMode === state.warehouseMode;
+        b.classList.toggle('on', on);
+        b.disabled = !showWhMode;
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+    if (zeroField) {
+      zeroField.style.display = totalStock ? '' : 'none';
+      const zero = document.getElementById('drIncludeZero');
+      if (zero) zero.checked = state.includeZero;
+    }
+    [refs.from, refs.to, refs.party].forEach((node) => {
+      const field = node && node.closest('.field');
+      if (field) field.style.display = totalStock ? 'none' : '';
+    });
+    if (refs.periods) refs.periods.style.display = totalStock ? 'none' : '';
+    if (docField) docField.style.display = !totalStock && state.docIds.length ? '' : 'none';
+    if (batchField) batchField.style.display = !totalStock && state.batchIds.length ? '' : 'none';
     if (back) back.style.display = state.back.length ? '' : 'none';
     const detailMode = refs.mode.querySelector('[data-mode="detail"]');
     const summaryMode = refs.mode.querySelector('[data-mode="summary"]');
@@ -142,6 +222,7 @@
     const explain = document.getElementById('drExplain');
     if (explain) {
       if (raw) explain.textContent = 'متابعة خام العميل تقرير تراكمي: المصروف للإنتاج − التام السليم = ما زال في الإنتاج، والخام غير المصروف + (التام السليم − المسلّم للعميل) = باقٍ في المخازن. الأمبول يساوي العلبة 1:1، والوحدات الأخرى لا تُخلط. الرصيد محسوب حتى نهاية الفترة المختارة.';
+      else if (totalStock) explain.textContent = 'إجمالي المخزون يعرض رصيد كل صنف في كل المخازن مجتمعاً، دون تكرار الصنف لكل مخزن. الأصناف صفرية الرصيد مخفية افتراضياً ويمكن إظهارها بالمربع أدناه. الكميات والكسور تظهر كما هي حتى أربع منازل عشرية.';
       else if (state.kind === 'category') explain.textContent = 'تقرير الفئات يجمع الوارد والصادر والصافي لكل فئة ووحدة. قيمة الفاتورة تظهر مرة واحدة للمستند على أول سطر داخل التقرير، ولا تتكرر بين الفئات. انقر على فئة أو صنف أو رقم مستند لفتح تقريره.';
       else if (isStatement()) explain.textContent = 'كشف الحساب يعرض مستندات الطرف بترتيب التاريخ مع الرصيد الافتتاحي المحسوب من مستندات ما قبل الفترة. المبيعات تزيد حساب العميل والمرتجع يخفضه؛ المشتريات تزيد حساب المورد ومرتجعها يخفضه. لا توجد دفعات نقدية غير مسجلة في البرنامج.';
       else if (isItemReport()) explain.textContent = 'تقرير الصنف يعرض الافتتاحي والوارد والصادر والمتبقي لكل صنف ومخزن. الافتتاحي يشمل رصيد البداية وكل الحركات السابقة للفترة، والتفصيلي يعرض الرصيد الجاري بعد كل حركة. الوحدات لا تُجمع معاً.';
@@ -222,6 +303,8 @@
     return {
       kind: state.kind,
       mode: state.mode,
+      warehouseMode: warehouseModeApplies() ? state.warehouseMode : 'detail',
+      includeZero: state.includeZero,
       dateFrom: state.period === 'all' ? '' : state.from,
       dateTo: state.period === 'all' ? '' : state.to,
       partyId: state.partyId || [],
@@ -329,7 +412,7 @@
     combos.party.opts.onChange = (v) => { state.partyId = v; run(); };
     combos.item.opts.onChange = (v) => { state.itemId = v; run(); };
     combos.category.opts.onChange = (v) => { state.category = v; run(); };
-    combos.wh.opts.onChange = (v) => { state.warehouseId = v; run(); };
+    combos.wh.opts.onChange = (v) => { state.warehouseId = v; paintSpecial(); run(); };
     fillCombos();
   }
 
@@ -393,11 +476,9 @@
   }
 
   /* =====================================================================
-     THE PAPER BUDGET — the preview must be the paper.
-     A portrait A4 is 210mm wide; with 5mm margins only 200mm are left.
-     Columns are kept in order until the budget runs out, and whatever does
-     not fit is NAMED in an Arabic line instead of being squeezed into an
-     overlap the customer cannot read.
+     PRINT COLUMN WIDTHS — every active backend column stays on screen,
+     paper, PDF and Excel. The chosen paper scales these proportions; it
+     never silently removes a column.
      ===================================================================== */
   const COL_MM = {
     externalNo: 20, docDate: 20, moveDate: 20, docKindAr: 22, docTypeAr: 22, partyName: 28, warehouseName: 22,
@@ -409,29 +490,7 @@
     delivered: 20, inWarehouse: 21, inProduction: 21, rawInWarehouse: 17,
     finishedInWarehouse: 17, producedDefect: 17, returned: 17
   };
-  function paperWidthMM() {
-    const w = state.paper === 'a5' ? 148 : 210;
-    const h = state.paper === 'a5' ? 210 : 297;
-    return (state.orient === 'landscape' ? h : w) - 10;
-  }
-  /* V9 — what the paper keeps when it cannot keep everything.
-     The customer asked for the invoice value in so many words, so it is
-     never the column that gets dropped: the money, the number of the
-     document, the item and the quantity come first. A column that carries
-     nothing but zeros is not worth paper at all and gives its room away. */
-  /* the note is information the customer typed himself, so it outranks the
-     derived pack columns — those are often zero and give their room away */
-  const PAPER_PRIORITY = ['externalNo', 'docDate', 'moveDate', 'category', 'itemName', 'pieces', 'invoiceValue',
-    'value', 'signedValue', 'balance', 'opening', 'note', 'docKindAr', 'docTypeAr', 'inQty', 'outQty', 'delta', 'net', 'baseUnit', 'partyName',
-    'cartons', 'bags', 'bucketAr', 'warehouseName', 'itemCount', 'moves'];
-  /* On a narrow sheet the customer's three answers must survive even when
-     the explanatory columns do not: delivered, in warehouses, in production. */
-  const RAW_PAPER_PRIORITY = ['batchNo', 'unitLabel', 'delivered', 'inWarehouse', 'inProduction',
-    'received', 'issued', 'producedGood', 'itemName', 'partyName', 'docDate',
-    'rawInWarehouse', 'finishedInWarehouse', 'producedDefect', 'returned', 'warehouseName', 'note'];
-  /* A5 portrait is only 138mm inside the 5mm margins. The six batch
-     quantities and their identity still fit when the columns are compact;
-     none of the customer's answers is sacrificed to explanatory columns. */
+  /* A5 portrait keeps the customer-raw identity and quantities compact. */
   const RAW_A5_MM = {
     batchNo: 14, itemName: 20, unitLabel: 18, received: 13, issued: 13,
     producedGood: 13, delivered: 14, inWarehouse: 14, inProduction: 14,
@@ -440,29 +499,6 @@
   };
   const narrowRaw = () => isCustomerRaw() && state.paper === 'a5' && state.orient !== 'landscape';
   const paperColMM = (c) => (narrowRaw() && RAW_A5_MM[c.key]) || COL_MM[c.key] || 24;
-  const prio = (c) => {
-    const i = (isCustomerRaw() ? RAW_PAPER_PRIORITY : PAPER_PRIORITY).indexOf(c.key);
-    return i < 0 ? 99 : i;
-  };
-
-  function paperColumns() {
-    const act = activeColumns();
-    const rows = (state.res && state.res.rows) || [];
-    const useful = act.filter((c) => {
-      if (['cartons', 'bags', 'unitCount'].indexOf(c.key) < 0) return true;
-      return rows.some((r) => SamDB.n(r[c.key]) !== 0);
-    });
-    const budget = paperWidthMM();
-    const kept = new Set();
-    let used = 0;
-    useful.slice().sort((a, b) => prio(a) - prio(b)).forEach((c) => {
-      const mm = paperColMM(c);
-      if (used + mm <= budget) { kept.add(c.key); used += mm; }
-    });
-    const keep = useful.filter((c) => kept.has(c.key));
-    if (!keep.length && act.length) { keep.push(act[0]); kept.add(act[0].key); }
-    return { keep, hidden: act.filter((c) => !kept.has(c.key)) };
-  }
 
   /* ---------------- one cell, one truth ---------------- */
   /* =====================================================================
@@ -490,9 +526,14 @@
     finishedInWarehouse: 'var(--c-ok)', producedDefect: 'var(--c-warn)', returned: 'var(--c-pretn)'
   };
 
+  /** Decimal quantities keep four places when present; integers stay clean. */
+  function quantityFmt(v) {
+    return SamDB.n(v).toLocaleString('en-US', { maximumFractionDigits: 4 });
+  }
+
   function cellHtml(row, c, print) {
     const v = row[c.key];
-    if ((c.num || c.money) && v == null) {
+    if ((c.num || c.money || c.fraction) && v == null) {
       const why = row.unitCompatible === false ? 'الوحدة الخام والتام غير متطابقة — لا يوجد رصيد مجموع مؤكد' : 'لا توجد قيمة';
       return `<span title="${esc(why)}" style="opacity:.55;font-weight:800">—</span>`;
     }
@@ -511,6 +552,12 @@
     if (c.key === 'docKindAr' || c.key === 'docTypeAr') {
       const key = row.docKind || row.docType || '';
       return `<b style="color:${KIND_COLOR[key] || 'var(--c-plain)'};font-weight:800">${esc(String(v == null ? '' : v))}</b>`;
+    }
+    if (c.fraction) {
+      const n = SamDB.n(v);
+      const col = c.signed ? (n > 0 ? 'var(--c-ok)' : n < 0 ? 'var(--c-pretn)' : 'var(--c-plain)')
+        : (NUM_COLOR[c.key] || 'var(--ink)');
+      return `<span class="num" style="font-weight:800;color:${col}">${c.signed && n > 0 ? '+' : ''}${quantityFmt(n)}</span>`;
     }
     if (c.money) return v == null ? '<span style="opacity:.45">—</span>' : `<b style="color:var(--c-ok)">${SamDB.fmt(SamDB.n(v))}</b>`;
     if (c.signed) {
@@ -559,6 +606,7 @@
   function reportSnapshot() {
     return {
       kind: state.kind, mode: state.mode,
+      warehouseMode: state.warehouseMode, includeZero: state.includeZero,
       partyId: state.partyId.slice(), itemId: state.itemId.slice(), category: state.category.slice(),
       warehouseId: state.warehouseId.slice(), buckets: state.buckets.slice(), docIds: state.docIds.slice(),
       batchIds: state.batchIds.slice(), period: state.period, from: state.from, to: state.to
@@ -567,6 +615,7 @@
 
   function openDrill(drill) {
     if (!drill || drill.id == null || drill.id === '') return;
+    const fromTotalStock = isTotalStock();
     state.back.push(reportSnapshot());
     state.kind = drill.kind;
     state.mode = defaultMode(drill.kind);
@@ -575,13 +624,23 @@
     else if (drill.type === 'category') state.category = [drill.id];
     else if (drill.type === 'item') { state.itemId = [drill.id]; state.mode = 'summary'; }
     else if (drill.type === 'doc') state.docIds = [drill.id];
-    paintSpecial(); paintKinds(); paintMode(); fillCombos(); run();
+    /* The stock snapshot has no period, warehouse or bucket filter. Those
+       controls may still hold older hidden values, so an item drill starts
+       from the same all-warehouse, all-period, good+defect scope. */
+    if (fromTotalStock && drill.type === 'item') {
+      state.warehouseId = [];
+      state.buckets = ['good', 'defect'];
+      applyPeriod('all');
+    }
+    paintSpecial(); paintKinds(); paintMode(); paintBuckets(); fillCombos(); run();
   }
 
   function goBack() {
     const prev = state.back.pop();
     if (!prev) return;
     state.kind = prev.kind; state.mode = prev.mode;
+    state.warehouseMode = prev.warehouseMode === 'aggregate' ? 'aggregate' : 'detail';
+    state.includeZero = prev.includeZero === true;
     state.partyId = prev.partyId; state.itemId = prev.itemId; state.category = prev.category;
     state.warehouseId = prev.warehouseId; state.buckets = prev.buckets; state.docIds = prev.docIds;
     state.batchIds = prev.batchIds || [];
@@ -609,6 +668,8 @@
     } else if (isItemReport()) {
       html = card('عدد الصفوف', t.rows, state.mode === 'summary' ? 'صنف / مخزن' : 'حركة', 'docs')
         + card('عدد الحركات', t.moves, 'حركة', 'lines');
+    } else if (isTotalStock()) {
+      html = card('عدد الأصناف', t.rows, 'صنف', 'docs');
     }
     (t.byUnit || []).forEach((u) => {
       if (state.kind === 'category') {
@@ -621,8 +682,12 @@
           + `<small>وارد ${SamDB.fmt(u.inQty)} · صادر ${SamDB.fmt(u.outQty)}</small></div>`;
       } else if (isItemReport()) {
         html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
-          + `<b>${SamDB.fmt(SamDB.n(u.balance))}</b><span class="unit">${esc(u.unit)} — متبقي</span>`
-          + `<small>افتتاحي ${SamDB.fmt(u.opening)} · وارد ${SamDB.fmt(u.inQty)} · صادر ${SamDB.fmt(u.outQty)}</small></div>`;
+          + `<b>${quantityFmt(u.balance)}</b><span class="unit">${esc(u.unit)} — متبقي</span>`
+          + `<small>افتتاحي ${quantityFmt(u.opening)} · وارد ${quantityFmt(u.inQty)} · صادر ${quantityFmt(u.outQty)}</small></div>`;
+      } else if (isTotalStock()) {
+        html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
+          + `<b>${quantityFmt(u.total)}</b><span class="unit">${esc(u.unit)} — رصيد إجمالي</span>`
+          + `<small>سليم ${quantityFmt(u.good)} · تالف ${quantityFmt(u.defect)}</small></div>`;
       }
     });
     return html;
@@ -653,11 +718,15 @@
     }
     /* a flow report totals what entered and what left; a document report
        totals the money of the papers. Each in the unit of the thing. */
-    const flow = t.inQty !== undefined;
+    const flow = state.kind === 'warehouse_flow';
+    const scalarFlow = flow && t.inQty != null;
     let html = flow
-      ? card('إجمالي الوارد', t.inQty, 'كل الوحدات', 'docs')
-        + card('إجمالي الصادر', t.outQty, 'كل الوحدات', 'lines')
-        + card('الصافي', t.net, 'وارد − صادر', 'money')
+      ? (scalarFlow
+        ? card('إجمالي الوارد', t.inQty, 'كل الوحدات', 'docs')
+          + card('إجمالي الصادر', t.outQty, 'كل الوحدات', 'lines')
+          + card('الصافي', t.net, 'وارد − صادر', 'money')
+        : '<div class="dr-tot unit"><span class="lbl">الإجماليات</span><b>كل وحدة على حدة</b>'
+          + '<span class="unit">لا تُجمع أمبول مع علبة</span></div>')
       : card('قيمة الفواتير', t.value, CURRENCY, 'money');
     html += card(flow ? 'عدد الحركات' : 'عدد المستندات', flow ? t.moves : t.documents, flow ? 'حركة' : 'مستند', 'docs');
     html += card('عدد الأسطر', t.rows, 'سطر', 'lines');
@@ -685,23 +754,25 @@
     const cols = activeColumns();
     refs.title.textContent = res.title;
     const countUnit = isCustomerRaw() ? 'دفعة'
-      : state.kind === 'category' ? 'فئة / وحدة'
-        : isItemReport() ? (state.mode === 'summary' ? 'صنف / مخزن' : 'حركة')
-          : state.mode === 'summary' ? 'مستند' : 'سطر';
+      : isTotalStock() ? 'صنف'
+        : state.kind === 'category' ? 'فئة / وحدة'
+          : isItemReport() ? (state.mode === 'summary' ? 'صنف / مخزن' : 'حركة')
+            : state.mode === 'summary' ? 'مستند' : 'سطر';
     refs.count.textContent = `${SamDB.fmt(res.rows.length)} ${countUnit}`;
     refs.totals.innerHTML = totalsHtml();
 
-    const head = `<thead><tr>${cols.map((c) => `<th class="${c.pic ? 'pic' : ''} ${c.num || c.money ? 'num' : ''}">${esc(c.label)}</th>`).join('')}</tr></thead>`;
+    const head = `<thead><tr>${cols.map((c) => `<th class="${c.pic ? 'pic' : ''} ${c.num || c.money || c.fraction ? 'num' : ''}">${esc(c.label)}</th>`).join('')}</tr></thead>`;
     const body = res.rows.map((r) => `<tr class="dr-row ${r.docFirst ? 'doc-first' : ''}" data-doc="${r.docId || ''}">`
       + cols.map((c) => {
         const d = drillFor(r, c);
         const attr = d ? ` data-drill="${d.type}" data-id="${esc(String(d.id))}" data-kind="${esc(d.kind)}" style="cursor:pointer"` : '';
-        return `<td class="${c.num || c.money ? 'num' : ''}"${attr}>${cellHtml(r, c, false)}</td>`;
+        return `<td class="${c.num || c.money || c.fraction ? 'num' : ''}"${attr}>${cellHtml(r, c, false)}</td>`;
       }).join('') + '</tr>').join('');
     refs.tbl.innerHTML = head + `<tbody>${body}</tbody>`;
     toggleEmpty(refs.empty, refs.tbl, res.rows.length === 0);
     if (!res.rows.length) {
-      if (isCustomerRaw()) emptyState(refs.empty, 'i-search', 'لا توجد دفعات خام عميل بهذه الخيارات', 'جرّب «كل الفترات» أو اختر «الكل» في الفلاتر.');
+      if (isTotalStock()) emptyState(refs.empty, { icon: 'i-search', title: 'لا توجد أصناف بهذه الخيارات', hint: 'الأصناف صفرية الرصيد مخفية افتراضياً؛ فعّل «إظهار الأصناف صفرية الرصيد» أو اختر «الكل» في الصنف والفئة.' });
+      else if (isCustomerRaw()) emptyState(refs.empty, 'i-search', 'لا توجد دفعات خام عميل بهذه الخيارات', 'جرّب «كل الفترات» أو اختر «الكل» في الفلاتر.');
       else if (isAdvanced()) emptyState(refs.empty, 'i-search', 'لا توجد بيانات بهذه الخيارات', 'جرّب «كل الفترات» أو اختر «الكل» في الفلاتر.');
       else emptyState(refs.empty, 'i-search', 'لا توجد مستندات بهذه الخيارات', 'جرّب «كل الفترات» أو اختر «الكل» في الفلاتر.');
     }
@@ -709,20 +780,18 @@
     const per = state.period === 'all' ? 'كل الفترات' : `${state.from || '…'} ← ${state.to || '…'}`;
     const docFilter = state.docIds.length ? `<span>النطاق: <b>مستند محدد (${SamDB.fmt(state.docIds.length)})</b></span>` : '';
     const batchFilter = state.batchIds.length ? `<span>النطاق: <b>دفعة محددة (${SamDB.fmt(state.batchIds.length)})</b></span>` : '';
+    const whFilter = warehouseModeApplies()
+      ? `<span>المخازن: <b>${esc(warehouseModeLabel())}</b></span>` : '';
+    const zeroFilter = isTotalStock()
+      ? `<span>الأصناف صفرية الرصيد: <b>${state.includeZero ? 'ظاهرة' : 'مخفية'}</b></span>` : '';
     refs.foot.innerHTML = isCustomerRaw()
       ? `<span>الفترة: <b>${esc(per)}</b></span>${batchFilter}<span>الرصيد: <b>تراكمي حتى نهاية الفترة</b></span>`
-      : `<span>الفترة: <b>${esc(per)}</b></span>${docFilter}${batchFilter}`
-        + `<span>الحالات: <b>${esc(state.buckets.map((b) => (BUCKETS.find((x) => x.key === b) || {}).label).join(' + '))}</b></span>`
-        + `<span>الشكل: <b>${state.mode === 'summary' ? 'ملخّص' : 'تفصيلي'}</b></span>`;
+      : isTotalStock()
+        ? `<span>النطاق: <b>إجمالي كل المخازن</b></span>${zeroFilter}`
+        : `<span>الفترة: <b>${esc(per)}</b></span>${docFilter}${batchFilter}`
+          + `<span>الحالات: <b>${esc(state.buckets.map((b) => (BUCKETS.find((x) => x.key === b) || {}).label).join(' + '))}</b></span>`
+          + `<span>الشكل: <b>${state.mode === 'summary' ? 'ملخّص' : 'تفصيلي'}</b></span>${whFilter}`;
 
-    const fit = paperColumns();
-    if (fit.hidden.length) {
-      refs.fitNote.style.display = '';
-      refs.fitNote.innerHTML = `${iconTile('i-warn', 'tone-warn', 'xs')}<span>على الورق (${state.paper.toUpperCase()} ${state.orient === 'landscape' ? 'أفقي' : 'عمودي'}) لا يسع العرض إلا ${fit.keep.length} عموداً، وأُخفي: <b>${esc(fit.hidden.map((c) => c.label).join(' · '))}</b>. وسّع الورق أو اختر «أفقي» أو أخفِ أعمدة أقل أهمية لتظهر كلها.</span>`;
-    } else {
-      refs.fitNote.style.display = 'none';
-      refs.fitNote.innerHTML = '';
-    }
     paintCols();
   }
 
@@ -760,19 +829,27 @@
     const rows = (t.byUnit || []).map((u) => {
       if (state.kind === 'category') return `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.inQty)}</td><td>${SamDB.fmt(u.outQty)}</td><td>${SamDB.fmt(u.net)}</td><td>${SamDB.fmt(u.value)}</td></tr>`;
       if (isStatement()) return `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.inQty)}</td><td>${SamDB.fmt(u.outQty)}</td><td>${SamDB.fmt(u.net)}</td></tr>`;
+      if (isTotalStock()) return `<tr><td>${esc(u.unit)}</td><td>${quantityFmt(u.good)}</td><td>${quantityFmt(u.defect)}</td><td>${quantityFmt(u.total)}</td></tr>`;
       return `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.opening)}</td><td>${SamDB.fmt(u.inQty)}</td><td>${SamDB.fmt(u.outQty)}</td><td>${SamDB.fmt(u.balance)}</td></tr>`;
     }).join('');
     const heads = state.kind === 'category'
       ? '<th>الوحدة</th><th>وارد</th><th>صادر</th><th>الصافي</th><th>قيمة الفواتير</th>'
       : isStatement()
         ? '<th>الوحدة</th><th>وارد</th><th>صادر</th><th>الصافي</th>'
-        : '<th>الوحدة</th><th>افتتاحي</th><th>وارد</th><th>صادر</th><th>المتبقي</th>';
+        : isTotalStock()
+          ? '<th>الوحدة</th><th>سليم</th><th>تالف</th><th>الإجمالي</th>'
+          : '<th>الوحدة</th><th>افتتاحي</th><th>وارد</th><th>صادر</th><th>المتبقي</th>';
     return `<div style="margin-top:4mm"><b>الإجماليات — كل وحدة على حدة</b>`
       + `<table class="tbl" style="width:100%;table-layout:fixed"><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
   function advancedSheetHead(t) {
     const per = state.period === 'all' ? 'كل الفترات' : `${state.from} ← ${state.to}`;
+    if (isTotalStock()) return [
+      { k: 'عدد الأصناف', v: SamDB.fmt(t.rows) },
+      { k: 'الإجماليات', v: 'كل وحدة على حدة' },
+      ...zeroSheetMeta()
+    ];
     if (state.kind === 'category') return [
       { k: 'الفترة', v: per },
       { k: 'عدد المستندات', v: SamDB.fmt(t.documents) },
@@ -795,11 +872,12 @@
 
   function sheetOpts() {
     const res = state.res;
-    const fit = paperColumns();
-    const cols = fit.keep;
+    const cols = activeColumns();
     const head = `<tr>${cols.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr>`;
     const body = res.rows.map((r) => `<tr class="${r.docFirst ? 'doc-first' : ''}">`
       + cols.map((c) => `<td>${cellHtml(r, c, true)}</td>`).join('') + '</tr>').join('');
+    const mmTotal = cols.reduce((sum, c) => sum + paperColMM(c), 0) || 1;
+    const colgroup = `<colgroup>${cols.map((c) => `<col style="width:${(paperColMM(c) / mmTotal * 100).toFixed(2)}%">`).join('')}</colgroup>`;
     const t = res.totals;
     const per = state.period === 'all' ? 'كل الفترات' : `${state.from} ← ${state.to}`;
     if (isCustomerRaw()) {
@@ -808,8 +886,6 @@
       const unitWarning = t.incompatibleBatches
         ? `<p style="margin:0 0 3mm;padding:2.5mm 3mm;border:1px solid #f3c58b;background:#fff8e8;border-radius:2mm;font-size:9pt;font-weight:700;text-align:center">تنبيه: ${SamDB.fmt(t.incompatibleBatches)} دفعات بوحدات مختلفة — لا تُجمع أرصدتها؛ تظهر كميات الخام والتام منفصلة، والرصيد المجموع بعلامة —.</p>`
         : '';
-      const mmTotal = cols.reduce((sum, c) => sum + paperColMM(c), 0) || 1;
-      const colgroup = `<colgroup>${cols.map((c) => `<col style="width:${(paperColMM(c) / mmTotal * 100).toFixed(2)}%">`).join('')}</colgroup>`;
       return {
         title: `تقرير ${res.title}`,
         subtitle: `سطر لكل دفعة · رصيد تراكمي حتى نهاية الفترة · ${per}`,
@@ -831,35 +907,35 @@
         dense: false,
         landscape: state.orient === 'landscape',
         paper: state.paper,
-        footer: `SAM Management System — تقرير ${res.title}`
-          + (fit.hidden.length ? ` · أُخفي من الورق: ${fit.hidden.map((c) => c.label).join(' · ')}` : ''),
+        footer: `SAM Management System — تقرير ${res.title}${optionFooter()}`,
         kind: 'report'
       };
     }
     if (isAdvanced()) {
-      const subtitle = state.kind === 'category' ? 'سطر لكل فئة ووحدة'
-        : isStatement() ? 'سطر لكل صنف — القيمة مرة واحدة والرصيد جارٍ'
-          : state.mode === 'summary' ? 'ملخّص — سطر لكل صنف ومخزن' : 'تفصيلي — كل حركة ورصيدها الجاري';
+      const subtitle = isTotalStock() ? 'رصيد كل صنف في إجمالي المخازن'
+        : state.kind === 'category' ? 'سطر لكل فئة ووحدة'
+          : isStatement() ? 'سطر لكل صنف — القيمة مرة واحدة والرصيد جارٍ'
+            : state.mode === 'summary' ? 'ملخّص — سطر لكل صنف ومخزن' : 'تفصيلي — كل حركة ورصيدها الجاري';
       return {
         title: isStatement() ? res.title : `تقرير ${res.title}`,
-        subtitle: `${subtitle} · ${per}`,
-        docRef: `DR-${state.kind}-${state.from || 'all'}-${state.to || 'all'}`,
+        subtitle: isTotalStock() ? subtitle : `${subtitle} · ${per}`,
+        docRef: `DR-${state.kind}-${artifactScope()}${isTotalStock() ? '' : `-${state.to || 'all'}`}`,
         docRefLabel: 'رقم التقرير',
-        head: advancedSheetHead(t),
+        head: [...advancedSheetHead(t), ...warehouseSheetMeta()],
         bodyHtml: `
           <table class="tbl" style="width:100%;table-layout:fixed">
-            <thead>${head}</thead><tbody>${body}</tbody>
+            ${colgroup}<thead>${head}</thead><tbody>${body}</tbody>
           </table>
           ${advancedTotalsTable(t)}`,
         dense: false,
         landscape: state.orient === 'landscape',
         paper: state.paper,
-        footer: `SAM Management System — تقرير ${res.title}`
-          + (fit.hidden.length ? ` · أُخفي من الورق: ${fit.hidden.map((c) => c.label).join(' · ')}` : ''),
+        footer: `SAM Management System — تقرير ${res.title}${optionFooter()}`,
         kind: 'report'
       };
     }
-    const flow = t.inQty !== undefined;
+    const flow = state.kind === 'warehouse_flow';
+    const scalarFlow = flow && t.inQty != null;
     const unitRows = (t.byUnit || []).map((u) => (flow
       ? `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.inQty)}</td><td>${SamDB.fmt(u.outQty)}</td><td>${SamDB.fmt(u.net)}</td></tr>`
       : `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.pieces)}</td>`
@@ -869,22 +945,29 @@
       subtitle: `${state.mode === 'summary' ? 'ملخّص — سطر لكل مستند' : 'تفصيلي — سطر لكل صنف'} · ${per}`,
       docRef: `DR-${state.kind}-${state.from || 'all'}`,
       docRefLabel: 'رقم التقرير',
-      head: flow
-        ? [
-          { k: 'الفترة', v: per },
-          { k: 'إجمالي الوارد', v: SamDB.fmt(t.inQty) },
-          { k: 'إجمالي الصادر', v: SamDB.fmt(t.outQty) },
-          { k: 'الصافي', v: SamDB.fmt(t.net) }
-        ]
-        : [
-          { k: 'الفترة', v: per },
-          { k: 'عدد المستندات', v: SamDB.fmt(t.documents) },
-          { k: 'عدد الأسطر', v: SamDB.fmt(t.rows) },
-          { k: 'قيمة الفواتير', v: `${SamDB.fmt(t.value)} ${CURRENCY}` }
-        ],
+      head: [
+        ...(flow
+          ? [
+            { k: 'الفترة', v: per },
+            ...(scalarFlow
+              ? [
+                { k: 'إجمالي الوارد', v: SamDB.fmt(t.inQty) },
+                { k: 'إجمالي الصادر', v: SamDB.fmt(t.outQty) },
+                { k: 'الصافي', v: SamDB.fmt(t.net) }
+              ]
+              : [{ k: 'الإجماليات', v: 'كل وحدة على حدة' }])
+          ]
+          : [
+            { k: 'الفترة', v: per },
+            { k: 'عدد المستندات', v: SamDB.fmt(t.documents) },
+            { k: 'عدد الأسطر', v: SamDB.fmt(t.rows) },
+            { k: 'قيمة الفواتير', v: `${SamDB.fmt(t.value)} ${CURRENCY}` }
+          ]),
+        ...warehouseSheetMeta()
+      ],
       bodyHtml: `
         <table class="tbl" style="width:100%;table-layout:fixed">
-          <thead>${head}</thead><tbody>${body}</tbody>
+          ${colgroup}<thead>${head}</thead><tbody>${body}</tbody>
         </table>
         <div style="margin-top:4mm"><b>الإجماليات — كل شيء بوحدته</b>
           <table class="tbl" style="width:100%">
@@ -897,8 +980,7 @@
       dense: false,
       landscape: state.orient === 'landscape',
       paper: state.paper,
-      footer: `SAM Management System — تقرير ${res.title}`
-        + (fit.hidden.length ? ` · أُخفي من الورق: ${fit.hidden.map((c) => c.label).join(' · ')}` : ''),
+      footer: `SAM Management System — تقرير ${res.title}${optionFooter()}`,
       /* a report is not a document — the signature band stays OPTIONAL and
          empty until the customer adds the names he wants */
       kind: 'report'
@@ -916,7 +998,7 @@
     const r = await SamUI.exportPdf(node, {
       landscape: state.orient === 'landscape',
       paper: state.paper,
-      fileName: `SAM-${state.kind}-${state.from || 'all'}.pdf`
+      fileName: `SAM-${state.kind}-${artifactScope()}.pdf`
     });
     if (r && r.ok) toast(`تم حفظ الملف: ${r.path}`, 'ok', 5200);
     else if (r && !r.canceled) toast(r.error || 'تعذّر حفظ الملف', 'bad');
@@ -929,14 +1011,12 @@
     const cols = activeColumns();
     const columns = cols.map((c) => ({
       header: c.label, key: c.key, bold: c.pic || c.key === 'externalNo' || c.key === 'batchNo',
-      num: !!(c.num || c.money), fmt: c.money ? '#,##0.00' : '#,##0'
+      num: !!(c.num || c.money || c.fraction),
+      fmt: c.fmt || (c.fraction ? '#,##0.####' : c.money ? '#,##0.00' : '#,##0')
     }));
-    const withItemCode = state.mode === 'detail' && res.rows.some((r) => r.itemCode);
-    if (withItemCode) columns.unshift({ header: 'كود الصنف', key: 'itemCode' });
     const rows = res.rows.map((r) => {
       const o = {};
-      cols.forEach((c) => { o[c.key] = (c.num || c.money) ? (r[c.key] == null ? null : SamDB.n(r[c.key])) : (r[c.key] == null ? '' : String(r[c.key])); });
-      if (withItemCode) o.itemCode = r.itemCode || '';
+      cols.forEach((c) => { o[c.key] = (c.num || c.money || c.fraction) ? (r[c.key] == null ? null : SamDB.n(r[c.key])) : (r[c.key] == null ? '' : String(r[c.key])); });
       return o;
     });
     if (isCustomerRaw()) {
@@ -953,6 +1033,7 @@
         ['الشكل', 'سطر لكل دفعة — رصيد تراكمي حتى نهاية الفترة'],
         ['عدد الدفعات', SamDB.fmt(t.batches)],
         ['قاعدة الوحدة', 'الأمبول يساوي العلبة 1:1 — لا تُخلط الوحدات الأخرى'],
+        ...warehouseMeta(), ...zeroMeta(),
         ...(t.incompatibleBatches ? [['تنبيه الوحدات', `${SamDB.fmt(t.incompatibleBatches)} دفعات بوحدات مختلفة — أرصدتها المجمعة فارغة، وكميات الخام والتام منفصلة.`]] : [])
       ];
       (t.byUnit || []).forEach((u) => {
@@ -980,12 +1061,16 @@
         if (cols.some((c) => c.key === 'balance')) totals.push({ key: 'balance', value: t.balance });
       }
       const meta = [
-        ['الفترة', state.period === 'all' ? 'كل الفترات' : `${state.from} ← ${state.to}`],
-        ['الشكل', state.kind === 'category' ? 'سطر لكل فئة ووحدة'
-          : isStatement() ? 'كشف مستندات — القيمة مرة واحدة والرصيد جارٍ'
-            : state.mode === 'summary' ? 'ملخّص صنف/مخزن' : 'تفصيل كل حركة']
+        ...(isTotalStock() ? [] : [['الفترة', state.period === 'all' ? 'كل الفترات' : `${state.from} ← ${state.to}`]]),
+        ['الشكل', isTotalStock() ? 'إجمالي رصيد كل صنف في كل المخازن'
+          : state.kind === 'category' ? 'سطر لكل فئة ووحدة'
+            : isStatement() ? 'كشف مستندات — القيمة مرة واحدة والرصيد جارٍ'
+              : state.mode === 'summary' ? 'ملخّص صنف/مخزن' : 'تفصيل كل حركة'],
+        ...warehouseMeta(), ...zeroMeta()
       ];
-      if (state.kind === 'category') {
+      if (isTotalStock()) {
+        meta.push(['عدد الأصناف', SamDB.fmt(t.rows)]);
+      } else if (state.kind === 'category') {
         meta.push(['عدد المستندات', SamDB.fmt(t.documents)]);
         meta.push(['قيمة الفواتير', `${SamDB.fmt(t.value)} ${CURRENCY}`]);
       } else if (isStatement()) {
@@ -996,7 +1081,11 @@
         meta.push(['عدد الحركات', SamDB.fmt(t.moves)]);
       }
       (t.byUnit || []).forEach((u) => {
-        if (state.kind === 'category') {
+        if (isTotalStock()) {
+          meta.push([`إجمالي سليم ${u.unit}`, quantityFmt(u.good)]);
+          meta.push([`إجمالي تالف ${u.unit}`, quantityFmt(u.defect)]);
+          meta.push([`إجمالي رصيد ${u.unit}`, quantityFmt(u.total)]);
+        } else if (state.kind === 'category') {
           meta.push([`إجمالي صافي ${u.unit}`, SamDB.fmt(u.net)]);
           meta.push([`إجمالي قيمة ${u.unit}`, `${SamDB.fmt(u.value)} ${CURRENCY}`]);
         } else if (isStatement()) {
@@ -1010,14 +1099,18 @@
         }
       });
       return {
-        fileName: `SAM-${state.kind}-${state.from || 'all'}-${state.to || 'all'}.xlsx`,
+        fileName: isTotalStock() ? `SAM-${state.kind}-current.xlsx`
+          : `SAM-${state.kind}-${state.from || 'all'}-${state.to || 'all'}.xlsx`,
         sheetName: res.title, title: `تقرير ${res.title}`,
         subtitle: 'SAM Management System — إجماليات كل وحدة على حدة',
         meta, columns, rows, totals
       };
     }
-    const totals = [{ key: 'pieces', value: res.totals.pieces }];
-    if (res.totals.inQty !== undefined) {
+    const flow = state.kind === 'warehouse_flow';
+    const scalarFlow = flow && res.totals.inQty != null;
+    const totals = [];
+    if (!flow || res.totals.pieces != null) totals.push({ key: 'pieces', value: res.totals.pieces });
+    if (scalarFlow) {
       totals.push({ key: 'inQty', value: res.totals.inQty });
       totals.push({ key: 'outQty', value: res.totals.outQty });
       totals.push({ key: 'net', value: res.totals.net });
@@ -1034,13 +1127,16 @@
       meta: [
         ['الفترة', state.period === 'all' ? 'كل الفترات' : `${state.from} ← ${state.to}`],
         ['الشكل', state.mode === 'summary' ? 'ملخّص' : 'تفصيلي'],
+        ...warehouseMeta(), ...zeroMeta(),
         ['عدد المستندات', SamDB.fmt(res.totals.documents)],
-        ...(res.totals.inQty !== undefined
-          ? [['إجمالي الوارد', SamDB.fmt(res.totals.inQty)],
-            ['إجمالي الصادر', SamDB.fmt(res.totals.outQty)],
-            ['الصافي', SamDB.fmt(res.totals.net)]]
+        ...(flow
+          ? (scalarFlow
+            ? [['إجمالي الوارد', SamDB.fmt(res.totals.inQty)],
+              ['إجمالي الصادر', SamDB.fmt(res.totals.outQty)],
+              ['الصافي', SamDB.fmt(res.totals.net)]]
+            : [['الإجماليات', 'كل وحدة على حدة']])
           : [['قيمة الفواتير', `${SamDB.fmt(res.totals.value)} ${CURRENCY}`]]),
-        ...((res.totals.byUnit || []).map((u) => (res.totals.inQty !== undefined
+        ...((res.totals.byUnit || []).map((u) => (flow
           ? [`إجمالي ${u.unit} — صافي`, SamDB.fmt(u.net)]
           : [`إجمالي ${u.unit}`, SamDB.fmt(u.pieces)])))
       ],
@@ -1079,8 +1175,19 @@
     [...refs.mode.querySelectorAll('button')].forEach((b) => b.addEventListener('click', () => {
       state.mode = b.dataset.mode;
       state.modes[state.kind] = state.mode;
-      writeStore(); paintMode(); run();
+      writeStore(); paintSpecial(); paintMode(); run();
     }));
+    const whMode = document.getElementById('drWhMode');
+    if (whMode) [...whMode.querySelectorAll('button')].forEach((b) => b.addEventListener('click', () => {
+      if (b.disabled || !warehouseModeVisible()) return;
+      state.warehouseMode = b.dataset.warehouseMode === 'aggregate' ? 'aggregate' : 'detail';
+      writeStore(); paintSpecial(); run();
+    }));
+    const includeZero = document.getElementById('drIncludeZero');
+    if (includeZero) includeZero.addEventListener('change', () => {
+      state.includeZero = includeZero.checked === true;
+      writeStore(); paintSpecial(); run();
+    });
     [...refs.paper.querySelectorAll('button')].forEach((b) => b.addEventListener('click', () => {
       if (b.dataset.paper) state.paper = b.dataset.paper;
       if (b.dataset.orient) state.orient = b.dataset.orient;
@@ -1124,6 +1231,7 @@
 
   async function load() {
     readStore();
+    ensureOptionControls();
     refs = {
       kinds: document.getElementById('drKinds'),
       periods: document.getElementById('drPeriods'),
@@ -1138,7 +1246,6 @@
       buckets: document.getElementById('drBuckets'),
       paper: document.getElementById('drPaper'),
       cols: document.getElementById('drCols'),
-      fitNote: document.getElementById('drFitNote'),
       totals: document.getElementById('drTotals'),
       title: document.getElementById('drTitle'),
       count: document.getElementById('drCount'),

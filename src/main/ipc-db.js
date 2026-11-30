@@ -101,6 +101,7 @@ const API = {
      «حركة المخازن» reads the ledger instead of the documents, and returns
      the same shape, so one dispatch point serves the whole screen. */
   docReport: (filters) => {
+    if (filters && filters.kind === 'total_stock') return d.totalStockReport(filters);
     if (filters && filters.kind === 'customer_raw') return d.customerRawReport(filters);
     if (filters && filters.kind === 'warehouse_flow') return d.stockFlowReport(filters);
     if (filters && filters.kind === 'category') return d.categoryReport(filters);

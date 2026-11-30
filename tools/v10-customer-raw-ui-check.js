@@ -90,7 +90,7 @@ app.whenReady().then(async () => {
 
     const kinds = await js(`[...document.querySelectorAll('#drKinds .dr-kind')].map(b => b.dataset.kind)`);
     check('زر متابعة خام العميل ظاهر', kinds.includes('customer_raw'), kinds);
-    check('التقرير الجديد يضيف نوعاً دون حذف نوع', kinds.length === 13 && kinds.includes('warehouse_flow'), kinds);
+    check('التقرير الجديد يضيف نوعاً دون حذف نوع', kinds.length === 14 && kinds.includes('warehouse_flow') && kinds.includes('total_stock'), kinds);
 
     await js(`[...document.querySelectorAll('#drKinds .dr-kind')].find(b => b.dataset.kind === 'customer_raw').click()`);
     await sleep(1200);

@@ -443,7 +443,7 @@ async function run() {
   await js(`localStorage.removeItem('sam.docreports.v1')`);
   await js(`localStorage.removeItem('sam.smartreports.v1')`);
   await js(`document.querySelector('.nav-item[data-view="reports"]').click()`);
-  await waitFor(() => js(`document.querySelectorAll('#drKinds .dr-kind').length === 13`), 'existing reports');
+  await waitFor(() => js(`document.querySelectorAll('#drKinds .dr-kind').length === 14`), 'existing reports');
 
   const hasInterface = await js(`(() => {
     if (!window.SamSmartReports) return false;
@@ -1372,9 +1372,9 @@ async function run() {
     () => js(`document.querySelector('#srHorizons [data-horizon="90"]').click()`),
     () => js(`document.querySelector('#srHorizons [data-horizon="30"]').click()`));
   await verifyFilterProbe('period shortcut', 'production', 'dateFrom',
-    () => setDates('2026-11-01', '2026-11-15'),
+    () => setDates('2020-01-01', '2020-01-15'),
     () => js(`document.querySelector('#srPeriods [data-period="d30"]').click()`),
-    () => setDates('2026-11-01', '2026-11-15'));
+    () => setDates('2020-01-01', '2020-01-15'));
   await verifyFilterProbe('all periods shortcut', 'production', 'dateFrom',
     () => setDates('2026-11-01', '2026-11-15'),
     () => js(`document.querySelector('#srPeriods [data-period="all"]').click()`),
@@ -1581,7 +1581,7 @@ async function run() {
     kinds: document.querySelectorAll('#drKinds .dr-kind').length
   }))()`);
   check('back returns to the existing document reports without changing the view',
-    back.active === false && back.smart === 'none' && back.docs !== 'none' && back.view && back.kinds === 13, back);
+    back.active === false && back.smart === 'none' && back.docs !== 'none' && back.view && back.kinds === 14, back);
 
   eq('all UI configuration actions leave business tables untouched', businessSnapshot(), beforeBusinessWrites);
   eq('all UI configuration actions leave stock moves untouched', businessSnapshot().stock_moves, beforeBusinessWrites.stock_moves);

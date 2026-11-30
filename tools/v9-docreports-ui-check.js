@@ -98,7 +98,7 @@ app.whenReady().then(async () => {
   check('شاشة التقارير تفتح', screen && screen.active === true, screen && screen.active);
   check('بطاقات التقارير القديمة اختفت', screen && screen.oldCards === false && screen.oldBtn === false,
     screen && { cards: screen.oldCards, btn: screen.oldBtn });
-  check('أنواع التقارير الثلاثة عشر موجودة', screen && screen.kinds.length === 13, screen && screen.kinds);
+  check('أنواع التقارير الأربعة عشر موجودة', screen && screen.kinds.length === 14, screen && screen.kinds);
   check('جدول وصندوق إجماليات موجودان', screen && screen.hasTable && screen.hasTotals, screen);
 
   /* ---- 2 — the sales report, detailed then summary ---- */
@@ -184,7 +184,7 @@ app.whenReady().then(async () => {
   /* ---- 4b — an item that did not move stays out; the total mode shows the total ---- */
   const idleHidden = await js(`document.getElementById('dailyTbl').textContent.indexOf('صنف راكد') >= 0`);
   check('اليومي: صنف لم يتحرك في الفترة لا يظهر', idleHidden === false, idleHidden);
-  await js(`(() => { const cb=document.getElementById('dItemTotal'); cb.checked=true; cb.dispatchEvent(new Event('change',{bubbles:true})); return 1; })()`);
+  await js(`(() => { const button=document.querySelector('#dWarehouseMode [data-mode="aggregate"]'); if(!button) throw new Error('daily warehouse mode control missing'); button.click(); return 1; })()`);
   await sleep(1000);
   const totalMode = await js(`(() => {
     const heads=[...document.querySelectorAll('#dailyTbl thead th')].map(t=>t.textContent.trim());
@@ -231,8 +231,7 @@ app.whenReady().then(async () => {
   /* the preview must wear the PAPER's own type size (10pt), not the screen's
      10.5pt — this is the number that proves the two surfaces are one */
   check('المعاينة تلبس خط الورقة نفسه (١٠نقطة)', paper && paper.size >= 13 && paper.size <= 13.7, paper && paper.size);
-  /* the customer asked for the invoice value in so many words — it must never
-     be the column the paper budget drops */
+  /* the invoice value must survive alongside every other active column */
   const paperHeads = await js(`[...document.querySelectorAll('.pv-frame .print-page table thead th')].map(t=>t.textContent.trim())`);
   check('قيمة الفاتورة تظهر على الورقة A4 العمودية', Array.isArray(paperHeads) && paperHeads.indexOf('قيمة الفاتورة') >= 0, paperHeads);
 

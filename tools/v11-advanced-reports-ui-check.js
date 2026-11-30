@@ -92,7 +92,7 @@ app.whenReady().then(async () => {
 
     const kinds = await js(`[...document.querySelectorAll('#drKinds .dr-kind')].map(b => b.dataset.kind)`);
     check('أزرار التقارير المتقدمة الأربعة ظاهرة', ['category', 'customer_statement', 'supplier_statement', 'item_report'].every(k => kinds.includes(k)), kinds);
-    check('التقارير السابقة لم تُحذف', kinds.length === 13 && kinds.includes('customer_raw') && kinds.includes('warehouse_flow'), kinds);
+    check('التقارير السابقة لم تُحذف', kinds.length === 14 && kinds.includes('customer_raw') && kinds.includes('warehouse_flow') && kinds.includes('total_stock'), kinds);
 
     await js(`[...document.querySelectorAll('#drKinds .dr-kind')].find(b => b.dataset.kind === 'category').click()`);
     await sleep(1000);

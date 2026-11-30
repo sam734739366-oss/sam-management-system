@@ -23,6 +23,7 @@
      same way on every screen — and it is remembered between openings.
      ===================================================================== */
   const PACKS_KEY = 'sam.packs.v1';
+  const OPTIONS_KEY = 'sam.daily.options.v1';
 
   /** the customer's choice: on (the default) or off */
   function readPacks() {
@@ -36,6 +37,31 @@
     catch (e) { /* a blocked storage never breaks the report */ }
   }
 
+  /** Display choices only: the backend always receives the complete report. */
+  function readDailyOptions() {
+    const fallback = { showIncoming: true, showOutgoing: true, warehouseMode: 'detail' };
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(OPTIONS_KEY) || 'null');
+      if (!saved || typeof saved !== 'object') return fallback;
+      return {
+        showIncoming: saved.showIncoming !== false,
+        showOutgoing: saved.showOutgoing !== false,
+        warehouseMode: saved.warehouseMode === 'aggregate' || (!saved.warehouseMode && saved.itemTotalOnly === true)
+          ? 'aggregate' : 'detail'
+      };
+    } catch (e) { return fallback; }
+  }
+  function writeDailyOptions() {
+    try {
+      window.localStorage.setItem(OPTIONS_KEY, JSON.stringify({
+        showIncoming: state.showIncoming,
+        showOutgoing: state.showOutgoing,
+        warehouseMode: state.warehouseMode
+      }));
+    } catch (e) { /* a blocked storage never breaks the report */ }
+  }
+
+  const initialOptions = readDailyOptions();
   const state = {
     res: null,
     ran: false,
@@ -44,7 +70,9 @@
     includeCustomer: false,
     packs: readPacks(),  // show the cartons/bags columns (remembered)
     showGrand: true,     // the total of ALL the warehouses beside them
-    itemTotalOnly: false, // the item with the total of all the warehouses only
+    showIncoming: initialOptions.showIncoming,
+    showOutgoing: initialOptions.showOutgoing,
+    warehouseMode: initialOptions.warehouseMode,
     from: SamUI.today(),
     to: SamUI.today(),
     /* V9 — the new filters. Each holds SEVERAL choices; empty means «الكل» */
@@ -57,10 +85,24 @@
     win: null
   };
 
+  /** Old callers used itemTotalOnly; keep it as a live alias, not a second truth. */
+  Object.defineProperty(state, 'itemTotalOnly', {
+    enumerable: true,
+    get() { return state.warehouseMode === 'aggregate'; },
+    set(on) { setWarehouseMode(on ? 'aggregate' : 'detail'); }
+  });
+
+  const MOVEMENTS = [
+    { key: 'inQty', stateKey: 'showIncoming', label: 'وارد الفترة', totalLabel: 'وارد' },
+    { key: 'outQty', stateKey: 'showOutgoing', label: 'صادر الفترة', totalLabel: 'صادر' },
+    { key: 'balance', stateKey: null, label: 'المتبقي', totalLabel: 'المتبقي' }
+  ];
+
   let whCombo = null;    // the screen's warehouse combo
   let winCombo = null;   // the window's warehouse combo
   let winNodes = null;   // the nodes of the window panel
   let winGen = 0;        // رقم النافذة الحالية — يمنع نافذة قديمة من تدمير حديثة
+  const whRef = { items: [] }; // every known choice, even when the result is filtered
 
   /* ---------------- the items (the pack sizes live on them) ---------------- */
   const ref = { items: [], byId: {}, loaded: false };
@@ -249,6 +291,100 @@
     return row;
   }
 
+  function movementOptionRows(prefix) {
+    return [
+      optionRow(`${prefix}Incoming`, 'إظهار الوارد',
+        () => state.showIncoming, (v) => setMovement('showIncoming', v)),
+      optionRow(`${prefix}Outgoing`, 'إظهار الصادر',
+        () => state.showOutgoing, (v) => setMovement('showOutgoing', v))
+    ];
+  }
+
+  /** The same explicit two-way choice on the main screen and report window. */
+  function warehouseModeControl(id) {
+    const wrap = el('div', 'daily-mode');
+    wrap.style.marginTop = '10px';
+    const label = el('div', '', 'طريقة عرض المخازن');
+    label.style.fontSize = '12.5px';
+    label.style.fontWeight = '800';
+    label.style.color = 'var(--label-fg)';
+    const seg = el('div', 'dr-seg');
+    seg.id = id;
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', 'طريقة عرض المخازن');
+    [
+      { key: 'detail', label: 'تفصيل كل مخزن' },
+      { key: 'aggregate', label: 'إجمالي المخازن' }
+    ].forEach((mode) => {
+      const button = el('button', '', mode.label);
+      button.type = 'button';
+      button.dataset.mode = mode.key;
+      button.addEventListener('click', () => setWarehouseMode(mode.key));
+      seg.appendChild(button);
+    });
+    const hint = el('div', 'dim');
+    hint.dataset.modeHint = '1';
+    hint.style.fontSize = '11.5px';
+    hint.style.fontWeight = '600';
+    hint.style.marginTop = '5px';
+    wrap.append(label, seg, hint);
+    return wrap;
+  }
+
+  function setMovement(key, on) {
+    if (key !== 'showIncoming' && key !== 'showOutgoing') return;
+    state[key] = !!on;
+    writeDailyOptions();
+    syncOptionInputs();
+    paint();
+  }
+
+  function setWarehouseMode(mode) {
+    state.warehouseMode = mode === 'aggregate' ? 'aggregate' : 'detail';
+    writeDailyOptions();
+    syncOptionInputs();
+    paint();
+  }
+
+  function effectiveWarehouseMode() {
+    return shownWarehouses().length > 1 ? state.warehouseMode : 'detail';
+  }
+
+  function syncOptionInputs() {
+    ['dIncoming', 'dwIncoming'].forEach((id) => {
+      const node = document.getElementById(id);
+      if (node) node.checked = state.showIncoming;
+    });
+    ['dOutgoing', 'dwOutgoing'].forEach((id) => {
+      const node = document.getElementById(id);
+      if (node) node.checked = state.showOutgoing;
+    });
+    const multiple = shownWarehouses().length > 1;
+    const mode = effectiveWarehouseMode();
+    ['dWarehouseMode', 'dwWarehouseMode'].forEach((id) => {
+      const host = document.getElementById(id);
+      if (!host) return;
+      host.querySelectorAll('[data-mode]').forEach((button) => {
+        const on = button.dataset.mode === mode;
+        button.classList.toggle('on', on);
+        button.setAttribute('aria-pressed', on ? 'true' : 'false');
+        button.disabled = !multiple;
+      });
+      const hint = host.parentElement && host.parentElement.querySelector('[data-mode-hint]');
+      if (hint) hint.textContent = !multiple
+        ? 'وضع الإجمالي متاح عند اختيار أكثر من مخزن — المخزن واحد يظهر بالتفصيل.'
+        : mode === 'aggregate'
+          ? `كل صنف يظهر مرة واحدة بإجمالي ${warehouseScopeLabel()}.`
+          : 'كل مخزن تظهر كمياته في مجموعة مستقلة.';
+    });
+    ['dGrand', 'dwGrand'].forEach((id) => {
+      const node = document.getElementById(id);
+      if (!node) return;
+      node.disabled = mode !== 'detail';
+      node.checked = mode === 'detail' ? state.showGrand : true;
+    });
+  }
+
   /** the switch row — «إظهار الكراتين والأكياس» */
   function packsRow(id) {
     const row = el('div', 'check-row');
@@ -377,23 +513,26 @@
   }
 
   /** a total for every unit that appears — ampoules are never added to covers */
-  function paintUnitTotals() {
-    const host = document.getElementById('dUnitTotals');
+  function paintUnitTotals(host, layout) {
     if (!host) return;
-    const res = state.res;
-    const units = (res && res.totalsByUnit) || [];
+    const view = layout || reportLayout();
+    const units = (view && view.res.totalsByUnit) || [];
     if (!units.length) { host.innerHTML = ''; return; }
     const card = (label, value, unit, cls) => `<div class="dr-tot ${cls || ''}">`
       + `<span class="lbl">${esc(label)}</span><b>${SamDB.fmt(SamDB.n(value))}</b><span class="unit">${esc(unit)}</span></div>`;
-    let html = card('إجمالي الوارد', res.grand.inQty, 'كل الوحدات', 'docs')
-      + card('إجمالي الصادر', res.grand.outQty, 'كل الوحدات', 'lines')
-      + card('إجمالي المتبقي', res.grand.balance, 'كل الوحدات', 'money');
-    if (state.includeOpening) html += card('الرصيد الافتتاحي', res.grand.opening, 'كل الوحدات', 'unit');
+    let html = '';
+    if (state.showIncoming) html += card('إجمالي الوارد', view.totals.inQty, 'كل الوحدات', 'docs');
+    if (state.showOutgoing) html += card('إجمالي الصادر', view.totals.outQty, 'كل الوحدات', 'lines');
+    html += card('إجمالي المتبقي', view.totals.balance, 'كل الوحدات', 'money');
+    if (state.includeOpening) html += card('الرصيد الافتتاحي', view.totals.opening, 'كل الوحدات', 'unit');
     units.forEach((u) => {
+      const parts = [];
+      if (state.showIncoming) parts.push(`وارد ${SamDB.fmt(u.inQty)}`);
+      if (state.showOutgoing) parts.push(`صادر ${SamDB.fmt(u.outQty)}`);
+      if (state.includeOpening) parts.push(`افتتاحي ${SamDB.fmt(u.opening)}`);
       html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
         + `<b>${SamDB.fmt(SamDB.n(u.balance))}</b><span class="unit">${esc(u.unit)} — متبقي</span>`
-        + `<small>وارد ${SamDB.fmt(u.inQty)} · صادر ${SamDB.fmt(u.outQty)}`
-        + (state.includeOpening ? ` · افتتاحي ${SamDB.fmt(u.opening)}` : '') + '</small></div>';
+        + (parts.length ? `<small>${parts.join(' · ')}</small>` : '') + '</div>';
     });
     host.innerHTML = html;
   }
@@ -442,8 +581,8 @@
       opt.append(
         optionRow('dGrand', 'إظهار إجمالي كل المخازن (حتى عند اختيار مخزن واحد)',
           () => state.showGrand, (v) => { state.showGrand = !!v; }),
-        optionRow('dItemTotal', 'الصنف مع إجمالي المتبقي لكل المخازن فقط',
-          () => state.itemTotalOnly, (v) => { state.itemTotalOnly = !!v; })
+        ...movementOptionRows('d'),
+        warehouseModeControl('dWarehouseMode')
       );
       const cust = document.getElementById('dIncludeCustomer');
       const anchor = (cust && cust.parentElement) ? cust.parentElement : null;
@@ -454,6 +593,7 @@
       }
     }
     syncPacksInputs();
+    syncOptionInputs();
     /* V9 — the opening switch, the period chips and the new filters */
     const openEl = document.getElementById('dOpening');
     if (openEl) {
@@ -499,24 +639,28 @@
     state.res = res;
     state.ran = true;
 
-    // the combo lists the warehouses of this report (they can change any time)
+    // Keep every known warehouse in the picker. A filtered dailyReport only
+    // returns the selected warehouses; replacing the list with that subset
+    // makes it impossible to add a second warehouse afterwards.
     const whs = (res.warehouses || []).map((w) => ({ id: w.id, label: w.name, code: w.code }));
+    const byId = new Map(whRef.items.map((w) => [w.id, w]));
+    whs.forEach((w) => byId.set(w.id, w));
+    whRef.items = [...byId.values()];
     if (whCombo) {
-      whCombo.setItems(whs);
+      whCombo.setItems(whRef.items);
       whCombo.setValue(state.whFilter, false);
     }
     if (winCombo) {
-      winCombo.setItems(whs);
+      winCombo.setItems(whRef.items);
       winCombo.setValue(state.whFilter, false);
     }
 
     paint();
-    paintUnitTotals();
     fillExtraCombos();
     /* when the items arrive, the packs of the items join the table */
     if (itemsReady) {
       itemsReady.then(() => {
-        if (state.res === res) { paint(); paintUnitTotals(); fillExtraCombos(); }
+        if (state.res === res) { paint(); fillExtraCombos(); }
       });
     }
     /* when the folder of the pictures arrives, the pictures join the table */
@@ -525,7 +669,7 @@
         if (state.res === res) paint();
       });
     }
-    toast(`تقرير ${periodLabel(res)}: ${SamDB.fmt(visibleRows().length)} صنف · المتبقي في كل المخازن ${SamDB.fmt(res.grand.balance)}`, 'ok');
+    toast(`تقرير ${periodLabel(res)}: ${SamDB.fmt(visibleRows().length)} صنف · المتبقي ${grandWarehouseLabel()} ${SamDB.fmt(res.grand.balance)}`, 'ok');
   }
 
   /** the period in one line: «2026-11-01 → 2026-11-13» or just the day */
@@ -546,6 +690,16 @@
     return all.filter((w) => sel.includes(w.id));
   }
 
+  function warehouseScopeLabel() {
+    const sel = Array.isArray(state.whFilter) ? state.whFilter : (state.whFilter ? [state.whFilter] : []);
+    const count = new Set(sel).size;
+    if (!count) return 'كل المخازن';
+    return count === 1 ? 'المخزن المختار' : `المخازن المحددة (${count})`;
+  }
+  function grandWarehouseLabel() {
+    return `إجمالي ${warehouseScopeLabel()}`;
+  }
+
   /** rows worth showing: an item that MOVED in the period.
       V9 — the customer asked for it in so many words: «ولا اريد اي صنف يظهر
       اذا لم يتحرك في الفتره المحددة». A balance alone is not a movement, so
@@ -563,168 +717,196 @@
   }
 
   /* ---------------- painting (one path for both surfaces) ---------------- */
-  function paint() {
+  function activeMovements() {
+    return MOVEMENTS.filter((m) => !m.stateKey || state[m.stateKey]);
+  }
+
+  /** One projection feeds the screen, paper, direct PDF and Excel. */
+  function reportLayout() {
     const res = state.res;
+    if (!res) return null;
+    const whs = shownWarehouses();
+    const totals = { inQty: 0, outQty: 0, balance: 0, opening: 0 };
+    whs.forEach((w) => {
+      const values = res.warehouseTotals[w.id] || {};
+      MOVEMENTS.forEach((m) => { totals[m.key] += SamDB.n(values[m.key]); });
+      totals.opening += SamDB.n(values.opening);
+    });
+    const perWarehouse = effectiveWarehouseMode() === 'detail';
+    const kinds = packKinds();
+    return {
+      res,
+      whs,
+      rows: visibleRows(),
+      kinds,
+      packsOn: state.packs && kinds.length > 0,
+      perWarehouse,
+      withGrand: perWarehouse ? state.showGrand : true,
+      grandLabel: grandWarehouseLabel(),
+      scopeLabel: warehouseScopeLabel(),
+      movements: activeMovements(),
+      totals
+    };
+  }
+
+  function movementCells(values, layout, print, grand) {
+    return layout.movements.map((m) => {
+      const value = SamDB.n(values[m.key]);
+      if (m.key === 'balance') {
+        const number = SamDB.fmt(value);
+        return `<td class="num qty${value < 0 ? ' minus' : ''}">${grand && !print ? `<b>${number}</b>` : number}</td>`;
+      }
+      const tone = m.key === 'inQty' ? 'plus' : 'minus';
+      return `<td class="num ${value ? `qty ${tone}` : 'dim'}">${!print && !value ? '—' : SamDB.fmt(value)}</td>`;
+    }).join('');
+  }
+
+  function packCells(item, pieces, layout) {
+    if (!layout.packsOn) return '';
+    return layout.kinds.map((k) => {
+      const text = packText(item, k.key, pieces);
+      return `<td class="pack">${text ? esc(text) : '—'}</td>`;
+    }).join('');
+  }
+
+  function tableHead(layout, print) {
+    const packCols = layout.packsOn ? layout.kinds.length : 0;
+    const whSpan = layout.movements.length + packCols;
+    const itemStyle = print ? ' style="width:132px"' : ' style="min-width:170px"';
+    const unitStyle = print ? '' : ' style="width:74px"';
+    const head1 = `<th rowspan="2"${itemStyle}>الصنف</th><th rowspan="2"${unitStyle}>الوحدة</th>`
+      + (layout.perWarehouse ? layout.whs.map((w) => `<th colspan="${whSpan}" class="grp">${esc(w.name)}${!print && w.location ? ` — ${esc(w.location)}` : ''}</th>`).join('') : '')
+      + (layout.withGrand ? `<th colspan="${layout.movements.length}" class="grp">${esc(layout.grandLabel)}</th>` : '')
+      + (layout.packsOn ? `<th colspan="${layout.kinds.length}" class="grp">الكراتين والأكياس</th>` : '');
+    const movementHead = (total) => layout.movements.map((m) => {
+      const width = print ? '' : ` style="width:${total ? 104 : 96}px"`;
+      return `<th${width}>${total ? m.totalLabel : m.label}</th>`;
+    }).join('');
+    const packsHead = () => layout.packsOn ? layout.kinds.map((k) => `<th${print ? '' : ' style="width:118px"'}>${esc(k.label)}</th>`).join('') : '';
+    const head2 = (layout.perWarehouse ? layout.whs.map(() => movementHead(false) + packsHead()).join('') : '')
+      + (layout.withGrand ? movementHead(true) : '') + packsHead();
+    return { head1, head2 };
+  }
+
+  function tableBody(layout, print) {
+    return layout.rows.map((r) => {
+      const item = itemOf(r.itemId);
+      const cells = layout.perWarehouse ? layout.whs.map((w) => {
+        const values = r.cells[w.id] || {};
+        return movementCells(values, layout, print, false) + packCells(item, values.balance, layout);
+      }).join('') : '';
+      const grandValues = { inQty: r.totalIn, outQty: r.totalOut, balance: r.totalBalance };
+      const grand = layout.withGrand ? movementCells(grandValues, layout, print, true) : '';
+      const unit = print ? esc(r.baseUnit) : `<span class="unit-chip">${esc(r.baseUnit)}</span>`;
+      return `<tr><td class="sam-item-cell">${itemCellHtml(r, print ? PIC_PRINT : PIC_SCREEN, print)}</td>`
+        + `<td${print ? '' : ' class="center"'}>${unit}</td>${cells}${grand}${packCells(item, r.totalBalance, layout)}</tr>`;
+    }).join('');
+  }
+
+  function summaryTable(layout, print) {
+    const sums = layout.perWarehouse ? layout.whs.map((w) => {
+      const values = resValues(layout.res, w.id);
+      return `<tr><td><b>${esc(w.name)}</b>${!print && w.location ? ` <span class="dim">— ${esc(w.location)}</span>` : ''}</td>`
+        + movementCells(values, layout, print, false) + '</tr>';
+    }).join('') : '';
+    const grand = `<tr class="tot-row"><td><b>${esc(layout.grandLabel)}</b></td>`
+      + layout.movements.map((m) => `<td class="num"><b>${SamDB.fmt(layout.totals[m.key])}</b></td>`).join('') + '</tr>';
+    return `<thead><tr><th>${layout.perWarehouse ? 'المخزن' : 'الإجمالي'}</th>`
+      + layout.movements.map((m) => `<th>${m.label}</th>`).join('') + '</tr></thead>'
+      + `<tbody>${sums}${grand}</tbody>`;
+  }
+
+  function resValues(res, warehouseId) {
+    return res.warehouseTotals[warehouseId] || {};
+  }
+
+  function emptyHint(layout) {
+    const parts = ['غيّر الفترة أو أظهر كل الأصناف. «المتبقي» يحسب من كل الحركات السابقة'];
+    if (state.showIncoming) parts.push('و«وارد الفترة» من حركات الفترة فقط');
+    if (state.showOutgoing) parts.push('و«صادر الفترة» من حركات الفترة فقط');
+    return parts.join('، ') + '.';
+  }
+
+  function paintStaticLabels(layout) {
+    const labels = activeMovements().map((m) => m.totalLabel).join(' و');
+    const scope = layout && layout.perWarehouse ? 'كل مخزن' : 'لكل صنف';
+    const summary = `${labels} ${scope}${layout ? ` — ${periodLabel(layout.res)}` : ''}`;
+    const subtitle = document.querySelector('#v-daily .view-head .sub');
+    if (subtitle) subtitle.textContent = summary;
+    const windowSubtitle = state.win && state.win.overlay && state.win.overlay.querySelector('.rw-sub');
+    if (windowSubtitle) windowSubtitle.textContent = summary;
+    const badge = document.querySelector('#dailyTbl')?.closest('.card')?.querySelector('.badge');
+    if (badge) badge.textContent = activeMovements().map((m) => m.totalLabel).join(' · ');
+    const tableTitle = document.querySelector('#dailyTbl')?.closest('.card')?.querySelector('h3');
+    if (tableTitle) tableTitle.textContent = layout && !layout.perWarehouse ? 'الصنف × إجمالي المخازن' : 'الصنف × المخزن';
+    const summaryTitle = document.querySelector('#dailySumTbl')?.closest('.card')?.querySelector('h3');
+    if (summaryTitle) summaryTitle.textContent = layout && !layout.perWarehouse ? 'إجمالي المخازن' : 'ملخص المخازن وإجماليها';
+    const note = document.querySelector('#v-daily > .foot-note');
+    if (note) {
+      const parts = ['«المتبقي» رصيد الصنف في المخزن بعد كل الحركات'];
+      if (state.showIncoming) parts.push('«وارد الفترة» من حركات الفترة فقط');
+      if (state.showOutgoing) parts.push('«صادر الفترة» من حركات الفترة فقط');
+      parts.push(layout && layout.perWarehouse ? `المجموع في أسفل كل مخزن، والصف الأخير هو ${layout.grandLabel}` : `كل صنف يظهر مرة واحدة بإجمالي ${warehouseScopeLabel()}`);
+      note.textContent = parts.join('، ') + '.';
+    }
+  }
+
+  function paint() {
+    syncOptionInputs();
+    const layout = reportLayout();
+    paintStaticLabels(layout);
+    if (!layout) return;
     const screen = {
       kpis: document.getElementById('dailyKpis'),
       tbl: document.getElementById('dailyTbl'),
       sumTbl: document.getElementById('dailySumTbl'),
       foot: document.getElementById('dailyFoot'),
+      units: document.getElementById('dUnitTotals'),
       empty: document.getElementById('dailyEmpty')
     };
-    if (res) {
-      paintInto(screen);
-      if (winNodes) paintInto(winNodes);
-    }
+    paintInto(screen, layout);
+    if (winNodes) paintInto(winNodes, layout);
   }
 
-  function paintInto(t) {
-    const res = state.res;
-    if (!res || !t.tbl) return;
-    const whs = shownWarehouses();
-    const rows = visibleRows();
+  function paintInto(t, layout) {
+    const { res, rows, totals } = layout;
+    if (!t.tbl) return;
+    const head = tableHead(layout, false);
+    t.tbl.innerHTML = `<thead><tr>${head.head1}</tr><tr>${head.head2}</tr></thead>`
+      + `<tbody>${tableBody(layout, false)}</tbody>`;
+    if (t.sumTbl) t.sumTbl.innerHTML = summaryTable(layout, false);
 
-    /* --- the header row: one group of THREE columns per warehouse —
-       وارد (دخل الفترة) · صادر (خروج الفترة) · المتبقي — then a group
-       that gathers EVERY warehouse for the item: إجمالي كل المخازن —
-       and finally the packs of the item (الكراتين والأكياس): they belong
-       to the ITEM, not to a warehouse. */
-    const kinds = packKinds();
-    const packsOn = state.packs && kinds.length > 0;
-
-    /* the mode: every warehouse beside the item, OR the item with the
-       total of all the warehouses only */
-    const perWarehouse = !state.itemTotalOnly;
-    /* V9 — «الصنف مع إجمالي المتبقي لكل المخازن فقط» means the item WITH its
-       total. The total used to be gated on the per-warehouse mode, so this
-       choice left nothing but the name and the unit — the very number the
-       customer asked for was the one that disappeared. In this mode the
-       total is always shown; on the screen and on the paper alike. */
-    const withGrand = perWarehouse ? state.showGrand : true;
-    const packCols = packsOn ? kinds.length : 0;
-    const whSpan = 3 + packCols;
-    const head1 = `<th rowspan="2" style="min-width:170px">الصنف</th>
-      <th rowspan="2" style="width:74px">الوحدة</th>
-      ${perWarehouse ? whs.map((w) => `<th colspan="${whSpan}" class="grp">${esc(w.name)}${w.location ? ` — ${esc(w.location)}` : ''}</th>`).join('') : ''}
-      ${withGrand ? `<th colspan="3" class="grp">إجمالي كل المخازن</th>` : ''}
-      ${packsOn ? `<th colspan="${kinds.length}" class="grp">الكراتين والأكياس</th>` : ''}`;
-    const head2 = (perWarehouse
-      ? whs.map(() => '<th style="width:96px">وارد الفترة</th><th style="width:96px">صادر الفترة</th><th style="width:96px">المتبقي</th>'
-        + (packsOn ? kinds.map((k) => `<th style="width:118px">${esc(k.label)}</th>`).join('') : '')).join('')
-      : '')
-      + (withGrand ? '<th style="width:104px">وارد</th><th style="width:104px">صادر</th><th style="width:104px">المتبقي</th>' : '')
-      + (packsOn ? kinds.map((k) => `<th style="width:118px">${esc(k.label)}</th>`).join('') : '');
-
-    const body = rows.map((r) => {
-      const cells = perWarehouse ? whs.map((w) => {
-        const c = r.cells[w.id] || { inQty: 0, outQty: 0, balance: 0 };
-        const inQ = SamDB.n(c.inQty);
-        const outQ = SamDB.n(c.outQty);
-        const bal = SamDB.n(c.balance);
-        /* the packs of THIS warehouse — the customer counts the bags and the
-           cartons of every hangar, not only of the total */
-        const whPacks = packsOn ? kinds.map((k) => {
-          const txt = packText(itemOf(r.itemId), k.key, bal);
-          return `<td class="pack">${txt ? esc(txt) : '—'}</td>`;
-        }).join('') : '';
-        return `<td class="num ${inQ ? 'qty plus' : 'dim'}">${inQ ? SamDB.fmt(inQ) : '—'}</td>
-          <td class="num ${outQ ? 'qty minus' : 'dim'}">${outQ ? SamDB.fmt(outQ) : '—'}</td>
-          <td class="num qty ${bal < 0 ? 'minus' : ''}">${SamDB.fmt(bal)}</td>${whPacks}`;
-      }).join('') : '';
-      /* the totals of every warehouse of this item — the column the user
-         asked for: one number that gathers them all */
-      const totalIn = SamDB.n(r.totalIn);
-      const totalOut = SamDB.n(r.totalOut);
-      const total = SamDB.n(r.totalBalance);
-      /* the packs of the item — read from the quantity that stays in all
-         the warehouses together (the accounting stays on the piece) */
-      const packs = packsOn ? kinds.map((k) => {
-        const txt = packText(itemOf(r.itemId), k.key, total);
-        return `<td class="pack">${txt ? esc(txt) : '—'}</td>`;
-      }).join('') : '';
-      return `<tr>
-        <td class="sam-item-cell">${itemCellHtml(r, PIC_SCREEN, false)}</td>
-        <td class="center"><span class="unit-chip">${esc(r.baseUnit)}</span></td>
-        ${cells}
-        ${withGrand ? `<td class="num ${totalIn ? 'qty plus' : 'dim'}">${totalIn ? SamDB.fmt(totalIn) : '—'}</td>
-        <td class="num ${totalOut ? 'qty minus' : 'dim'}">${totalOut ? SamDB.fmt(totalOut) : '—'}</td>
-        <td class="num qty"><b>${SamDB.fmt(total)}</b></td>` : ''}
-        ${packs}
-      </tr>`;
-    }).join('');
-
-    t.tbl.innerHTML =
-      `<thead><tr>${head1}</tr><tr>${head2}</tr></thead><tbody>${body}</tbody>`;
-
-    /* --- the per-warehouse summary + the grand total --- */
-    const sums = whs.map((w) => {
-      const s = res.warehouseTotals[w.id] || { inQty: 0, outQty: 0, balance: 0 };
-      const inQ = SamDB.n(s.inQty);
-      const outQ = SamDB.n(s.outQty);
-      const bal = SamDB.n(s.balance);
-      return `<tr>
-        <td><b>${esc(w.name)}</b>${w.location ? ` <span class="dim">— ${esc(w.location)}</span>` : ''}</td>
-        <td class="num ${inQ ? 'qty plus' : 'dim'}">${inQ ? SamDB.fmt(inQ) : '—'}</td>
-        <td class="num ${outQ ? 'qty minus' : 'dim'}">${outQ ? SamDB.fmt(outQ) : '—'}</td>
-        <td class="num qty"><b>${SamDB.fmt(bal)}</b></td>
-      </tr>`;
-    }).join('');
-
-    const grandIn = whs.reduce((a, w) => a + SamDB.n((res.warehouseTotals[w.id] || {}).inQty), 0);
-    const grandOut = whs.reduce((a, w) => a + SamDB.n((res.warehouseTotals[w.id] || {}).outQty), 0);
-    const grandBal = whs.reduce((a, w) => a + SamDB.n((res.warehouseTotals[w.id] || {}).balance), 0);
-    const grandRow = `<tr class="tot-row">
-      <td><b>إجمالي كل المخازن</b></td>
-      <td class="num"><b>${SamDB.fmt(grandIn)}</b></td>
-      <td class="num"><b>${SamDB.fmt(grandOut)}</b></td>
-      <td class="num"><b>${SamDB.fmt(grandBal)}</b></td>
-    </tr>`;
-
-    if (t.sumTbl) {
-      t.sumTbl.innerHTML =
-        `<thead><tr><th>المخزن</th><th>وارد الفترة</th><th>صادر الفترة</th><th>المتبقي</th></tr></thead>
-         <tbody>${sums}${grandRow}</tbody>`;
-    }
-
-    /* --- the headline numbers ---
-       every tile carries its own colour and its own 3D plate, exactly
-       like the tiles on the main board. */
     if (t.kpis) {
-      t.kpis.innerHTML = `
-        <div class="kpi gold tone-produce"><span class="t3d tone-produce"><svg class="ic"><use href="#i-archive-box"/></svg></span>
-          <span class="k-top">إجمالي المتبقي في كل المخازن</span>
-          <span class="k-val">${SamDB.fmt(grandBal)}</span>
-          <span class="k-note">${esc(state.whFilter ? 'المخزن المختار' : `${whs.length} مخازن`)} · ${esc(periodLabel(res))}</span></div>
-        <div class="kpi tone-gin"><span class="t3d tone-gin"><svg class="ic"><use href="#i-in"/></svg></span>
-          <span class="k-top">وارد الفترة</span>
-          <span class="k-val">${SamDB.fmt(grandIn)}</span>
-          <span class="k-note">وارد من ${esc(periodLabel(res))}</span></div>
-        <div class="kpi tone-gout"><span class="t3d tone-gout"><svg class="ic"><use href="#i-out"/></svg></span>
-          <span class="k-top">صادر الفترة</span>
-          <span class="k-val">${SamDB.fmt(grandOut)}</span>
-          <span class="k-note">خروج من ${esc(periodLabel(res))}</span></div>
-        <div class="kpi tone-move"><span class="t3d tone-move"><svg class="ic"><use href="#i-box"/></svg></span>
-          <span class="k-top">الأصناف</span>
-          <span class="k-val">${SamDB.fmt(rows.length)}</span>
-          <span class="k-note">${esc((res.bucketLabels || []).join(' + '))}</span></div>`;
+      const balance = `<div class="kpi gold tone-produce"><span class="t3d tone-produce"><svg class="ic"><use href="#i-archive-box"/></svg></span>
+        <span class="k-top">إجمالي المتبقي في ${esc(layout.scopeLabel)}</span><span class="k-val">${SamDB.fmt(totals.balance)}</span>
+        <span class="k-note">${esc(state.whFilter ? 'المخزن المختار' : `${layout.whs.length} مخازن`)} · ${esc(periodLabel(res))}</span></div>`;
+      const incoming = state.showIncoming ? `<div class="kpi tone-gin"><span class="t3d tone-gin"><svg class="ic"><use href="#i-in"/></svg></span>
+        <span class="k-top">وارد الفترة</span><span class="k-val">${SamDB.fmt(totals.inQty)}</span>
+        <span class="k-note">وارد من ${esc(periodLabel(res))}</span></div>` : '';
+      const outgoing = state.showOutgoing ? `<div class="kpi tone-gout"><span class="t3d tone-gout"><svg class="ic"><use href="#i-out"/></svg></span>
+        <span class="k-top">صادر الفترة</span><span class="k-val">${SamDB.fmt(totals.outQty)}</span>
+        <span class="k-note">خروج من ${esc(periodLabel(res))}</span></div>` : '';
+      const items = `<div class="kpi tone-move"><span class="t3d tone-move"><svg class="ic"><use href="#i-box"/></svg></span>
+        <span class="k-top">الأصناف</span><span class="k-val">${SamDB.fmt(rows.length)}</span>
+        <span class="k-note">${esc((res.bucketLabels || []).join(' + '))}</span></div>`;
+      t.kpis.innerHTML = balance + incoming + outgoing + items;
     }
 
-    /* --- the footnote --- */
     if (t.foot) {
-      t.foot.innerHTML = `
-        <span>عدد الأصناف: <b>${SamDB.fmt(rows.length)}</b></span>
-        <span>إجمالي المتبقي: <b class="big">${SamDB.fmt(grandBal)}</b></span>
-        <span>وارد الفترة: <b>${SamDB.fmt(grandIn)}</b></span>
-        <span>صادر الفترة: <b>${SamDB.fmt(grandOut)}</b></span>
-        <span class="dim">الوحدة: ${esc([...new Set(rows.map((r) => r.baseUnit))].join(' / ') || '—')}</span>
-        ${packsOn ? '<span class="dim">الكراتين والأكياس: قراءة فقط — الحسبة على الحبة</span>' : ''}`;
+      t.foot.innerHTML = `<span>عدد الأصناف: <b>${SamDB.fmt(rows.length)}</b></span>`
+        + `<span>إجمالي المتبقي: <b class="big">${SamDB.fmt(totals.balance)}</b></span>`
+        + (state.showIncoming ? `<span>وارد الفترة: <b>${SamDB.fmt(totals.inQty)}</b></span>` : '')
+        + (state.showOutgoing ? `<span>صادر الفترة: <b>${SamDB.fmt(totals.outQty)}</b></span>` : '')
+        + `<span class="dim">الوحدة: ${esc([...new Set(rows.map((r) => r.baseUnit))].join(' / ') || '—')}</span>`
+        + (layout.packsOn ? '<span class="dim">الكراتين والأكياس: قراءة فقط — الحسبة على الحبة</span>' : '');
     }
+    paintUnitTotals(t.units, layout);
 
     const hasRows = rows.length > 0;
     emptyState(t.empty, {
       icon: 'i-chart',
       title: hasRows ? '' : 'لا توجد أصناف في هذا التقرير',
-      hint: hasRows ? '' : 'غيّر الفترة أو أظهر كل الأصناف. «المتبقي» يحسب من كل الحركات السابقة، و«وارد/صادر الفترة» من حركات الفترة فقط.'
+      hint: hasRows ? '' : emptyHint(layout)
     });
     toggleEmpty(t.empty, hasRows);
   }
@@ -732,106 +914,48 @@
   /* ---------------- the print sheet ---------------- */
   /** V9 — a total for every unit, on the PAPER too. Ampoules are never
       added to covers: each unit the customer typed gets its own row. */
-  function unitTotalsBlock() {
-    const res = state.res;
-    const units = (res && res.totalsByUnit) || [];
+  function unitTotalsBlock(layout) {
+    const units = (layout.res.totalsByUnit || []);
     if (!units.length) return '';
-    const rows = units.map((u) => `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.inQty)}</td>`
-      + `<td>${SamDB.fmt(u.outQty)}</td><td>${SamDB.fmt(u.balance)}</td>`
+    const rows = units.map((u) => `<tr><td>${esc(u.unit)}</td>`
+      + layout.movements.map((m) => `<td>${SamDB.fmt(u[m.key])}</td>`).join('')
       + (state.includeOpening ? `<td>${SamDB.fmt(u.opening)}</td>` : '') + '</tr>').join('');
     return `<div style="margin-top:4mm"><b>الإجماليات — كل شيء بوحدته</b>
       <table class="tbl" style="font-size:9pt">
-        <thead><tr><th>الوحدة</th><th>وارد الفترة</th><th>صادر الفترة</th><th>المتبقي</th>${state.includeOpening ? '<th>الافتتاحي</th>' : ''}</tr></thead>
+        <thead><tr><th>الوحدة</th>${layout.movements.map((m) => `<th>${m.label}</th>`).join('')}${state.includeOpening ? '<th>الافتتاحي</th>' : ''}</tr></thead>
         <tbody>${rows}</tbody>
       </table></div>`;
   }
 
   function sheetOpts() {
-    const res = state.res;
-    const whs = shownWarehouses();
-    const rows = visibleRows();
-    const kinds = packKinds();
-    const packsOn = state.packs && kinds.length > 0;
-
-    /* the paper takes the SAME shape as the screen: the packs of every
-       hangar, the total of all the hangars (when it is wanted), and the
-       two choices of the user */
-    const perWarehouse = !state.itemTotalOnly;
-    /* V9 — «الصنف مع إجمالي المتبقي لكل المخازن فقط» means the item WITH its
-       total. The total used to be gated on the per-warehouse mode, so this
-       choice left nothing but the name and the unit — the very number the
-       customer asked for was the one that disappeared. In this mode the
-       total is always shown; on the screen and on the paper alike. */
-    const withGrand = perWarehouse ? state.showGrand : true;
-    const whSpan = 3 + (packsOn ? kinds.length : 0);
-    const head1 = `<th rowspan="2" style="width:132px">الصنف</th><th rowspan="2">الوحدة</th>`
-      + (perWarehouse ? whs.map((w) => `<th colspan="${whSpan}">${esc(w.name)}</th>`).join('') : '')
-      + (withGrand ? '<th colspan="3">إجمالي كل المخازن</th>' : '')
-      + (packsOn ? `<th colspan="${kinds.length}">الكراتين والأكياس</th>` : '');
-    const head2 = (perWarehouse
-      ? whs.map(() => '<th>وارد الفترة</th><th>صادر الفترة</th><th>المتبقي</th>'
-        + (packsOn ? kinds.map((k) => `<th>${esc(k.label)}</th>`).join('') : '')).join('')
-      : '')
-      + (withGrand ? '<th>وارد</th><th>صادر</th><th>المتبقي</th>' : '')
-      + (packsOn ? kinds.map((k) => `<th>${esc(k.label)}</th>`).join('') : '');
-    const body = rows.map((r) => {
-      const cells = perWarehouse ? whs.map((w) => {
-        const c = r.cells[w.id] || {};
-        const bal = SamDB.n(c.balance);
-        const whPacks = packsOn ? kinds.map((k) => {
-          const txt = packText(itemOf(r.itemId), k.key, bal);
-          return `<td>${txt ? esc(txt) : '—'}</td>`;
-        }).join('') : '';
-        return `<td>${SamDB.fmt(SamDB.n(c.inQty))}</td><td>${SamDB.fmt(SamDB.n(c.outQty))}</td><td>${SamDB.fmt(bal)}</td>${whPacks}`;
-      }).join('') : '';
-      const total = SamDB.n(r.totalBalance);
-      const packs = packsOn ? kinds.map((k) => {
-        const txt = packText(itemOf(r.itemId), k.key, total);
-        return `<td>${txt ? esc(txt) : '—'}</td>`;
-      }).join('') : '';
-      const grandCells = withGrand
-        ? `<td>${SamDB.fmt(SamDB.n(r.totalIn))}</td><td>${SamDB.fmt(SamDB.n(r.totalOut))}</td><td>${SamDB.fmt(total)}</td>`
-        : '';
-      return `<tr><td class="sam-item-cell">${itemCellHtml(r, PIC_PRINT, true)}</td><td>${esc(r.baseUnit)}</td>${cells}
-        ${grandCells}${packs}</tr>`;
-    }).join('');
-
-    const grandIn = whs.reduce((a, w) => a + SamDB.n((res.warehouseTotals[w.id] || {}).inQty), 0);
-    const grandOut = whs.reduce((a, w) => a + SamDB.n((res.warehouseTotals[w.id] || {}).outQty), 0);
-    const grandBal = whs.reduce((a, w) => a + SamDB.n((res.warehouseTotals[w.id] || {}).balance), 0);
-
-    const sumBody = whs.map((w) => {
-      const s = res.warehouseTotals[w.id] || {};
-      return `<tr><td>${esc(w.name)}</td><td>${SamDB.fmt(SamDB.n(s.inQty))}</td><td>${SamDB.fmt(SamDB.n(s.outQty))}</td><td>${SamDB.fmt(SamDB.n(s.balance))}</td></tr>`;
-    }).join('')
-      + `<tr class="tot-row"><td><b>إجمالي كل المخازن</b></td><td>${SamDB.fmt(grandIn)}</td><td>${SamDB.fmt(grandOut)}</td><td>${SamDB.fmt(grandBal)}</td></tr>`;
-
+    const layout = reportLayout();
+    if (!layout) return null;
+    const { res, rows, totals } = layout;
+    const head = tableHead(layout, true);
+    const labels = layout.movements.map((m) => m.totalLabel).join(' و');
     return {
       title: 'التقرير اليومي',
-      subtitle: `وارد وصادر ومتبقي كل مخزن — ${periodLabel(res)}`,
+      subtitle: `${labels} ${layout.perWarehouse ? 'كل مخزن' : 'لكل صنف'} — ${periodLabel(res)}`,
       docRef: `DR-${res.from || res.date}`,
       docRefLabel: 'رقم التقرير',
       head: [
         { k: 'الفترة', v: periodLabel(res) },
         { k: 'الحالات', v: (res.bucketLabels || []).join(' + ') },
         { k: 'عدد الأصناف', v: SamDB.fmt(rows.length) },
-        { k: 'إجمالي المتبقي', v: SamDB.fmt(grandBal) }
+        { k: 'إجمالي المتبقي', v: SamDB.fmt(totals.balance) }
       ],
       bodyHtml: `
         <table class="tbl" style="font-size:8.5pt;width:100%;table-layout:fixed">
-          <thead><tr>${head1}</tr><tr>${head2}</tr></thead>
-          <tbody>${body}</tbody>
+          <thead><tr>${head.head1}</tr><tr>${head.head2}</tr></thead>
+          <tbody>${tableBody(layout, true)}</tbody>
         </table>
-        <div style="margin-top:5mm"><b>ملخص المخازن</b>
-          <table class="tbl" style="font-size:9pt">
-            <thead><tr><th>المخزن</th><th>وارد الفترة</th><th>صادر الفترة</th><th>المتبقي</th></tr></thead>
-            <tbody>${sumBody}</tbody>
-          </table>
-        </div>${unitTotalsBlock()}`,
+        <div style="margin-top:5mm"><b>${layout.perWarehouse ? 'ملخص المخازن' : 'ملخص إجمالي المخازن'}</b>
+          <table class="tbl" style="font-size:9pt">${summaryTable(layout, true)}</table>
+        </div>${unitTotalsBlock(layout)}`,
       dense: true,
       landscape: true,
       footer: 'SAM Management System — التقرير اليومي (الكميات بالوحدة الأساسية لكل صنف)'
-        + (packsOn ? ' · الكراتين والأكياس قراءة فقط' : ''),
+        + (layout.packsOn ? ' · الكراتين والأكياس قراءة فقط' : ''),
       /* a report is not a document — nobody signs a report */
       kind: 'report'
     };
@@ -857,13 +981,11 @@
 
   /** the workbook of the daily report — the export and the checks share it */
   function excelSpec() {
-    const res = state.res;
-    if (!res) return null;
-    const whs = shownWarehouses();
-    const rows = visibleRows();
-    const kinds = packKinds();
-    const packsOn = state.packs && kinds.length > 0;
-
+    const layout = reportLayout();
+    if (!layout) return null;
+    const { res, rows, totals } = layout;
+    const suffix = { inQty: 'in', outQty: 'out', balance: 'bal' };
+    const totalKey = { inQty: 'allIn', outQty: 'allOut', balance: 'total' };
     const columns = [
       /* a cell of Excel cannot carry the picture — the CODE stays here,
          right beside the name */
@@ -871,54 +993,48 @@
       { header: 'اسم الصنف', key: 'name', bold: true },
       { header: 'الوحدة', key: 'unit' }
     ];
-    whs.forEach((w) => {
-      columns.push({ header: `${w.name} — وارد الفترة`, key: `w${w.id}in`, num: true, fmt: '#,##0' });
-      columns.push({ header: `${w.name} — صادر الفترة`, key: `w${w.id}out`, num: true, fmt: '#,##0' });
-      columns.push({ header: `${w.name} — المتبقي`, key: `w${w.id}bal`, num: true, fmt: '#,##0' });
+    if (layout.perWarehouse) layout.whs.forEach((w) => {
+      layout.movements.forEach((m) => columns.push({
+        header: `${w.name} — ${m.label}`, key: `w${w.id}${suffix[m.key]}`, num: true, fmt: '#,##0'
+      }));
+      if (layout.packsOn) layout.kinds.forEach((k) => columns.push({
+        header: `${w.name} — ${k.label}`, key: `w${w.id}pack_${k.key}`
+      }));
     });
-    /* the column that gathers every warehouse for the item */
-    columns.push({ header: 'كل المخازن — وارد', key: 'allIn', num: true, fmt: '#,##0' });
-    columns.push({ header: 'كل المخازن — صادر', key: 'allOut', num: true, fmt: '#,##0' });
-    columns.push({ header: 'كل المخازن — المتبقي', key: 'total', num: true, fmt: '#,##0' });
-    /* the packs of the item — the same text the screen shows */
-    if (packsOn) {
-      kinds.forEach((k) => {
-        columns.push({ header: `الكراتين والأكياس — ${k.label}`, key: `pack_${k.key}` });
-      });
-    }
+    if (layout.withGrand) layout.movements.forEach((m) => columns.push({
+      header: `${layout.scopeLabel} — ${m.totalLabel}`, key: totalKey[m.key], num: true, fmt: '#,##0'
+    }));
+    if (layout.packsOn) layout.kinds.forEach((k) => columns.push({
+      header: `الكراتين والأكياس — ${k.label}`, key: `pack_${k.key}`
+    }));
 
     const data = rows.map((r) => {
-      const o = { code: r.itemCode, name: r.itemName, unit: r.baseUnit };
-      whs.forEach((w) => {
-        const c = r.cells[w.id] || {};
-        o[`w${w.id}in`] = SamDB.n(c.inQty);
-        o[`w${w.id}out`] = SamDB.n(c.outQty);
-        o[`w${w.id}bal`] = SamDB.n(c.balance);
+      const item = itemOf(r.itemId);
+      const values = { code: r.itemCode, name: r.itemName, unit: r.baseUnit };
+      if (layout.perWarehouse) layout.whs.forEach((w) => {
+        const cell = r.cells[w.id] || {};
+        layout.movements.forEach((m) => { values[`w${w.id}${suffix[m.key]}`] = SamDB.n(cell[m.key]); });
+        if (layout.packsOn) layout.kinds.forEach((k) => {
+          values[`w${w.id}pack_${k.key}`] = packText(item, k.key, cell.balance);
+        });
       });
-      o.allIn = SamDB.n(r.totalIn);
-      o.allOut = SamDB.n(r.totalOut);
-      o.total = SamDB.n(r.totalBalance);
-      if (packsOn) {
-        const it = itemOf(r.itemId);
-        kinds.forEach((k) => { o[`pack_${k.key}`] = packText(it, k.key, r.totalBalance); });
-      }
-      return o;
+      if (layout.withGrand) layout.movements.forEach((m) => {
+        values[totalKey[m.key]] = SamDB.n(m.key === 'inQty' ? r.totalIn : m.key === 'outQty' ? r.totalOut : r.totalBalance);
+      });
+      if (layout.packsOn) layout.kinds.forEach((k) => {
+        values[`pack_${k.key}`] = packText(item, k.key, r.totalBalance);
+      });
+      return values;
     });
 
-    const totals = [];
-    whs.forEach((w) => {
-      totals.push({ key: `w${w.id}in`, value: whs.reduce((a, x) => a + SamDB.n((res.warehouseTotals[x.id] || {}).inQty), 0) });
-      totals.push({ key: `w${w.id}out`, value: whs.reduce((a, x) => a + SamDB.n((res.warehouseTotals[x.id] || {}).outQty), 0) });
-      totals.push({ key: `w${w.id}bal`, value: whs.reduce((a, x) => a + SamDB.n((res.warehouseTotals[x.id] || {}).balance), 0) });
+    const excelTotals = [];
+    if (layout.perWarehouse) layout.whs.forEach((w) => {
+      const warehouse = resValues(res, w.id);
+      layout.movements.forEach((m) => excelTotals.push({ key: `w${w.id}${suffix[m.key]}`, value: SamDB.n(warehouse[m.key]) }));
     });
-    /* the totals of every warehouse — the same three numbers the columns
-       carry, summed over the whole report */
-    const grandIn = whs.reduce((a, w) => a + SamDB.n((res.warehouseTotals[w.id] || {}).inQty), 0);
-    const grandOut = whs.reduce((a, w) => a + SamDB.n((res.warehouseTotals[w.id] || {}).outQty), 0);
-    const grandBal = whs.reduce((a, w) => a + SamDB.n((res.warehouseTotals[w.id] || {}).balance), 0);
-    totals.push({ key: 'allIn', value: grandIn });
-    totals.push({ key: 'allOut', value: grandOut });
-    totals.push({ key: 'total', value: grandBal });
+    if (layout.withGrand) layout.movements.forEach((m) => {
+      excelTotals.push({ key: totalKey[m.key], value: totals[m.key] });
+    });
 
     return {
       fileName: `SAM-Daily-${res.from || res.date}.xlsx`,
@@ -928,15 +1044,16 @@
       meta: [
         ['الفترة', periodLabel(res)],
         ['الحالات', (res.bucketLabels || []).join(' + ')],
-        ['المخازن', whs.map((w) => w.name).join(' · ')],
+        ['المخازن', layout.whs.map((w) => w.name).join(' · ')],
+        ['طريقة العرض', layout.perWarehouse ? 'تفصيل كل مخزن' : 'إجمالي المخازن'],
         ['عدد الأصناف', SamDB.fmt(rows.length)],
-        ['إجمالي المتبقي في كل المخازن', SamDB.fmt(totals.find((t) => t.key === 'total').value)],
+        [`إجمالي المتبقي في ${layout.scopeLabel}`, SamDB.fmt(totals.balance)],
         /* V9 — the same per-unit totals the screen and the paper carry */
         ...((res.totalsByUnit || []).map((u) => [`إجمالي ${u.unit} — متبقي`, SamDB.fmt(u.balance)]))
       ],
       columns,
       rows: data,
-      totals
+      totals: excelTotals
     };
   }
 
@@ -973,18 +1090,33 @@
       <label class="col-check"><input type="checkbox" id="dwCust" /><span>ضمّ مادة العملاء</span></label>
       <label class="col-check"><input type="checkbox" id="dwPacks" /><span>إظهار الكراتين والأكياس</span></label>`;
     r2.appendChild(b2);
-    panel.append(r1, r2);
+
+    const r3 = el('div', 'rw-frow');
+    r3.innerHTML = `<div class="rw-flabel">${SamUI.plate('rw-fic', 'i-chart', null, 'xs')}<span>خيارات العرض</span></div>`;
+    const b3 = el('div', 'rw-fbody');
+    b3.style.flexDirection = 'column';
+    b3.style.alignItems = 'stretch';
+    b3.append(
+      optionRow('dwGrand', 'إظهار إجمالي كل المخازن (حتى عند اختيار مخزن واحد)',
+        () => state.showGrand, (v) => { state.showGrand = !!v; }),
+      ...movementOptionRows('dw'),
+      warehouseModeControl('dwWarehouseMode')
+    );
+    r3.appendChild(b3);
+    panel.append(r1, r2, r3);
     wrap.appendChild(panel);
 
     /* --- KPIs --- */
     const kpis = el('div', 'kpi-row');
+    kpis.id = 'dwKpis';
     wrap.appendChild(kpis);
 
     /* --- the table --- */
     const card = el('div', 'rw-pbody');
     card.innerHTML = `<div class="tbl-wrap tall"><table class="tbl" id="dwTbl"></table></div>
       <div class="empty" id="dwEmpty"></div>
-      <div class="report-foot" id="dwFoot"></div>`;
+      <div class="report-foot" id="dwFoot"></div>
+      <div class="dr-totals" id="dwUnitTotals" style="margin-top:10px"></div>`;
     wrap.appendChild(card);
 
     /* --- the per-warehouse summary --- */
@@ -998,6 +1130,7 @@
       tbl: card.querySelector('#dwTbl'),
       sumTbl: sum.querySelector('#dwSumTbl'),
       foot: card.querySelector('#dwFoot'),
+      units: card.querySelector('#dwUnitTotals'),
       empty: card.querySelector('#dwEmpty')
     };
     winNodes = nodes;
@@ -1048,10 +1181,12 @@
     }
     winCombo = combo(nodes.node.querySelector('#dwWh'), {
       placeholder: 'كل المخازن…',
+      allLabel: 'الكل',
+      multi: true,
       emptyText: 'لا توجد مخازن',
       onChange: (v) => { state.whFilter = v; run(); }
     });
-    winCombo.setItems((state.res && state.res.warehouses || []).map((w) => ({ id: w.id, label: w.name, code: w.code })));
+    winCombo.setItems(whRef.items);
     winCombo.setValue(state.whFilter, false);
     paintBuckets(nodes.node.querySelector('#dwBuckets'));
 
@@ -1067,7 +1202,8 @@
     packsEl.checked = state.packs;
     packsEl.addEventListener('change', () => setPacks(packsEl.checked));
 
-    if (state.res) paintInto(nodes);
+    syncOptionInputs();
+    if (state.res) paint();
     return state.win;
   }
 

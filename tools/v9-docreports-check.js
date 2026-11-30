@@ -214,9 +214,9 @@ app.whenReady().then(async () => {
   const flowSum = db.stockFlowReport({ mode: 'summary' });
   check('الملخّص: سطر لكل مخزن باسمه', flowSum.rows.length >= 1 && flowSum.rows.every((r) => !!r.warehouseName),
     flowSum.rows.map((r) => r.warehouseName));
-  eq('إجمالي الوارد = مجموع وارد التفصيل', flowSum.totals.inQty, flowDet.rows.reduce((a, r) => a + r.inQty, 0));
-  eq('إجمالي الصادر = مجموع صادر التفصيل', flowSum.totals.outQty, flowDet.rows.reduce((a, r) => a + r.outQty, 0));
-  eq('الصافي = وارد − صادر', flowSum.totals.net, flowSum.totals.inQty - flowSum.totals.outQty);
+  eq('إجماليات حركة المخازن متعددة الوحدات لا تعطي رقماً مختلطاً',
+    [flowSum.totals.inQty, flowSum.totals.outQty, flowSum.totals.net, flowSum.totals.pieces],
+    [null, null, null, null]);
   const amp = (flowDet.totals.byUnit || []).find((u) => u.unit === 'أمبول');
   eq('وارد الأمبول بوحدته (المشتريات فقط، ومادة العميل خارجها)', amp && amp.inQty, 2000);
   check('إجماليات حركة المخازن بالوحدة', Array.isArray(flowDet.totals.byUnit) && flowDet.totals.byUnit.length >= 2,
@@ -227,6 +227,206 @@ app.whenReady().then(async () => {
   const flowOpen = db.stockFlowReport({ mode: 'detail', includeOpening: true });
   check('إظهار الافتتاحي يُدخله عند الطلب فقط', flowOpen.rows.some((r) => r.docType === 'opening'),
     flowOpen.rows.length - flowDet.rows.length);
+
+  /* ================= 12 — warehouseMode=aggregate =================
+     Independent fixtures on a fixed old date keep the original V9 seed and
+     its hand-checked expectations untouched. X spans both warehouses and
+     both buckets; every expected number below comes directly from the lines. */
+  const aggDateFrom = '2000-01-01', aggDateTo = '2000-01-03';
+  const X = db.addItem({
+    code: 'AG-X', name: 'صنف عبر مخزنين', base_unit: 'أمبول', category: 'خام', pieces_per_carton: 10
+  }, [{ warehouseId: W1, good: 100, defect: 10 }, { warehouseId: W2, good: 50, defect: 5 }]);
+  const Y = db.addItem({
+    code: 'AG-Y', name: 'صنف مساعد', base_unit: 'علبة', category: 'منتج تام', pieces_per_carton: 12
+  }, [{ warehouseId: W1, good: 20 }]);
+  const purchase = doc('purchase', 'AG-PUR', '1,000.50', [
+    line(X, 30, { warehouse_id: W1, cartons: 1, bags: 2, unit_count: 3, note: 'ملاحظة أولى' }),
+    line(X, 20, { warehouse_id: W2, cartons: 2, bags: 1, unit_count: 4, note: 'ملاحظة الثانية' }),
+    line(X, 7, { warehouse_id: W1, bucket: 'defect', bags: 1, unit_count: 1 }),
+    line(X, 3, { warehouse_id: W2, bucket: 'defect' }),
+    line(Y, 5, { warehouse_id: W1 })
+  ], { party_id: P2.id || P2, doc_date: '2000-01-01', notes: 'ملاحظة الشراء' });
+  const sale = doc('sale', 'AG-SALE', '2,000.25', [
+    line(X, 40, { warehouse_id: W1, cartons: 1, bags: 1, unit_count: 2, note: 'ملاحظة بيع أولى' }),
+    line(X, 60, { warehouse_id: W2, cartons: 2, bags: 2, unit_count: 3, note: 'ملاحظة حركة' }),
+    line(Y, 10, { warehouse_id: W1 })
+  ], { party_id: P1.id || P1, doc_date: '2000-01-02', notes: 'ملاحظة البيع' });
+  const returned = doc('sale_return', 'AG-RETURN', '250.75', [
+    line(X, 5, { warehouse_id: W1, note: '' }),
+    line(X, 5, { warehouse_id: W2, note: 'ملاحظة المرتجع' })
+  ], { party_id: P1.id || P1, doc_date: '2000-01-03', notes: 'ملاحظة المرتجع' });
+  const aggBefore = { docs: db.listDocuments({}).length, moves: db.reportQuery({}).rows.length, items: db.listItems().length };
+  const pick = (r, keys) => Object.fromEntries(keys.map((k) => [k, r[k]]));
+
+  const docAgg = db.docReport({ kind: 'sale', docIds: [sale.id], mode: 'detail', warehouseMode: 'aggregate' });
+  eq('المستندات المجمّعة: سطر واحد لكل صنف وحالة ووحدة', docAgg.rows.length, 2);
+  const saleX = docAgg.rows.find((r) => r.itemId === X.id);
+  eq('المستندات المجمّعة: جمع الكمية والكراتين والأكياس والوحدات', pick(saleX,
+    ['warehouseName', 'pieces', 'cartons', 'bags', 'unitCount']), {
+    warehouseName: 'كل المخازن', pieces: 100, cartons: 3, bags: 3, unitCount: 5
+  });
+  eq('قيمة الفاتورة تظهر مرة واحدة بعد الدمج', docAgg.rows.filter((r) => r.invoiceValue != null).map((r) => r.invoiceValue), [2000.25]);
+  eq('ملاحظة المستند تظهر مرة واحدة بعد الدمج', docAgg.rows.filter((r) => r.docNote).map((r) => r.docNote), ['ملاحظة البيع']);
+  check('كل ملاحظات سطور المستند المجمعة محفوظة مرة واحدة مع ملاحظة المستند',
+    ['ملاحظة بيع أولى', 'ملاحظة حركة', 'ملاحظة البيع'].every((note) => String(saleX.note).split(note).length === 2),
+    saleX.note);
+  eq('إجمالي المستند المجمّع لا يكرر القيمة ولا الكمية', pick(docAgg.totals,
+    ['documents', 'pieces', 'cartons', 'bags', 'value']), {
+    documents: 1, pieces: 110, cartons: 3, bags: 3, value: 2000.25
+  });
+
+  const purchaseAgg = db.docReport({ kind: 'purchase', docIds: [purchase.id], mode: 'detail', warehouseMode: 'aggregate' });
+  eq('الدمج لا يخلط السليم بالتالف', purchaseAgg.rows.length, 3);
+  eq('سليم الشراء يجمع المخزنين', pick(purchaseAgg.rows.find((r) => r.itemId === X.id && r.bucket === 'good'),
+    ['pieces', 'cartons', 'bags', 'unitCount']), { pieces: 50, cartons: 3, bags: 3, unitCount: 7 });
+  eq('تالف الشراء يجمع المخزنين', pick(purchaseAgg.rows.find((r) => r.itemId === X.id && r.bucket === 'defect'),
+    ['pieces', 'bags', 'unitCount']), { pieces: 10, bags: 1, unitCount: 1 });
+  check('ملاحظات سطور الشراء المتعددة لا تُفقد عند الدمج',
+    ['ملاحظة أولى', 'ملاحظة الثانية', 'ملاحظة الشراء'].every((note) =>
+      String(purchaseAgg.rows.find((r) => r.itemId === X.id && r.bucket === 'good').note).split(note).length === 2),
+    purchaseAgg.rows.find((r) => r.itemId === X.id && r.bucket === 'good').note);
+
+  const returnAgg = db.docReport({ kind: 'sale_return', docIds: [returned.id], mode: 'detail', warehouseMode: 'aggregate' });
+  eq('ملاحظة سطر مطابقة لملاحظة المستند لا تتكرر', returnAgg.rows[0].note, 'ملاحظة المرتجع');
+  eq('ملخّص المستندات يبقىunchanged مع aggregate',
+    db.docReport({ kind: 'sale', docIds: [sale.id], mode: 'summary', warehouseMode: 'aggregate' }),
+    db.docReport({ kind: 'sale', docIds: [sale.id], mode: 'summary' }));
+  eq('مخزن واحد محدد يبقى تفصيلياً مع warehouseMode',
+    db.docReport({ kind: 'sale', docIds: [sale.id], mode: 'detail', warehouseId: W1, warehouseMode: 'aggregate' }),
+    db.docReport({ kind: 'sale', docIds: [sale.id], mode: 'detail', warehouseId: W1 }));
+  const subsetDocAgg = db.docReport({
+    kind: 'sale', docIds: [sale.id], mode: 'detail', warehouseId: [W1, W2], warehouseMode: 'aggregate'
+  });
+  check('المستندات المجمعة تسمي المخازن المحددة لا كل المخازن',
+    subsetDocAgg.rows.length > 0 && subsetDocAgg.rows.every((r) => r.warehouseName === 'المخازن المحددة (2)'),
+    subsetDocAgg.rows.map((r) => r.warehouseName));
+
+  const stmtFilters = { partyId: P1.id || P1, dateFrom: aggDateFrom, dateTo: aggDateTo };
+  const stmt = db.partyStatementReport(stmtFilters, 'customer');
+  const stmtAgg = db.partyStatementReport({ ...stmtFilters, warehouseMode: 'aggregate' }, 'customer');
+  eq('كشف الحساب المجمّع: سطر لكل مستند وصنف ووحدة', stmtAgg.rows.length, 3);
+  eq('كشف الحساب: صادر الصنف من المخزنين', pick(stmtAgg.rows.find((r) => r.docId === sale.id && r.itemId === X.id),
+    ['warehouseName', 'inQty', 'outQty']), { warehouseName: 'كل المخازن', inQty: 0, outQty: 100 });
+  eq('كشف الحساب: وارد المرتجع من المخزنين', pick(stmtAgg.rows.find((r) => r.docId === returned.id),
+    ['warehouseName', 'inQty', 'outQty']), { warehouseName: 'كل المخازن', inQty: 10, outQty: 0 });
+  eq('قيمة المستند وحركته مرة واحدة في الكشف', stmtAgg.rows.filter((r) => r.docId === sale.id && r.invoiceValue != null)
+    .map((r) => [r.invoiceValue, r.signedValue]), [[2000.25, 2000.25]]);
+  eq('الرصيد الجاري يبقى صحيحاً بعد الدمج', stmtAgg.rows.filter((r) => r.balance != null).map((r) => r.balance), [2000.25, 1749.5]);
+  check('كشف الحساب يحفظ ملاحظات السطور والمستند مرة واحدة',
+    ['ملاحظة بيع أولى', 'ملاحظة حركة', 'ملاحظة البيع'].every((note) =>
+      String(stmtAgg.rows.find((r) => r.docId === sale.id && r.itemId === X.id).note).split(note).length === 2),
+    stmtAgg.rows.find((r) => r.docId === sale.id && r.itemId === X.id).note);
+  const saleYStatement = stmtAgg.rows.find((r) => r.docId === sale.id && r.itemId === Y.id);
+  check('ملاحظة المستند لا تتكرر على أصناف المستند الأخرى',
+    !!saleYStatement && !String(saleYStatement.note).includes('ملاحظة البيع'), saleYStatement && saleYStatement.note);
+  const { rows: _stmtRows, ...stmtTotals } = stmt.totals;
+  const { rows: _stmtAggRows, ...stmtAggTotals } = stmtAgg.totals;
+  eq('إجماليات كشف الحساب لا تتغير بالدمج', stmtAggTotals, stmtTotals);
+  eq('كشف حساب مخزن واحد يبقىunchanged',
+    db.partyStatementReport({ ...stmtFilters, warehouseId: W1, warehouseMode: 'aggregate' }, 'customer'),
+    db.partyStatementReport({ ...stmtFilters, warehouseId: W1 }, 'customer'));
+  const subsetStatement = db.partyStatementReport({
+    ...stmtFilters, warehouseId: [W1, W2], warehouseMode: 'aggregate'
+  }, 'customer');
+  check('كشف الحساب المجمّع يسمي المخازن المحددة',
+    subsetStatement.rows.length > 0 && subsetStatement.rows.every((r) => r.warehouseName === 'المخازن المحددة (2)'),
+    subsetStatement.rows.map((r) => r.warehouseName));
+
+  const itemFilters = { itemId: X.id || X, dateFrom: aggDateFrom, dateTo: aggDateTo };
+  const itemSummary = db.itemReport({ ...itemFilters, mode: 'summary' });
+  const itemAgg = db.itemReport({ ...itemFilters, mode: 'summary', warehouseMode: 'aggregate' });
+  eq('ملخّص الصنف التفصيلي يعرض مخزنين', itemSummary.rows.length, 2);
+  eq('ملخّص الصنف المجمّع يعرض الصنف مرة واحدة', itemAgg.rows.length, 1);
+  eq('ملخّص الصنف يجمع الافتتاحي والوارد والصادر والصافي والمتبقي والحركات',
+    pick(itemAgg.rows[0], ['itemId', 'baseUnit', 'warehouseName', 'opening', 'inQty', 'outQty', 'net', 'balance', 'moves']), {
+      itemId: X.id, baseUnit: 'أمبول', warehouseName: 'كل المخازن', opening: 165,
+      inQty: 70, outQty: 100, net: -30, balance: 135, moves: 8
+    });
+  eq('تفصيل حركات الصنف لا يتغير مع aggregate',
+    db.itemReport({ ...itemFilters, mode: 'detail', warehouseMode: 'aggregate' }),
+    db.itemReport({ ...itemFilters, mode: 'detail' }));
+  eq('ملخّص صنف مخزن واحد يبقىunchanged',
+    db.itemReport({ ...itemFilters, warehouseId: W1, mode: 'summary', warehouseMode: 'aggregate' }),
+    db.itemReport({ ...itemFilters, warehouseId: W1, mode: 'summary' }));
+  const subsetItem = db.itemReport({
+    ...itemFilters, warehouseId: [W1, W2], mode: 'summary', warehouseMode: 'aggregate'
+  });
+  check('ملخّص الصنف المجمّع يسمي المخازن المحددة',
+    subsetItem.rows.length > 0 && subsetItem.rows.every((r) => r.warehouseName === 'المخازن المحددة (2)'),
+    subsetItem.rows.map((r) => r.warehouseName));
+
+  const flowFilters = { itemId: X.id || X, dateFrom: aggDateFrom, dateTo: aggDateTo };
+  const aggFlowDetail = db.stockFlowReport({ ...flowFilters, mode: 'detail' });
+  const flowAgg = db.stockFlowReport({ ...flowFilters, mode: 'detail', warehouseMode: 'aggregate' });
+  eq('حركة المخازن المجمّعة تحتفظ بمستند كل حركة ولا تخلط عدة مستندات', flowAgg.rows.length, 4);
+  eq('مستندات الحركة المجمعة تبقى مستقلة', [...new Set(flowAgg.rows.map((r) => r.docId))].sort(), [purchase.id, sale.id, returned.id].sort());
+  eq('حركة السليم للمشتريات تجمع المخزنين داخل المستند',
+    pick(flowAgg.rows.find((r) => r.docId === purchase.id && r.bucket === 'good'),
+      ['warehouseName', 'inQty', 'outQty', 'delta', 'cartons', 'bags']), {
+      warehouseName: 'كل المخازن', inQty: 50, outQty: 0, delta: 50, cartons: 3, bags: 3
+    });
+  eq('حركة السليم للمبيعات تبقى مرتبطة بمستند المبيعات',
+    pick(flowAgg.rows.find((r) => r.docId === sale.id && r.bucket === 'good'),
+      ['warehouseName', 'inQty', 'outQty', 'delta', 'cartons', 'bags']), {
+      warehouseName: 'كل المخازن', inQty: 0, outQty: 100, delta: -100, cartons: 3, bags: 3
+    });
+  eq('حركة المرتجع تبقى مرتبطة بمستند المرتجع',
+    pick(flowAgg.rows.find((r) => r.docId === returned.id && r.bucket === 'good'),
+      ['warehouseName', 'inQty', 'outQty', 'delta']), {
+      warehouseName: 'كل المخازن', inQty: 10, outQty: 0, delta: 10
+    });
+  eq('حركة التالف تبقى مستقلة وتجمع الأكياس',
+    pick(flowAgg.rows.find((r) => r.docId === purchase.id && r.bucket === 'defect'),
+      ['warehouseName', 'inQty', 'outQty', 'delta', 'cartons', 'bags']), {
+      warehouseName: 'كل المخازن', inQty: 10, outQty: 0, delta: 10, cartons: 0, bags: 1
+    });
+  check('حركة المخازن المجمعة تحفظ ملاحظات السطرين دون نسبة أحدهما لمستند آخر',
+    ['ملاحظة بيع أولى', 'ملاحظة حركة'].every((note) =>
+      String(flowAgg.rows.find((r) => r.docId === sale.id && r.bucket === 'good').note).split(note).length === 2),
+    flowAgg.rows.find((r) => r.docId === sale.id && r.bucket === 'good').note);
+  eq('عدد الحركات الأصلي محفوظ في إجمالي التفصيل المجمّع', flowAgg.totals.moves, 8);
+  eq('إجماليات حركة المخازن لا تتغير بالدمج', pick(flowAgg.totals,
+    ['documents', 'moves', 'inQty', 'outQty', 'net', 'pieces', 'cartons', 'bags', 'byUnit']),
+  pick(aggFlowDetail.totals, ['documents', 'moves', 'inQty', 'outQty', 'net', 'pieces', 'cartons', 'bags', 'byUnit']));
+
+  const flowSummary = db.stockFlowReport({ ...flowFilters, mode: 'summary' });
+  const flowSummaryAgg = db.stockFlowReport({ ...flowFilters, mode: 'summary', warehouseMode: 'aggregate' });
+  eq('ملخّص الحركة العادي يبقى لكل مخزن', flowSummary.rows.length, 2);
+  eq('ملخّص الحركة المجمّع يعود بسطر إجمالي واحد', flowSummaryAgg.rows.length, 1);
+  eq('سطر الحركة الإجمالي يجمع الأصناف والحركات والوارد والصادر والصافي',
+    pick(flowSummaryAgg.rows[0], ['warehouseName', 'itemCount', 'moves', 'inQty', 'outQty', 'net']), {
+      warehouseName: 'كل المخازن', itemCount: 1, moves: 8, inQty: 70, outQty: 100, net: -30
+    });
+  eq('إجماليات الحركة بوحدة واحدة تبقى أرقاماً صريحة',
+    pick(flowSummaryAgg.totals, ['inQty', 'outQty', 'net', 'pieces']),
+    { inQty: 70, outQty: 100, net: -30, pieces: 70 });
+  const flowAllUnitsAgg = db.stockFlowReport({
+    dateFrom: aggDateFrom, dateTo: aggDateTo, warehouseId: [W1, W2], mode: 'summary', warehouseMode: 'aggregate'
+  });
+  eq('ملخّص الحركة الإجمالي يفصل الوحدات ولا يجمع أمبولاً مع علبة',
+    flowAllUnitsAgg.rows.map((r) => pick(r, ['warehouseName', 'unit', 'itemCount', 'moves', 'inQty', 'outQty', 'net'])), [
+      { warehouseName: 'المخازن المحددة (2)', unit: 'أمبول', itemCount: 1, moves: 8, inQty: 70, outQty: 100, net: -30 },
+      { warehouseName: 'المخازن المحددة (2)', unit: 'علبة', itemCount: 1, moves: 2, inQty: 5, outQty: 10, net: -5 }
+    ]);
+  eq('إجماليات الحركة متعددة الوحدات تبقى فارغة بدل رقم مختلط',
+    pick(flowAllUnitsAgg.totals, ['inQty', 'outQty', 'net', 'pieces']),
+    { inQty: null, outQty: null, net: null, pieces: null });
+  check('ملخّص الحركة الإجمالي يعرض عمود الوحدة',
+    flowAllUnitsAgg.columns.some((c) => c.key === 'unit' && c.label === 'الوحدة'), flowAllUnitsAgg.columns);
+  eq('ملخّص حركة بلا بيانات يعطي سطراً إجمالياً صفرياً',
+    db.stockFlowReport({ dateFrom: '2001-01-01', dateTo: '2001-01-02', mode: 'summary', warehouseMode: 'aggregate' }).rows,
+  [{ warehouseName: 'كل المخازن', unit: '—', itemCount: 0, moves: 0, inQty: 0, outQty: 0, net: 0 }]);
+  eq('تفصيل حركة مخزن واحد يبقىunchanged',
+    db.stockFlowReport({ ...flowFilters, warehouseId: W1, mode: 'detail', warehouseMode: 'aggregate' }),
+    db.stockFlowReport({ ...flowFilters, warehouseId: W1, mode: 'detail' }));
+  eq('ملخّص حركة مخزن واحد يبقىunchanged',
+    db.stockFlowReport({ ...flowFilters, warehouseId: W1, mode: 'summary', warehouseMode: 'aggregate' }),
+    db.stockFlowReport({ ...flowFilters, warehouseId: W1, mode: 'summary' }));
+
+  eq('تقرير الفئات يتجاهل warehouseMode', db.categoryReport({ warehouseMode: 'aggregate' }), db.categoryReport({}));
+  eq('متابعة خام العميل تتجاهل warehouseMode', db.customerRawReport({ warehouseMode: 'aggregate' }), db.customerRawReport({}));
+  const aggAfter = { docs: db.listDocuments({}).length, moves: db.reportQuery({}).rows.length, items: db.listItems().length };
+  eq('تقارير التجمع لا تكتب شيئاً في البيانات', aggAfter, aggBefore);
 
   finish();
 

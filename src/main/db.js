@@ -2628,6 +2628,13 @@ function int(v) {
   return Number.isFinite(n) ? Math.trunc(n) : 0;
 }
 
+/* Report aggregates keep fractions: carton/bag/custom conversions are derived
+   numbers, not counts to truncate. */
+function quantityNum(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
 /**
  * Daily report: every active item × every warehouse, with what entered on the
  * chosen day (move_date) and the current remaining balance. Per-warehouse
@@ -2885,6 +2892,68 @@ function stockStatusReport(filters = {}) {
     ],
     rows: out,
     totals: { rows: out.length, good, defect, total }
+  };
+}
+
+/** Current total stock for every active item, across all warehouses.
+    Customer-owned movements are excluded in the JOIN condition so an active
+    item with no owned stock still survives for includeZero. Conversion columns
+    are per item only and are never added across different factors. */
+function totalStockReport(filters = {}) {
+  const where = ['i.is_active = 1'];
+  const params = [];
+  const items = idList(filters.itemId);
+  if (items.length) { where.push(`i.id IN (${holes(items)})`); params.push(...items); }
+  const cats = strList(filters.category);
+  if (cats.length) { where.push(`IFNULL(i.category,'') IN (${holes(cats)})`); params.push(...cats); }
+  const source = db.prepare(
+    `SELECT i.id AS itemId, i.code AS itemCode, i.name AS itemName, i.base_unit AS baseUnit,
+            i.pieces_per_carton AS perCarton, i.pieces_per_bag AS perBag,
+            i.unit_label AS unitLabel, i.unit_pieces AS perUnit,
+            COALESCE(SUM(CASE WHEN m.bucket='good' THEN m.piece_delta ELSE 0 END),0) AS good,
+            COALESCE(SUM(CASE WHEN m.bucket='defect' THEN m.piece_delta ELSE 0 END),0) AS defect
+     FROM items i
+     LEFT JOIN stock_moves m ON m.item_id=i.id AND m.is_customer=0
+     WHERE ${where.join(' AND ')}
+     GROUP BY i.id
+     ORDER BY i.code, i.id`
+  ).all(...params);
+  const includeZero = filters.includeZero === true;
+  const rows = source.map((r) => {
+    const good = quantityNum(r.good), defect = quantityNum(r.defect);
+    const total = good + defect;
+    const perCarton = quantityNum(r.perCarton), perBag = quantityNum(r.perBag), perUnit = quantityNum(r.perUnit);
+    return {
+      itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName, baseUnit: r.baseUnit || 'حبة',
+      good, defect, total,
+      cartons: perCarton > 0 ? total / perCarton : null,
+      bags: perBag > 0 ? total / perBag : null,
+      unitCount: perUnit > 0 ? total / perUnit : null,
+      unitLabel: String(r.unitLabel || '').trim() || null
+    };
+  }).filter((r) => includeZero || r.total !== 0);
+  const unitMap = new Map();
+  rows.forEach((r) => {
+    if (!unitMap.has(r.baseUnit)) unitMap.set(r.baseUnit, { unit: r.baseUnit, good: 0, defect: 0, total: 0 });
+    const u = unitMap.get(r.baseUnit);
+    u.good += r.good; u.defect += r.defect; u.total += r.total;
+  });
+  return {
+    report: 'total_stock', kind: 'total_stock', mode: 'detail', title: 'متبقي المخزون الكلي',
+    columns: [
+      { key: 'itemCode', label: 'كود الصنف' },
+      { key: 'itemName', label: 'الصنف', pic: true },
+      { key: 'baseUnit', label: 'الوحدة' },
+      { key: 'good', label: 'سليم', num: true, fraction: true },
+      { key: 'defect', label: 'تالف', num: true, fraction: true },
+      { key: 'total', label: 'الإجمالي', num: true, fraction: true },
+      { key: 'cartons', label: 'كراتين', num: true, fraction: true },
+      { key: 'bags', label: 'أكياس', num: true, fraction: true },
+      { key: 'unitCount', label: 'وحدات', num: true, fraction: true },
+      { key: 'unitLabel', label: 'اسم الوحدة' }
+    ],
+    rows,
+    totals: { rows: rows.length, byUnit: [...unitMap.values()] }
   };
 }
 
@@ -3408,11 +3477,61 @@ const DOC_REPORT_KINDS = [
   { key: 'category', title: 'تقرير الفئات', hint: 'وارد وصادر وصافي كل فئة بوحدتها' },
   { key: 'customer_statement', title: 'كشف حساب العميل', hint: 'مستندات العميل والقيمة والرصيد الجاري' },
   { key: 'supplier_statement', title: 'كشف حساب المورد', hint: 'مستندات المورد والقيمة والرصيد الجاري' },
-  { key: 'item_report', title: 'تقرير الصنف', hint: 'افتتاحي · وارد · صادر · متبقي لكل صنف ومخزن' }
+  { key: 'item_report', title: 'تقرير الصنف', hint: 'افتتاحي · وارد · صادر · متبقي لكل صنف ومخزن' },
+  { key: 'total_stock', title: 'متبقي المخزون الكلي', hint: 'رصيد الصنف الإجمالي في كل المخازن مع الكسور' }
 ];
+
+const ALL_WAREHOUSES_LABEL = 'كل المخازن';
+
+/* Aggregation is opt-in. A single explicitly selected warehouse already has
+   the requested shape and must remain byte-for-byte compatible with detail. */
+function warehouseAggregationEnabled(filters = {}) {
+  return filters.warehouseMode === 'aggregate' && new Set(idList(filters.warehouseId)).size !== 1;
+}
+
+function warehouseAggregateLabel(filters = {}) {
+  const count = new Set(idList(filters.warehouseId)).size;
+  return count ? `المخازن المحددة (${count})` : ALL_WAREHOUSES_LABEL;
+}
+
+function sumReportRows(rows, keyOf, fields) {
+  const groups = new Map();
+  rows.forEach((r) => {
+    const key = keyOf(r);
+    if (!groups.has(key)) {
+      const group = { ...r };
+      fields.forEach((field) => { group[field] = quantityNum(r[field]); });
+      groups.set(key, group);
+      return;
+    }
+    const group = groups.get(key);
+    fields.forEach((field) => { group[field] += quantityNum(r[field]); });
+  });
+  return [...groups.values()];
+}
+
+function uniqueReportNotes(notes) {
+  return [...new Set(notes.map((note) => String(note || '').trim()).filter(Boolean))].join(' — ');
+}
+
+function groupedReportNotes(rows, keyOf) {
+  const groups = new Map();
+  rows.forEach((r) => {
+    const key = keyOf(r);
+    const notes = groups.get(key) || [];
+    notes.push(r.note);
+    groups.set(key, notes);
+  });
+  return new Map([...groups.entries()].map(([key, notes]) => [key, uniqueReportNotes(notes)]));
+}
+
+function combinedReportNote(lineNote, docNote, includeDocNote) {
+  return uniqueReportNotes([lineNote, includeDocNote ? docNote : '']);
+}
 
 function docReport(filters = {}) {
   const mode = filters.mode === 'summary' ? 'summary' : 'detail';
+  const aggregateDetail = mode === 'detail' && warehouseAggregationEnabled(filters);
   const kinds = strList(filters.kind);
   const kind = kinds.length === 1 ? kinds[0] : '';
   const title = kinds.length === 1 ? (DOC_KINDS[kind] ? DOC_KINDS[kind].ar : kind)
@@ -3469,35 +3588,52 @@ function docReport(filters = {}) {
      ORDER BY COALESCE(NULLIF(TRIM(d.external_no),''), d.doc_no) COLLATE NOCASE, d.id, l.id`
   ).all(...dp, ...lp);
 
-  /* the detail rows — the invoice value is written ONCE per document so a
-     three-line invoice is never counted as three invoices */
-  const seen = new Set();
-  const detail = lines.map((r) => {
-    const first = !seen.has(r.docId);
-    seen.add(r.docId);
-    return {
-      docId: r.docId, docFirst: first,
-      docKind: r.docKind, docKindAr: DOC_KINDS[r.docKind] ? DOC_KINDS[r.docKind].ar : r.docKind,
-      docNo: r.docNo,
-      externalNo: r.externalNo || r.docNo,
-      hasExternal: !!String(r.externalNo || '').trim(),
-      docDate: r.docDate,
-      partyName: r.partyName || '—',
-      partyId: r.partyId || null, partyType: r.partyType || '',
-      warehouseName: r.lineWarehouseName || r.warehouseName || '—',
-      itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName,
-      baseUnit: r.baseUnit || 'حبة', category: r.category,
-      bucket: r.bucket, bucketAr: AR_BUCKET[r.bucket] || r.bucket,
-      pieces: r.pieces, cartons: r.cartons, bags: r.bags, unitCount: r.unitCount,
-      invoiceValue: first ? moneyNum(r.invoiceValue) : null,
-      /* V9 — the customer writes his note on the DOCUMENT («محمد الفقيه /
-         كيس بقي 50 علبة»), not on the line. Show the line's own note when it
-         has one, else the document's note ONCE on its first line — the same
-         rule as the invoice value, so nothing is repeated down the page. */
-      docNote: r.docNote || '',
-      note: r.note || (first ? (r.docNote || '') : '')
-    };
-  });
+  /* The detail rows — the invoice value is written ONCE per document so a
+     three-line invoice is never counted as three invoices. The unaggregated
+     detail remains the source for summary rows and totals. */
+  const documentKey = (r) => JSON.stringify([r.docId, r.itemId, r.bucket, r.baseUnit || 'حبة']);
+  const detailFor = (aggregate) => {
+    let source = lines;
+    if (aggregate) {
+      const aggregateNotes = groupedReportNotes(lines, documentKey);
+      source = sumReportRows(lines, documentKey, ['pieces', 'cartons', 'bags', 'unitCount']).map((r) => ({
+        ...r,
+        note: aggregateNotes.get(documentKey(r)) || '',
+        warehouseName: warehouseAggregateLabel(filters),
+        lineWarehouseName: warehouseAggregateLabel(filters)
+      }));
+    }
+    const seen = new Set();
+    return source.map((r) => {
+      const first = !seen.has(r.docId);
+      seen.add(r.docId);
+      const docNote = aggregate ? (first ? String(r.docNote || '').trim() : '') : (r.docNote || '');
+      return {
+        docId: r.docId, docFirst: first,
+        docKind: r.docKind, docKindAr: DOC_KINDS[r.docKind] ? DOC_KINDS[r.docKind].ar : r.docKind,
+        docNo: r.docNo,
+        externalNo: r.externalNo || r.docNo,
+        hasExternal: !!String(r.externalNo || '').trim(),
+        docDate: r.docDate,
+        partyName: r.partyName || '—',
+        partyId: r.partyId || null, partyType: r.partyType || '',
+        warehouseName: r.lineWarehouseName || r.warehouseName || '—',
+        itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName,
+        baseUnit: r.baseUnit || 'حبة', category: r.category,
+        bucket: r.bucket, bucketAr: AR_BUCKET[r.bucket] || r.bucket,
+        pieces: r.pieces, cartons: r.cartons, bags: r.bags, unitCount: r.unitCount,
+        invoiceValue: first ? moneyNum(r.invoiceValue) : null,
+        /* V9 — the customer writes his note on the DOCUMENT («محمد الفقيه /
+           كيس بقي 50 علبة»), not on the line. Show the line's own note when it
+           has one, else the document's note ONCE on its first line — the same
+           rule as the invoice value, so nothing is repeated down the page. */
+        docNote,
+        note: aggregate ? combinedReportNote(r.note, docNote, first) : (r.note || (first ? (r.docNote || '') : ''))
+      };
+    });
+  };
+  const detail = detailFor(false);
+  const aggregateRows = aggregateDetail ? detailFor(true) : detail;
 
   /* the summary rows — grouped from the very same lines */
   const byDoc = new Map();
@@ -3526,7 +3662,7 @@ function docReport(filters = {}) {
     unitMap[u].bags += r.bags; unitMap[u].lines += 1;
   });
 
-  const rows = mode === 'summary' ? summary : detail;
+  const rows = mode === 'summary' ? summary : aggregateRows;
   const columns = mode === 'summary'
     ? [
       { key: 'externalNo', label: 'رقم المستند' },
@@ -3551,6 +3687,7 @@ function docReport(filters = {}) {
       { key: 'pieces', label: 'الكمية', num: true },
       { key: 'cartons', label: 'كراتين', num: true },
       { key: 'bags', label: 'أكياس', num: true },
+      ...(aggregateDetail ? [{ key: 'unitCount', label: 'وحدات', num: true }] : []),
       { key: 'invoiceValue', label: 'قيمة الفاتورة', num: true, money: true },
       { key: 'warehouseName', label: 'المخزن' },
       { key: 'note', label: 'ملاحظة' }
@@ -3734,7 +3871,7 @@ function partyStatementReport(filters = {}, type = filters.kind === 'supplier_st
   const balances = new Map();
   const unitMap = new Map();
   let debit = 0, credit = 0;
-  const rows = lines.map((r) => {
+  const detailRows = lines.map((r) => {
     const first = !seenDocs.has(r.docId);
     seenDocs.add(r.docId); partiesSeen.add(r.partyId);
     if (!balances.has(r.partyId)) balances.set(r.partyId, openingMap.get(r.partyId) || 0);
@@ -3767,6 +3904,35 @@ function partyStatementReport(filters = {}, type = filters.kind === 'supplier_st
       note: r.note || (first ? (r.docNote || '') : '')
     };
   });
+  const statementKey = (r) => JSON.stringify([r.docId, r.itemId, r.baseUnit]);
+  const statementLineKey = (r) => JSON.stringify([r.docId, r.itemId, r.baseUnit || 'حبة']);
+  /* Keep line notes per item group, but append the document note once on the
+     first aggregated row of each document. A line note must not hide it, and
+     a two-item invoice must not print it twice. */
+  const statementNoteParts = new Map();
+  const statementDocNotes = new Map();
+  lines.forEach((r) => {
+    const key = statementLineKey(r);
+    const notes = statementNoteParts.get(key) || [];
+    notes.push(r.note);
+    statementNoteParts.set(key, notes);
+    if (!statementDocNotes.has(r.docId)) statementDocNotes.set(r.docId, r.docNote);
+  });
+  let rows = detailRows;
+  if (warehouseAggregationEnabled(filters)) {
+    const seenStatementDocs = new Set();
+    rows = sumReportRows(detailRows, statementKey, ['inQty', 'outQty']).map((r) => {
+      const first = !seenStatementDocs.has(r.docId);
+      seenStatementDocs.add(r.docId);
+      const notes = [...(statementNoteParts.get(statementKey(r)) || [])];
+      if (first) notes.push(statementDocNotes.get(r.docId));
+      return {
+        ...r,
+        note: uniqueReportNotes(notes),
+        warehouseName: warehouseAggregateLabel(filters)
+      };
+    });
+  }
   const opening = [...partiesSeen].reduce((a, id) => a + (openingMap.get(id) || 0), 0);
   const balance = [...partiesSeen].reduce((a, id) => a + (balances.get(id) || 0), 0);
   return {
@@ -3877,8 +4043,13 @@ function itemReport(filters = {}) {
     summary.sort((a, b) => String(a.itemCode).localeCompare(String(b.itemCode))
       || String(a.warehouseName).localeCompare(String(b.warehouseName)));
   }
+  const summaryRows = mode === 'summary' && warehouseAggregationEnabled(filters)
+    ? sumReportRows(summary, (r) => JSON.stringify([r.itemId, r.baseUnit]),
+      ['opening', 'inQty', 'outQty', 'net', 'balance', 'moves'])
+      .map((r) => ({ ...r, warehouseId: null, warehouseName: warehouseAggregateLabel(filters) }))
+    : summary;
   const unitMap = new Map();
-  (mode === 'summary' ? summary : periodSummary).forEach((r) => {
+  (mode === 'summary' ? summaryRows : periodSummary).forEach((r) => {
     const unit = r.baseUnit || 'حبة';
     if (!unitMap.has(unit)) unitMap.set(unit, { unit, opening: 0, inQty: 0, outQty: 0, net: 0, balance: 0, moves: 0 });
     const u = unitMap.get(unit);
@@ -3886,7 +4057,7 @@ function itemReport(filters = {}) {
     u.net += r.net; u.balance += r.balance; u.moves += r.moves;
   });
 
-  let rows = summary;
+  let rows = summaryRows;
   let columns = [
     { key: 'itemCode', label: 'كود الصنف' },
     { key: 'itemName', label: 'الصنف', pic: true },
@@ -3967,6 +4138,7 @@ function itemReport(filters = {}) {
    ===================================================================== */
 function stockFlowReport(filters = {}) {
   const mode = filters.mode === 'summary' ? 'summary' : 'detail';
+  const aggregate = warehouseAggregationEnabled(filters);
   const where = []; const params = [];
   const from = String(filters.dateFrom || '').trim();
   const to = String(filters.dateTo || '').trim();
@@ -4026,8 +4198,21 @@ function stockFlowReport(filters = {}) {
     };
   });
 
+  const flowKey = (r) => JSON.stringify([r.docId, r.itemId, r.baseUnit, r.bucket]);
+  const flowNotes = groupedReportNotes(detail, flowKey);
+  const aggregateDetail = aggregate && mode === 'detail'
+    ? sumReportRows(detail, flowKey, ['inQty', 'outQty', 'delta', 'cartons', 'bags'])
+      .map((r) => ({
+        ...r,
+        note: flowNotes.get(flowKey(r)) || '',
+        warehouseId: null,
+        warehouseName: warehouseAggregateLabel(filters)
+      }))
+    : detail;
+
   /* the summary: one row per warehouse, with what entered and what left */
   const whMap = new Map();
+  const overallByUnit = new Map();
   detail.forEach((r) => {
     const key = r.warehouseId == null ? '—' : r.warehouseId;
     if (!whMap.has(key)) {
@@ -4036,10 +4221,32 @@ function stockFlowReport(filters = {}) {
     const g = whMap.get(key);
     g.moves += 1; g.inQty += r.inQty; g.outQty += r.outQty; g.net += r.delta;
     g._items.add(r.itemId);
+
+    /* «كل المخازن» is one row per UNIT, never one number that adds ampoules
+       to boxes. The report's totals.byUnit follows the same grain. */
+    const unit = r.baseUnit;
+    if (!overallByUnit.has(unit)) {
+      overallByUnit.set(unit, {
+        warehouseName: warehouseAggregateLabel(filters), unit, itemCount: 0,
+        moves: 0, inQty: 0, outQty: 0, net: 0, _items: new Set()
+      });
+    }
+    const total = overallByUnit.get(unit);
+    total.moves += 1; total.inQty += r.inQty; total.outQty += r.outQty; total.net += r.delta;
+    total._items.add(r.itemId);
   });
-  const summary = [...whMap.values()].map((g) => {
+  const warehouseSummary = [...whMap.values()].map((g) => {
     g.itemCount = g._items.size; delete g._items; return g;
   });
+  const overallSummary = [...overallByUnit.values()].map((g) => {
+    g.itemCount = g._items.size; delete g._items; return g;
+  });
+  const summary = aggregate && mode === 'summary'
+    ? (overallSummary.length ? overallSummary : [{
+      warehouseName: warehouseAggregateLabel(filters), unit: '—', itemCount: 0,
+      moves: 0, inQty: 0, outQty: 0, net: 0
+    }])
+    : warehouseSummary;
 
   /* a total for every unit — ampoules are never added to covers */
   const unitMap = {};
@@ -4051,10 +4258,11 @@ function stockFlowReport(filters = {}) {
     unitMap[u].lines += 1;
   });
 
-  const rows = mode === 'summary' ? summary : detail;
+  const rows = mode === 'summary' ? summary : aggregateDetail;
   const columns = mode === 'summary'
     ? [
       { key: 'warehouseName', label: 'المخزن' },
+      ...(aggregate ? [{ key: 'unit', label: 'الوحدة' }] : []),
       { key: 'itemCount', label: 'عدد الأصناف', num: true },
       { key: 'moves', label: 'عدد الحركات', num: true },
       { key: 'inQty', label: 'وارد', num: true },
@@ -4076,8 +4284,11 @@ function stockFlowReport(filters = {}) {
       { key: 'note', label: 'ملاحظة' }
     ];
 
-  const inQty = detail.reduce((a, r) => a + r.inQty, 0);
-  const outQty = detail.reduce((a, r) => a + r.outQty, 0);
+  const unitTotals = Object.values(unitMap);
+  const mixedUnits = unitTotals.length > 1;
+  const inQty = mixedUnits ? null : (unitTotals[0] ? unitTotals[0].inQty : 0);
+  const outQty = mixedUnits ? null : (unitTotals[0] ? unitTotals[0].outQty : 0);
+  const net = mixedUnits ? null : (unitTotals[0] ? unitTotals[0].net : 0);
   return {
     report: 'warehouse_flow',
     kind: 'warehouse_flow', mode,
@@ -4087,11 +4298,11 @@ function stockFlowReport(filters = {}) {
       rows: rows.length,
       documents: new Set(detail.map((r) => r.docId).filter((x) => x != null)).size,
       moves: detail.length,
-      inQty, outQty, net: inQty - outQty,
+      inQty, outQty, net,
       pieces: inQty,
       cartons: detail.reduce((a, r) => a + r.cartons, 0),
       bags: detail.reduce((a, r) => a + r.bags, 0),
-      byUnit: Object.values(unitMap)
+      byUnit: unitTotals
     }
   };
 }
@@ -4462,6 +4673,7 @@ module.exports = {
   reportQuery,
   reportFacets,
   dailyReport,
+  totalStockReport,
   docReport,
   categoryReport,
   partyStatementReport,
