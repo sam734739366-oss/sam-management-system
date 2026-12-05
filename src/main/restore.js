@@ -213,7 +213,7 @@ async function restoreFrom(source, opts = {}) {
     /* 4 — open the restored database again: the schema and the migrations
            run on it exactly as they do on any normal start */
     db.init(dir);
-    ensureAdmin();
+    require('./session').initializeSecurity();
 
     /* 5 — start the program again on the restored data */
     if (relaunch) {
@@ -230,23 +230,6 @@ async function restoreFrom(source, opts = {}) {
     };
   } finally {
     rmrf(mat.dir);
-  }
-}
-
-/**
- * The safety valve: the person who restores the data must be able to log in.
- * If the restored file has no "admin" account, one is created with the
- * default password — the customer keeps every account they already had.
- */
-function ensureAdmin() {
-  try {
-    const session = require('./session');
-    const existing = db.getUserByUsername('admin');
-    if (existing) return false;
-    db.addUser({ username: 'admin', full_name: 'مدير النظام', role: 'admin' }, session.makeCredentials('admin123'));
-    return true;
-  } catch (e) {
-    return false;
   }
 }
 

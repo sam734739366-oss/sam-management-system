@@ -48,16 +48,41 @@ function verify(password, salt, hash) {
   }
 }
 
-/** first run: create the default administrator so somebody can log in */
+/** Legacy test fixture for tools that exercise the seeded-account flow. */
 function ensureSeed() {
   if (db.userCount() > 0) return false;
   db.addUser({ username: 'admin', full_name: 'مدير النظام', role: 'admin' }, makeCredentials('admin123'));
   return true;
 }
 
+function initializeSecurity() {
+  const user = db.getUserByUsername('admin');
+  if (user && user.role === 'admin' && !user.must_change_password
+      && verify('admin123', user.salt, user.password_hash)) {
+    db.setPasswordChangeRequired(user.id, true);
+  }
+}
+
+function setupStatus() {
+  return { required: db.activeAdminCount() === 0 };
+}
+
+function createInitialAdmin(username, fullName, password) {
+  if (db.activeAdminCount() > 0) throw new Error('يوجد مدير نشط بالفعل');
+  const cleanUsername = String(username || '').trim();
+  if (!cleanUsername) throw new Error('اسم المستخدم مطلوب');
+  const credentials = makeCredentials(password);
+  return db.addUser({
+    username: cleanUsername,
+    full_name: String(fullName || '').trim() || 'مدير النظام',
+    role: 'admin'
+  }, credentials);
+}
+
 const publicUser = (u) => (u ? {
   id: u.id, username: u.username, full_name: u.full_name, role: u.role,
-  screens: u.screens, perms: u.perms, is_active: !!u.is_active, last_login: u.last_login
+  screens: u.screens, perms: u.perms, is_active: !!u.is_active, last_login: u.last_login,
+  must_change_password: !!u.must_change_password
 } : null);
 
 function login(username, password) {
@@ -65,8 +90,28 @@ function login(username, password) {
   if (!u) throw new Error('اسم المستخدم غير موجود');
   if (!u.is_active) throw new Error('هذا المستخدم موقوف — راجع المدير');
   if (!verify(password, u.salt, u.password_hash)) throw new Error('كلمة المرور غير صحيحة');
+  if (u.must_change_password) {
+    const err = new Error('يجب تغيير كلمة المرور قبل استخدام النظام');
+    err.code = 'PASSWORD_CHANGE_REQUIRED';
+    throw err;
+  }
   db.touchLogin(u.id);
   current = publicUser(db.getUser(u.id));
+  return current;
+}
+
+function changeRequiredPassword(username, oldPassword, newPassword) {
+  const u = db.getUserByUsername(username);
+  if (!u || u.role !== 'admin' || !u.is_active || !u.must_change_password) {
+    throw new Error('لا يوجد حساب مدير يتطلب تغيير كلمة المرور');
+  }
+  if (!verify(oldPassword, u.salt, u.password_hash)) throw new Error('كلمة المرور الحالية غير صحيحة');
+  const saved = db.updateUser(u.id, {
+    username: u.username, full_name: u.full_name, role: u.role,
+    screens: u.screens, perms: u.perms, is_active: u.is_active
+  }, makeCredentials(newPassword));
+  db.touchLogin(saved.id);
+  current = publicUser(db.getUser(saved.id));
   return current;
 }
 
@@ -129,6 +174,10 @@ module.exports = {
   SCREEN_LABELS,
   PERM_LABELS,
   ensureSeed,
+  initializeSecurity,
+  setupStatus,
+  createInitialAdmin,
+  changeRequiredPassword,
   login,
   logout,
   currentUser,

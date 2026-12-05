@@ -20,7 +20,13 @@ module.exports = function registerAuthIpc(getWindow) {
 
   const wrap = (fn) => {
     try { return { ok: true, data: fn() }; }
-    catch (err) { return { ok: false, error: err && err.message ? err.message : String(err) }; }
+    catch (err) {
+      return {
+        ok: false,
+        ...(err && err.code ? { code: err.code } : {}),
+        error: err && err.message ? err.message : String(err)
+      };
+    }
   };
 
   const wrapAsync = async (fn) => {
@@ -29,8 +35,25 @@ module.exports = function registerAuthIpc(getWindow) {
   };
 
   /* ---------------- session ---------------- */
+  ipcMain.handle('auth:setupStatus', () => wrap(() => session.setupStatus()));
+
+  ipcMain.handle('auth:setupAdmin', (e, username, fullName, password) => wrap(() => {
+    session.createInitialAdmin(username, fullName, password);
+    const user = session.login(username, password);
+    const w = winOf(e);
+    if (w) w.loadFile(path.join(RENDERER, 'app.html'));
+    return user;
+  }));
+
   ipcMain.handle('auth:login', (e, username, password) => wrap(() => {
     const user = session.login(username, password);
+    const w = winOf(e);
+    if (w) w.loadFile(path.join(RENDERER, 'app.html'));
+    return user;
+  }));
+
+  ipcMain.handle('auth:changeRequiredPassword', (e, username, oldPassword, newPassword) => wrap(() => {
+    const user = session.changeRequiredPassword(username, oldPassword, newPassword);
     const w = winOf(e);
     if (w) w.loadFile(path.join(RENDERER, 'app.html'));
     return user;
@@ -173,7 +196,7 @@ module.exports = function registerAuthIpc(getWindow) {
           const db = require('./db');
           db.close();
           db.init(res.dir);
-          require('./session').ensureSeed();
+          session.initializeSecurity();
         } catch (e) {
           return { ok: false, error: 'تعذّر فتح قاعدة البيانات في المجلد الجديد: ' + (e && e.message ? e.message : e) };
         }

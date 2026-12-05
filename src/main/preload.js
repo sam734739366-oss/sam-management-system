@@ -74,7 +74,10 @@ contextBridge.exposeInMainWorld('sam', {
     invoke: (name, ...args) => ipcRenderer.invoke('db:invoke', name, ...args)
   },
   auth: {
+    setupStatus: () => ipcRenderer.invoke('auth:setupStatus'),
+    setupAdmin: (username, fullName, password) => ipcRenderer.invoke('auth:setupAdmin', username, fullName, password),
     login: (username, password) => ipcRenderer.invoke('auth:login', username, password),
+    changeRequiredPassword: (username, oldPassword, newPassword) => ipcRenderer.invoke('auth:changeRequiredPassword', username, oldPassword, newPassword),
     logout: () => ipcRenderer.invoke('auth:logout'),
     current: () => ipcRenderer.invoke('auth:current'),
     changePassword: (oldPw, newPw) => ipcRenderer.invoke('auth:changePassword', oldPw, newPw),

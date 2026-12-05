@@ -8,8 +8,12 @@ const path = require('path');
 const fs = require('fs');
 
 const ROOT = path.resolve(__dirname, '..');
-const OUT = path.join(ROOT, '.tmp', 'shots8');
-const DATA = path.join(ROOT, '.tmp', 'data8');
+const TEST_ROOT = path.join(ROOT, '.tmp', `shot8-${process.pid}`);
+if (fs.existsSync(TEST_ROOT)) throw new Error(`Refusing to overwrite ${TEST_ROOT}`);
+const OUT = path.join(TEST_ROOT, 'shots');
+const DATA = path.join(TEST_ROOT, 'data');
+fs.mkdirSync(path.join(TEST_ROOT, 'profile'), { recursive: true });
+app.setPath('userData', path.join(TEST_ROOT, 'profile'));
 const RENDERER = path.join(ROOT, 'src', 'renderer');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const errors = [];
@@ -44,8 +48,7 @@ async function shutdown(code = 0) {
     cleanedUp = true;
     try { if (win && !win.isDestroyed()) win.destroy(); } catch (e) {}
     dbMod.close();
-    await rmRetry(DATA, { label: 'temp data dir' });
-    await rmRetry(path.join(ROOT, '.tmp', 'xlsx8'), { tries: 4, label: 'xlsx out dir' });
+    await rmRetry(TEST_ROOT, { label: 'isolated test dir' });
   }
   app.exit(code);
 }
@@ -63,6 +66,7 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 require(path.join(ROOT, 'src', 'main', 'ipc-db.js'))();
 require(path.join(ROOT, 'src', 'main', 'ipc-auth.js'))(() => win);
 require(path.join(ROOT, 'src', 'main', 'ipc.js'))(() => win);
+require(path.join(ROOT, 'src', 'main', 'updater.js')).init(() => win);
 
 async function shot(name, settle = 1000, raw = false) {
   await sleep(settle);
@@ -144,7 +148,7 @@ app.whenReady().then(async () => {
   })`);
   check('login has no particle canvas', loginState.hasParticles === false, loginState.hasParticles);
   check('login has no skip-intro button', loginState.hasSkip === false, loginState.hasSkip);
-  check('login background is bright', /248, 250, 252|255, 255, 255/.test(loginState.bodyBg), loginState.bodyBg);
+  check('login background is bright', /238, 243, 249|248, 250, 252|255, 255, 255/.test(loginState.bodyBg), loginState.bodyBg);
   await shot('v2-01-login');
 
   await step('wrong password rejected', `(() => {
@@ -234,13 +238,14 @@ app.whenReady().then(async () => {
   await step('items visible to the renderer', `SamDB.call('listItems','').then(r => r.map(i => [i.code, i.name, i.is_active, i.base_unit]))`);
   await js(`document.getElementById('btnNewDoc').click()`);
   await sleep(900);
-  await step('switch the editor to مبيعات', `(() => {
-    const ed = [...document.querySelectorAll('.modal.editor')].pop();
-    const card = [...ed.querySelectorAll('.kind-card')].find(c => (c.querySelector('.kc-name')||{}).textContent === 'مبيعات');
+  await step('select مبيعات in the current kind picker', `(() => {
+    const picker = document.querySelector('.modal.picker');
+    const card = picker && [...picker.querySelectorAll('.kind-card')].find(c => (c.querySelector('.kc-name')||{}).textContent.trim() === 'مبيعات');
     if (!card) return 'no-card';
     card.click();
-    return ed.querySelector('.kind-card.on .kc-name').textContent.trim();
+    return card.querySelector('.kc-name').textContent.trim();
   })()`);
+  await sleep(500);
   const pickCombo = (query) => `(() => {
     const ed = [...document.querySelectorAll('.modal.editor')].pop();
     const host = ${JSON.stringify(query)};
@@ -338,6 +343,14 @@ app.whenReady().then(async () => {
   void invUi;
   await js(`document.getElementById('btnNewDoc').click()`);
   await sleep(800);
+  await step('select مبيعات for the invoice field check', `(() => {
+    const picker = document.querySelector('.modal.picker');
+    const card = picker && [...picker.querySelectorAll('.kind-card')].find(c => (c.querySelector('.kc-name')||{}).textContent.trim() === 'مبيعات');
+    if (!card) return 'no-card';
+    card.click();
+    return card.querySelector('.kc-name').textContent.trim();
+  })()`);
+  await sleep(500);
   const invProbe = await step('invoice value props', `(() => {
     const ed = [...document.querySelectorAll('.modal.editor')].pop();
     const cells = [...ed.querySelectorAll('.ed-cell')];

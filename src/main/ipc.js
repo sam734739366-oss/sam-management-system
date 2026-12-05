@@ -97,11 +97,11 @@ module.exports = function registerIpc(getWindow) {
   });
 
   /** the printers this machine can print on — the app never assumes one */
-  ipcMain.handle('win:printers', async () => {
+  ipcMain.handle('win:printers', async (e) => {
     const w = fromEvent(e);
     if (!w) return { ok: false, error: 'لا توجد نافذة' };
     try {
-      const list = await w.webContents.getPrinters();
+      const list = await w.webContents.getPrintersAsync();
       return {
         ok: true,
         data: (list || []).map((p) => ({

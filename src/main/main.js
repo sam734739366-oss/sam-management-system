@@ -202,7 +202,7 @@ if (!gotLock) {
         require('./notice').set(prep.message, prep.relocated ? 'warn' : 'ok');
       }
       const session = require('./session');
-      const seeded = session.ensureSeed();
+      session.initializeSecurity();
       require('./ipc-db')();
       require('./ipc-auth')(() => mainWindow);
       registerIpc(() => mainWindow);
@@ -210,7 +210,6 @@ if (!gotLock) {
       updater.init(() => mainWindow);
       createWindow();
       startupLog('window created');
-      if (seeded) startupLog('created default admin user');
       const backup = require('./backup');
       backup.autoSyncOnStart().then((r) => { if (r && r.error) startupLog('auto-sync: ' + r.error); }).catch(() => {});
       /* V5 — the cloud backup: the saved e-mail is enough. It runs a moment

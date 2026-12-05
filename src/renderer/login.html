@@ -43,8 +43,8 @@
 
       <div class="lc-rule"></div>
 
-      <h2 class="lc-title">تسجيل الدخول</h2>
-      <p class="lc-sub">أدخل بيانات المستخدم للمتابعة إلى لوحة التحكم</p>
+      <h2 class="lc-title" id="loginTitle">تسجيل الدخول</h2>
+      <p class="lc-sub" id="loginSubtitle">أدخل بيانات المستخدم للمتابعة إلى لوحة التحكم</p>
 
       <!-- V9 — the repair note: the data folder arrived read-only and the
            program fixed it before the window opened -->
@@ -53,19 +53,20 @@
       <form id="loginForm" autocomplete="off">
         <label class="field">
           <span>اسم المستخدم</span>
-          <input class="input" id="username" type="text" placeholder="admin" spellcheck="false" />
+          <input class="input" id="username" type="text" placeholder="اسم المستخدم" spellcheck="false" autocomplete="username" />
         </label>
 
         <label class="field">
           <span>كلمة المرور</span>
           <span class="pw-wrap">
-            <input class="input" id="password" type="password" placeholder="••••••••" />
+            <input class="input" id="password" type="password" placeholder="كلمة المرور" autocomplete="current-password" />
             <button type="button" class="pw-toggle" id="pwToggle" title="إظهار / إخفاء">
               <svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>
             </button>
           </span>
         </label>
 
+        <div id="authExtraFields"></div>
         <div class="err" id="loginError" role="alert"></div>
 
         <button type="submit" class="btn btn-primary btn-lg btn-block" id="loginBtn">
@@ -75,11 +76,7 @@
         </button>
       </form>
 
-      <p class="hint">
-        المدير الافتراضي: <b>admin</b> / <b>admin123</b>
-        <span class="sep">•</span>
-        <bdi>غيّرها من «الإعدادات ← المستخدمون والصلاحيات»</bdi>
-      </p>
+      <p class="hint" id="loginHint">تُحفظ كلمات المرور مشفّرة على هذا الجهاز.</p>
     </section>
 
     <p class="lc-foot">SAM 775158678 · نظام إدارة الأصناف والمخازن والإنتاج</p>

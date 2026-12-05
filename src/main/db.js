@@ -142,7 +142,8 @@ CREATE TABLE IF NOT EXISTS users (
   screens TEXT,
   perms TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-  last_login TEXT
+  last_login TEXT,
+  must_change_password INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -265,6 +266,11 @@ CREATE INDEX IF NOT EXISTS idx_scrap_doc ON scrap_movements(doc_type, doc_id);
 
 /** add columns that later phases rely on, for databases created earlier */
 function migrate() {
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!userCols.includes('must_change_password')) {
+    db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
+  }
+
   const cols = db.prepare('PRAGMA table_info(stock_moves)').all().map((c) => c.name);
   if (!cols.includes('party_id')) db.exec('ALTER TABLE stock_moves ADD COLUMN party_id INTEGER REFERENCES parties(id) ON DELETE RESTRICT');
   if (!cols.includes('is_customer')) db.exec('ALTER TABLE stock_moves ADD COLUMN is_customer INTEGER NOT NULL DEFAULT 0');
@@ -1760,12 +1766,13 @@ function addUser(payload, credentials) {
   if (getUserByUsername(username)) throw new Error(`اسم المستخدم «${username}» مستخدم بالفعل`);
   const role = payload.role === 'admin' ? 'admin' : 'user';
   const info = db.prepare(
-    `INSERT INTO users(username, full_name, salt, password_hash, role, is_active, screens, perms)
-     VALUES(?,?,?,?,?,?,?,?)`
+    `INSERT INTO users(username, full_name, salt, password_hash, role, is_active, screens, perms, must_change_password)
+     VALUES(?,?,?,?,?,?,?,?,?)`
   ).run(username, str(payload.full_name), credentials.salt, credentials.hash, role,
     payload.is_active === false ? 0 : 1,
     JSON.stringify(role === 'admin' ? ALL_SCREENS : (payload.screens || [])),
-    JSON.stringify(role === 'admin' ? { view: true, add: true, edit: true, delete: true } : (payload.perms || {})));
+    JSON.stringify(role === 'admin' ? { view: true, add: true, edit: true, delete: true } : (payload.perms || {})),
+    payload.must_change_password ? 1 : 0);
   return getUser(info.lastInsertRowid);
 }
 
@@ -1778,11 +1785,13 @@ function updateUser(id, payload, credentials) {
   const role = payload.role === 'admin' ? 'admin' : 'user';
   db.prepare(
     `UPDATE users SET username=?, full_name=?, role=?, is_active=?, screens=?, perms=?,
-     salt=COALESCE(?, salt), password_hash=COALESCE(?, password_hash) WHERE id=?`
+     salt=COALESCE(?, salt), password_hash=COALESCE(?, password_hash),
+     must_change_password=CASE WHEN ? IS NULL THEN must_change_password ELSE 0 END WHERE id=?`
   ).run(username, str(payload.full_name), role, payload.is_active === false ? 0 : 1,
     JSON.stringify(role === 'admin' ? ALL_SCREENS : (payload.screens || [])),
     JSON.stringify(role === 'admin' ? { view: true, add: true, edit: true, delete: true } : (payload.perms || {})),
-    credentials ? credentials.salt : null, credentials ? credentials.hash : null, id);
+    credentials ? credentials.salt : null, credentials ? credentials.hash : null,
+    credentials ? credentials.hash : null, id);
   return getUser(id);
 }
 
@@ -1801,6 +1810,15 @@ function touchLogin(id) {
 
 function userCount() {
   return db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
+}
+
+function activeAdminCount() {
+  return db.prepare("SELECT COUNT(*) AS c FROM users WHERE role='admin' AND is_active=1").get().c;
+}
+
+function setPasswordChangeRequired(id, required) {
+  db.prepare('UPDATE users SET must_change_password=? WHERE id=?').run(required ? 1 : 0, id);
+  return getUser(id);
 }
 
 /* ------------------------------------------------------------------ *
@@ -4482,6 +4500,8 @@ module.exports = {
   deleteUser,
   touchLogin,
   userCount,
+  activeAdminCount,
+  setPasswordChangeRequired,
   moveDetail,
   deleteMove,
   summary

@@ -7,9 +7,13 @@ const path = require('path');
 const fs = require('fs');
 
 const ROOT = path.resolve(__dirname, '..');
-const OUT = path.join(ROOT, '.tmp', 'shots6');
-const DATA = path.join(ROOT, '.tmp', 'data6');
-const DRIVE = path.join(ROOT, '.tmp', 'drive');
+const TEST_ROOT = path.join(ROOT, '.tmp', `shot6-${process.pid}`);
+if (fs.existsSync(TEST_ROOT)) throw new Error(`Refusing to overwrite ${TEST_ROOT}`);
+const OUT = path.join(TEST_ROOT, 'shots');
+const DATA = path.join(TEST_ROOT, 'data');
+const DRIVE = path.join(TEST_ROOT, 'drive');
+fs.mkdirSync(path.join(TEST_ROOT, 'profile'), { recursive: true });
+app.setPath('userData', path.join(TEST_ROOT, 'profile'));
 const RENDERER = path.join(ROOT, 'src', 'renderer');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const errors = [];
@@ -38,8 +42,7 @@ async function shutdown(code = 0) {
     cleanedUp = true;
     try { if (win && !win.isDestroyed()) win.destroy(); } catch (e) {}
     dbMod.close();
-    await rmRetry(DATA, { label: 'temp data dir' });
-    await rmRetry(DRIVE, { label: 'fake drive dir' });
+    await rmRetry(TEST_ROOT, { label: 'isolated test dir' });
   }
   app.exit(code);
 }
@@ -57,6 +60,7 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 require(path.join(ROOT, 'src', 'main', 'ipc-db.js'))();
 require(path.join(ROOT, 'src', 'main', 'ipc-auth.js'))(() => win);
 require(path.join(ROOT, 'src', 'main', 'ipc.js'))(() => win);
+require(path.join(ROOT, 'src', 'main', 'updater.js')).init(() => win);
 
 async function shot(name, settle = 1200) {
   await sleep(settle);
