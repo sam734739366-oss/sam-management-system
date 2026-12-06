@@ -80,7 +80,27 @@
     const p = num(part);
     if (!c && !p) return '';
     if (!p) return `${c} ${u.short}`;
-    return `${c ? c + ' ' + u.short + ' + ' : ''}${p} حبة`;
+    const base = String((item && item.base_unit) || 'حبة').trim();
+    return `${c ? c + ' ' + u.short + ' + ' : ''}${p} ${base}`;
+  }
+
+  /** One quantity in every unit configured for the item, with its remainder. */
+  function describeQuantity(item, pieces) {
+    const raw = Math.round(num(pieces));
+    if (!raw) return '';
+    const sign = raw < 0 ? -1 : 1;
+    const amount = Math.abs(raw);
+    const base = String((item && item.base_unit) || 'حبة').trim();
+    const format = (v) => Math.round(v).toLocaleString('en-US');
+    const units = unitsOf(item);
+    if (!units.length) return `${raw < 0 ? '-' : ''}${format(amount)} ${base}`;
+    return units.map((u) => {
+      const count = Math.floor(amount / u.pieces);
+      const part = amount - count * u.pieces;
+      const countText = count ? `${sign < 0 ? '-' : ''}${format(count)} ${u.short}` : '';
+      const partText = part ? `${sign < 0 ? '-' : ''}${format(part)} ${base}` : '';
+      return [countText, partText].filter(Boolean).join(' + ');
+    }).filter(Boolean).join(' · ');
   }
 
   /** the whole line in one line of text: «12 كيس + 12 حبة» for every unit */
@@ -102,5 +122,5 @@
     }));
   }
 
-  global.SamUnits = { unitsOf, piecesOf, split, join, describe, describeAll, fieldsFor };
+  global.SamUnits = { unitsOf, piecesOf, split, join, describe, describeAll, describeQuantity, fieldsFor };
 })(window);

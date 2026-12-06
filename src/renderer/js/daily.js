@@ -530,9 +530,20 @@
       if (state.showIncoming) parts.push(`وارد ${SamDB.fmt(u.inQty)}`);
       if (state.showOutgoing) parts.push(`صادر ${SamDB.fmt(u.outQty)}`);
       if (state.includeOpening) parts.push(`افتتاحي ${SamDB.fmt(u.opening)}`);
+      const itemDetails = layout.packsOn ? (u.itemDetails || []).map((d) => {
+        const item = itemOf(d.itemId);
+        const quantities = [];
+        if (state.showIncoming && d.inQty) quantities.push(`وارد ${SamUnits.describeQuantity(item, d.inQty)}`);
+        if (state.showOutgoing && d.outQty) quantities.push(`صادر ${SamUnits.describeQuantity(item, d.outQty)}`);
+        if (state.includeOpening && d.opening) quantities.push(`افتتاحي ${SamUnits.describeQuantity(item, d.opening)}`);
+        quantities.push(`متبقي ${SamUnits.describeQuantity(item, d.balance)}`);
+        return `${d.itemName}: ${quantities.join(' · ')}`;
+      }).filter(Boolean) : [];
       html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
         + `<b>${SamDB.fmt(SamDB.n(u.balance))}</b><span class="unit">${esc(u.unit)} — متبقي</span>`
-        + (parts.length ? `<small>${parts.join(' · ')}</small>` : '') + '</div>';
+        + (parts.length ? `<small>${parts.join(' · ')}</small>` : '')
+        + (itemDetails.length ? `<small class="dr-unit-detail">${itemDetails.map(esc).join('<br>')}</small>` : '')
+        + '</div>';
     });
     host.innerHTML = html;
   }
@@ -917,9 +928,16 @@
   function unitTotalsBlock(layout) {
     const units = (layout.res.totalsByUnit || []);
     if (!units.length) return '';
-    const rows = units.map((u) => `<tr><td>${esc(u.unit)}</td>`
+    const rows = units.map((u) => {
+      const details = layout.packsOn ? (u.itemDetails || []).map((d) => {
+        const item = itemOf(d.itemId);
+        return `${d.itemName}: ${layout.movements.map((m) =>
+          `${m.totalLabel} ${SamUnits.describeQuantity(item, d[m.key])}`).join(' · ')}`;
+      }).filter(Boolean).join('<br>') : '';
+      return `<tr><td>${esc(u.unit)}${details ? `<br><small>${esc(details).replace(/&lt;br&gt;/g, '<br>')}</small>` : ''}</td>`
       + layout.movements.map((m) => `<td>${SamDB.fmt(u[m.key])}</td>`).join('')
-      + (state.includeOpening ? `<td>${SamDB.fmt(u.opening)}</td>` : '') + '</tr>').join('');
+      + (state.includeOpening ? `<td>${SamDB.fmt(u.opening)}</td>` : '') + '</tr>';
+    }).join('');
     return `<div style="margin-top:4mm"><b>الإجماليات — كل شيء بوحدته</b>
       <table class="tbl" style="font-size:9pt">
         <thead><tr><th>الوحدة</th>${layout.movements.map((m) => `<th>${m.label}</th>`).join('')}${state.includeOpening ? '<th>الافتتاحي</th>' : ''}</tr></thead>

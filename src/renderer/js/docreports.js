@@ -531,6 +531,77 @@
     return SamDB.n(v).toLocaleString('en-US', { maximumFractionDigits: 4 });
   }
 
+  const QUANTITY_FIELDS = [
+    ['pieces', 'الكمية'], ['total', 'الإجمالي'], ['good', 'سليم'], ['defect', 'تالف'],
+    ['factoryTotal', 'رصيد المصنع'], ['customerTotal', 'رصيد العميل'],
+    ['inQty', 'وارد'], ['outQty', 'صادر'], ['balance', 'متبقي'], ['opening', 'افتتاحي'],
+    ['net', 'الصافي'], ['delta', 'الحركة'], ['received', 'مستلم'], ['issued', 'مصروف'],
+    ['producedGood', 'إنتاج سليم'], ['delivered', 'مسلّم'], ['inWarehouse', 'بالمخزن'],
+    ['inProduction', 'بالإنتاج'], ['rawInWarehouse', 'خامة بالمخزن'],
+    ['finishedInWarehouse', 'تام بالمخزن'], ['producedDefect', 'إنتاج تالف'], ['returned', 'مرتجع']
+  ];
+
+  function unitItem(itemId, data) {
+    const item = Object.assign({}, ref.byId[itemId] || {});
+    if (!data) return item;
+    item.base_unit = data.baseUnit || item.base_unit || 'حبة';
+    item.pieces_per_carton = data.perCarton == null ? item.pieces_per_carton : data.perCarton;
+    item.pieces_per_bag = data.perBag == null ? item.pieces_per_bag : data.perBag;
+    item.unit_label = data.unitLabel == null ? item.unit_label : data.unitLabel;
+    item.unit_pieces = data.perUnit == null ? item.unit_pieces : data.perUnit;
+    return item;
+  }
+
+  function quantityFields(row) {
+    if (row.pieces != null) return QUANTITY_FIELDS.filter((x) => x[0] === 'pieces');
+    if (row.total != null && row.good != null && row.defect != null) {
+      return QUANTITY_FIELDS.filter((x) => ['good', 'defect', 'total'].includes(x[0]));
+    }
+    return QUANTITY_FIELDS.filter((x) => row[x[0]] != null && Number.isFinite(Number(row[x[0]])));
+  }
+
+  function rowUnitBreakdown(row) {
+    if (Array.isArray(row.itemQuantities)) {
+      return row.itemQuantities.map((part) => {
+        const item = unitItem(part.itemId, part);
+        const value = SamUnits.describeQuantity(item, part.pieces);
+        return value ? `${part.itemName || item.name || 'الصنف'}: ${value}` : '';
+      }).filter(Boolean).join(' · ');
+    }
+    if (!row.itemId) return '';
+    const item = unitItem(row.itemId, row);
+    return quantityFields(row).map(([key, label]) => {
+      const value = SamUnits.describeQuantity(item, row[key]);
+      return value ? `${label}: ${value}` : '';
+    }).filter(Boolean).join(' · ');
+  }
+
+  function quantityTotalsDetails(res) {
+    const totals = new Map();
+    const add = (itemId, data, name, key, amount) => {
+      const item = unitItem(itemId, data);
+      const id = String(itemId);
+      if (!totals.has(id)) totals.set(id, { item, name: name || item.name || 'الصنف', values: {} });
+      const group = totals.get(id);
+      group.values[key] = (group.values[key] || 0) + SamDB.n(amount);
+    };
+    (res.rows || []).forEach((row) => {
+      if (Array.isArray(row.itemQuantities)) {
+        row.itemQuantities.forEach((part) => add(part.itemId, part, part.itemName, 'pieces', part.pieces));
+      } else if (row.itemId) {
+        quantityFields(row).forEach(([key]) => add(row.itemId, row, row.itemName, key, row[key]));
+      }
+    });
+    const lines = [...totals.values()].map((group) => {
+      const values = QUANTITY_FIELDS.filter(([key]) => group.values[key] != null && group.values[key] !== 0)
+        .map(([key, label]) => `${label} ${SamUnits.describeQuantity(group.item, group.values[key])}`);
+      return values.length ? `${group.name}: ${values.join(' · ')}` : '';
+    }).filter(Boolean);
+    if (!lines.length) return '';
+    return `<div class="dr-unit-details"><b>تفصيل الوحدات حسب الصنف</b>`
+      + lines.map((line) => `<span>${esc(line)}</span>`).join('') + '</div>';
+  }
+
   function cellHtml(row, c, print) {
     const v = row[c.key];
     if ((c.num || c.money || c.fraction) && v == null) {
@@ -538,6 +609,9 @@
       return `<span title="${esc(why)}" style="opacity:.55;font-weight:800">—</span>`;
     }
     if (c.pic) return itemCell(row, print ? 17 : 14, print);
+    if (c.key === 'unitBreakdown') {
+      return v ? `<span class="dr-unit-breakdown">${esc(String(v))}</span>` : '<span style="opacity:.45">—</span>';
+    }
     if (c.key === 'batchNo') {
       return `<b style="color:${print ? '#6941c6' : 'var(--c-pretn)'};font-weight:800">${esc(String(v == null ? '—' : v))}</b>`;
     }
@@ -690,7 +764,7 @@
           + `<small>سليم ${quantityFmt(u.good)} · تالف ${quantityFmt(u.defect)}</small></div>`;
       }
     });
-    return html;
+    return html + quantityTotalsDetails(state.res || { rows: [] });
   }
 
   function totalsHtml() {
@@ -714,7 +788,7 @@
           + `<small>ما زال بالإنتاج <b>${SamDB.fmt(u.inProduction)}</b></small>`
           + `<span class="unit">مستلم ${SamDB.fmt(u.received)} · صرف ${SamDB.fmt(u.issued)} · تام ${SamDB.fmt(u.producedGood)}</span></div>`;
       });
-      return html;
+      return html + quantityTotalsDetails(state.res || { rows: [] });
     }
     /* a flow report totals what entered and what left; a document report
        totals the money of the papers. Each in the unit of the thing. */
@@ -744,7 +818,7 @@
         + `<b>${SamDB.fmt(SamDB.n(u.pieces))}</b><span class="unit">${esc(u.unit)}</span>`
         + (extra.length ? `<small>${esc(extra.join(' · '))}</small>` : '') + '</div>';
     });
-    return html;
+    return html + quantityTotalsDetails(state.res || { rows: [] });
   }
 
   /* ---------------- painting ---------------- */
@@ -799,6 +873,10 @@
     if (!refs) return;
     try {
       state.res = await SamDB.call('docReport', filters());
+      state.res.rows = (state.res.rows || []).map((row) => ({ ...row, unitBreakdown: rowUnitBreakdown(row) }));
+      if (state.res.rows.some((row) => row.unitBreakdown)) {
+        state.res.columns.push({ key: 'unitBreakdown', label: 'تفصيل الكمية بالوحدات' });
+      }
       state.ran = true;
       paint();
     } catch (e) {
@@ -903,7 +981,8 @@
           <table class="tbl" style="width:100%;table-layout:fixed">
             ${colgroup}<thead>${head}</thead><tbody>${body}</tbody>
           </table>
-          ${customerRawTotalsTable(t)}`,
+          ${customerRawTotalsTable(t)}
+          ${quantityTotalsDetails(res)}`,
         dense: false,
         landscape: state.orient === 'landscape',
         paper: state.paper,
@@ -926,7 +1005,8 @@
           <table class="tbl" style="width:100%;table-layout:fixed">
             ${colgroup}<thead>${head}</thead><tbody>${body}</tbody>
           </table>
-          ${advancedTotalsTable(t)}`,
+          ${advancedTotalsTable(t)}
+          ${quantityTotalsDetails(res)}`,
         dense: false,
         landscape: state.orient === 'landscape',
         paper: state.paper,
@@ -976,7 +1056,8 @@
               : '<th>الوحدة</th><th>الكمية</th><th>كراتين</th><th>أكياس</th>'}</tr></thead>
             <tbody>${unitRows}</tbody>
           </table>
-        </div>`,
+        </div>
+        ${quantityTotalsDetails(res)}`,
       dense: false,
       landscape: state.orient === 'landscape',
       paper: state.paper,

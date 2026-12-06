@@ -194,11 +194,9 @@
           }
         });
       } catch (e) { /* the local names stay */ }
-      /* the launcher shows how many documents each kind already has */
       try { state.kindCounts = await SamDB.call('documentKindCounts') || {}; } catch (e) { state.kindCounts = {}; }
       render();
       renderKindLauncher();
-      renderRawIssueStrip();
     } catch (e) { toast(e.message, 'bad'); }
   }
 
@@ -240,61 +238,6 @@
     return `العميل: ${b.partyName} — منتَج: ${SamDB.fmt(b.producedGood)} · مسلَّم: ${SamDB.fmt(b.delivered)}`;
   }
 
-
-  /* ---------------- the raw material, in the operations header ----------
-     The customer asked: «أظهر بيانات صرف الخام في ترويسة العمليات، لأنه
-     لا يظهر إلا في الإنتاج». The strip shows what left the warehouse for
-     the plant — the last issues, with their totals — and opens the
-     production screen with one click. */
-  async function renderRawIssueStrip() {
-    const host = document.getElementById('rawIssueStrip');
-    if (!host) return;
-    host.innerHTML = '<div class="raw-head"><b>جارٍ تحميل بيانات الخام…</b></div>';
-    const [docs, batches] = await Promise.all([
-      SamDB.call('listDocuments', { kind: 'prod_issue', limit: 8 }).catch(() => []),
-      SamDB.call('listDocuments', { kind: 'tolling_in', limit: 50 }).catch(() => [])
-    ]);
-    const rows = (docs || []).filter((d) => d.kind === 'prod_issue');
-    const pieces = rows.reduce((a, d) => a + (Number(d.totalPieces) || 0), 0);
-    const cards = rows.slice(0, 4).map((d) => `
-      <button class="raw-card" type="button" data-doc="${d.id}">
-        <span class="raw-no">${esc(d.external_no || d.doc_no)}</span>
-        <span class="raw-date">${esc(d.doc_date || '')}</span>
-        <span class="raw-qty">${SamDB.fmt(d.totalPieces || 0)} حبة</span>
-      </button>`).join('');
-    const batchCards = (batches || []).slice(0, 4).map((b) => `
-      <button class="raw-card" type="button" data-batch="${b.id}">
-        <span class="raw-no">${esc(b.external_no || b.doc_no || '')}</span>
-        <span class="raw-date">${esc(b.partyName || '')}</span>
-        <span class="raw-qty">${SamDB.fmt(b.totalPieces || 0)} حبة</span>
-      </button>`).join('');
-    host.innerHTML = `
-      <div class="raw-head">
-        <span class="t3d tone-issue"><svg class="ic"><use href="#i-issue"/></svg></span>
-        <b>صرف خام إلى الإنتاج</b>
-        <span class="dim">${SamDB.fmt(pieces)} حبة في ${SamDB.fmt(rows.length)} سند</span>
-        <button class="btn btn-sm btn-ghost" type="button" id="rawGoProduction">شاشة الإنتاج</button>
-      </div>
-      <div class="raw-cards">${cards}</div>
-      ${batchCards ? `<div class="raw-head" style="margin-top:10px">
-        <span class="t3d tone-produce"><svg class="ic"><use href="#i-tolling"/></svg></span>
-        <b>تصاريح دخول خام العميل</b>
-        <span class="dim">${SamDB.fmt((batches || []).length)} دفعة</span>
-      </div>
-      <div class="raw-cards">${batchCards}</div>` : ''}`;
-    host.querySelectorAll('.raw-card').forEach((b) => {
-      if (b.getAttribute('data-batch')) {
-        b.addEventListener('click', () => printPermits(Number(b.getAttribute('data-batch'))));
-        return;
-      }
-      b.addEventListener('click', () => viewDoc(Number(b.getAttribute('data-doc'))));
-    });
-    const go = host.querySelector('#rawGoProduction');
-    if (go) go.addEventListener('click', () => {
-      const nav = document.querySelector('.nav-item[data-view=production]');
-      if (nav) nav.click();
-    });
-  }
 
   function render() {
     const tb = document.querySelector('#docsTbl tbody');
@@ -510,7 +453,7 @@
         const saved = await SamParties.quickAdd();
         if (saved) {
           await load();
-          partyCombo.setItems(partyOptions(kind === 'purchase' || kind === 'purchase_return' ? false : true));
+          partyCombo.setItems(partyOptions(kind === 'purchase' || kind === 'purchase_return' || kind === 'gate_in' ? false : true));
           partyCombo.setValue(saved.id, true);
         }
       }
@@ -1110,7 +1053,9 @@
       const withParty = commercial || kind === 'tolling_in' || kind === 'gate_in' || kind === 'gate_out';
       grid.querySelector('.party-cell').style.display = withParty ? '' : 'none';
       const partyLabel = grid.querySelector('.party-cell .field-txt');
-      if (partyLabel) partyLabel.textContent = withParty && !commercial ? 'العميل / الجهة المستفيدة' : 'العميل / المورد';
+      if (partyLabel) partyLabel.textContent = kind === 'gate_in' ? 'اسم المورد / الجهة' :
+        kind === 'gate_out' ? 'اسم العميل / الجهة' :
+          withParty && !commercial ? 'العميل / الجهة المستفيدة' : 'العميل / المورد';
       grid.querySelector('.value-cell').style.display = commercial ? '' : 'none';
       /* the batch follows the customer's material through issue, receipt,
          sale and return — and the blowing fee belongs to the invoice */
@@ -1133,7 +1078,7 @@
       /* the routing quick-fill belongs to the production receipt only */
       routeBtn.classList.toggle('hidden', kind !== 'prod_receipt');
 
-      const wantCustomer = kind === 'sale' || kind === 'sale_return' || kind === 'tolling_in';
+      const wantCustomer = kind === 'sale' || kind === 'sale_return' || kind === 'tolling_in' || kind === 'gate_out';
       partyCombo.setItems(partyOptions(wantCustomer));
       externalNo.placeholder = EXT_NO_PLACEHOLDER[kind] || 'رقم المستند';
 
@@ -1212,6 +1157,8 @@
         if (!externalNo.value.trim()) miss.push('الرقم الخارجي (من النظام الآخر)');
         if (!partyCombo.getValue()) miss.push(kind === 'purchase' || kind === 'purchase_return' ? 'اسم المورد' : 'اسم العميل');
       }
+      if (kind === 'gate_in' && !partyCombo.getValue()) miss.push('اسم المورد / الجهة');
+      if (kind === 'gate_out' && !partyCombo.getValue()) miss.push('اسم العميل / الجهة');
       if (!docDate.value) miss.push('التاريخ');
       lines.forEach((l, i) => {
         const at = i + 1;
@@ -1264,8 +1211,8 @@
         /* the number of the paper that came from another system */
         external_no: externalNo.value.trim(),
         doc_date: docDate.value,
-        /* only a commercial document carries a party */
-        party_id: (isExternal(kind) || kind === 'tolling_in') ? partyCombo.getValue() : null,
+        party_id: (isExternal(kind) || kind === 'tolling_in' || kind === 'gate_in' || kind === 'gate_out')
+          ? partyCombo.getValue() : null,
         /* the header keeps the first line's warehouse — the lines carry the truth */
         warehouse_id: lines[0] ? lines[0].whCombo.getValue() : null,
         dest_warehouse_id: kind === 'transfer' && lines[0] ? lines[0].destCombo.getValue() : null,
@@ -1337,7 +1284,7 @@
       titleRow.innerHTML = `
         <span class="ed-badge t3d">${SamUI.icon(st.icon)}</span>
         <div class="ed-txt">
-          <h3>${doc ? `تعديل ${esc(st.ar)}` : 'مستند جديد'}</h3>
+          <h3>${doc ? 'تعديل ' : 'إنشاء '}<span class="ed-name-shine">${esc(st.ar)}</span></h3>
           <span class="ed-sub">${doc ? `${esc(doc.doc_no)} — ${esc(doc.doc_date)}` : esc(st.hint)}</span>
         </div>`;
       /* the kind can be changed without leaving the page — the popup

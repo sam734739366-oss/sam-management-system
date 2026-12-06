@@ -155,6 +155,37 @@
     }));
   }
 
+  function itemQuantityBreakdown(itemId, quantities, values) {
+    const item = ref.items.find((candidate) => Number(candidate.id) === Number(itemId));
+    if (!item || !SamUnits.unitsOf(item).length) return '';
+    return quantities.map(([key, label]) => {
+      const amount = Number(values[key]);
+      return Number.isInteger(amount) && amount !== 0
+        ? `${label ? `${label}: ` : ''}${SamUnits.describeQuantity(item, amount)}`
+        : '';
+    }).filter(Boolean).join(' · ');
+  }
+
+  function addItemQuantityDetails(result) {
+    const quantities = result.page === 'plans'
+      ? [['forecast', 'التوقع'], ['conservative', 'محافظ'], ['optimistic', 'متفائل']]
+      : [['netQty', 'صافي الكمية']];
+    const rows = array(result.rows).map((row) => {
+      const itemId = row.entityType === 'item' ? row.id : row.itemId;
+      const unitBreakdown = itemQuantityBreakdown(itemId, quantities, row);
+      const basket = array(row.basket).map((entry) => {
+        const detail = itemQuantityBreakdown(entry.itemId, [['netQty', '']], entry);
+        return detail ? { ...entry, unitBreakdown: detail } : entry;
+      });
+      return {
+        ...row,
+        ...(unitBreakdown ? { unitBreakdown } : {}),
+        ...(Array.isArray(row.basket) ? { basket } : {})
+      };
+    });
+    return { ...result, rows };
+  }
+
   function sectionTitle(icon, tone, label) {
     return `<h4 class="sr-section-title">${iconTile(icon, tone, 'xs')}<span>${esc(label)}</span></h4>`;
   }
@@ -1672,14 +1703,18 @@
   function basketDetails(row, attribute = 'data-sr-basket') {
     const basket = array(row.basket);
     const id = row.partyId ?? row.id ?? '';
+    const columns = [
+      { key: 'itemName', label: 'الصنف' },
+      { key: 'unit', label: 'الوحدة' },
+      { key: 'netQty', label: 'صافي الكمية', align: 'end' },
+      ...(basket.some((entry) => entry.unitBreakdown)
+        ? [{ key: 'unitBreakdown', label: 'تفصيل الكمية بالوحدات' }]
+        : [])
+    ];
     return `<details class="sr-basket" ${attribute}="${esc(id)}">
       <summary>عرض السلة (${basket.length})</summary>
       ${basket.length ? htmlTable({
-        columns: [
-          { key: 'itemName', label: 'الصنف' },
-          { key: 'unit', label: 'الوحدة' },
-          { key: 'netQty', label: 'صافي الكمية', align: 'end' }
-        ],
+        columns,
         rows: basket, className: 'sr-basket-table', empty: 'لا توجد أصناف في السلة.'
       }) : '<p class="sr-muted">لا توجد أصناف في السلة.</p>'}
     </details>`;
@@ -1718,6 +1753,9 @@
           { key: 'rank', label: 'الترتيب', align: 'end' },
           { key: 'name', label: 'الصنف', render: (row) => `<b>${esc(row.name)}</b>` },
           { key: 'netQty', label: 'صافي الكمية', align: 'end' },
+          ...(group.some((row) => row.unitBreakdown)
+            ? [{ key: 'unitBreakdown', label: 'تفصيل الكمية بالوحدات' }]
+            : []),
           { key: 'netValue', label: `صافي القيمة (${state.currency})`, align: 'end' },
           { key: 'invoices', label: 'الفواتير', align: 'end' },
           { key: 'share', label: 'الحصة', align: 'end', render: (row) => esc(valueText(row.share, 'share')) }
@@ -1764,6 +1802,9 @@
       { key: 'itemName', label: 'الصنف', render: (row) => `<b>${esc(row.itemName)}</b>` },
       { key: 'unit', label: 'الوحدة' },
       { key: 'netQty', label: 'صافي الكمية', align: 'end' },
+      ...(rows.some((row) => row.unitBreakdown)
+        ? [{ key: 'unitBreakdown', label: 'تفصيل الكمية بالوحدات' }]
+        : []),
       { key: 'cost', label: `التكلفة (${state.currency})`, align: 'end' },
       { key: 'salePrice', label: `سعر البيع (${state.currency})`, align: 'end' },
       { key: 'estimatedRevenue', label: `الإيراد التقديري (${state.currency})`, align: 'end' },
@@ -1802,6 +1843,9 @@
       { key: 'forecast', label: 'التوقع الأساسي', align: 'end' },
       { key: 'conservative', label: 'محافظ', align: 'end' },
       { key: 'optimistic', label: 'متفائل', align: 'end' },
+      ...(rows.some((row) => row.unitBreakdown)
+        ? [{ key: 'unitBreakdown', label: 'تفصيل الكميات بالوحدات' }]
+        : []),
       { key: 'wape', label: 'WAPE', align: 'end', render: (row) => esc(valueText(row.wape, 'wape')) },
       { key: 'dataSufficient', label: 'البيانات', render: (row) => badge(row.dataSufficient ? 'كافية' : 'غير كافية', row.dataSufficient ? 'ok' : 'warn') },
       { key: 'backtestSufficient', label: 'الاختبار التاريخي', render: (row) => badge(row.backtestSufficient ? 'كافٍ' : 'غير كافٍ', row.backtestSufficient ? 'ok' : 'warn') },
@@ -1882,12 +1926,14 @@
     activeCustomers: { header: 'العملاء المشترون', num: true }, possiblyMixedValueDocs: { header: 'مستندات ذات قيمة مختلطة', num: true },
     multiItemCustomers: { header: 'العملاء متعددو الأصناف', num: true },
     productsByUnit: { header: 'المنتجات حسب الوحدة', width: 48, print: false },
+    unitBreakdown: { header: 'تفصيل الكمية بالوحدات', width: 40 },
     topCustomers: { header: 'العملاء الأكثر شراءً', width: 48, print: false }, bottomCustomers: { header: 'العملاء الأقل شراءً', width: 48, print: false },
     inactiveCustomers: { header: 'العملاء غير النشطين', width: 48, print: false }, actions: { header: 'الإجراءات المقترحة', width: 60, print: false }
   };
 
   function basketText(value) {
-    return array(value).map((entry) => `${entry.itemName || entry.itemId}: ${valueText(entry.netQty)} ${entry.unit || ''}`.trim()).join('؛ ');
+    return array(value).map((entry) => `${entry.itemName || entry.itemId}: ${valueText(entry.netQty)} ${entry.unit || ''}`
+      + (entry.unitBreakdown ? ` (${entry.unitBreakdown})` : '')).join('؛ ');
   }
 
   function exportColumn(key, meta = {}) {
@@ -2310,7 +2356,7 @@
       if (!result || typeof result !== 'object' || !TABS.some((tab) => tab.key === result.page)) {
         throw new Error('نتيجة التقرير غير صالحة أو ناقصة.');
       }
-      const snapshot = deepFreeze(clonePlain(result));
+      const snapshot = deepFreeze(clonePlain(addItemQuantityDetails(result)));
       state.result = snapshot;
       state.exportSheets = deepFreeze(deriveExportSheets(snapshot));
       renderResult(snapshot);
