@@ -75,18 +75,14 @@
   --c-warn: #92400e;
   --c-info: #0369a1;
 
-  /* V6-7 — the scale. One ladder for every size in the program, so a
-     single change here resizes the whole app consistently. The customer
-     asked for the boxes to be BIGGER and clearer, so every step of the
-     ladder moved up a notch: nothing in the program is written smaller
-     than 11px any more. */
-  --fs-2xs: 11px;
-  --fs-xs: 11.5px;
-  --fs-sm: 12px;
-  --fs-md: 13px;      /* the standard body size */
-  --fs-lg: 14px;
-  --fs-xl: 17px;
-  --fs-2xl: 20px;
+  /* A compact, readable type ladder shared by controls, forms and tables. */
+  --fs-2xs: 12px;
+  --fs-xs: 12.5px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
+  --fs-2xl: 21px;
 
   --ctl-h: 33px;        /* the standard control height */
   --ctl-h-sm: 28px;
@@ -341,14 +337,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
    breaks inside its cell — so a wide list never pushes the table past
    the edge of the screen and the user never scrolls sideways. */
 .tbl {
-  --tbl-col-line: #c5d1e1;
-  --tbl-row-line: #94a3b8;
-  --tbl-head-bg: #e8f0fb;
-  --tbl-head-line: #64748b;
+  --tbl-col-line: #b6c5d8;
+  --tbl-row-line: #8799b1;
+  --tbl-head-bg: #e3edf9;
+  --tbl-head-line: #52647e;
   --tbl-stripe: #f1f5fb;
   --tbl-plain: #ffffff;
   --tbl-hover: #dbeafe;
-  width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-lg);
+  width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md);
 }
 .tbl thead th {
   position: sticky; top: 0; z-index: 2;
@@ -677,12 +673,12 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 }
 .t3d .ic { width: 15px; height: 15px; stroke-width: 2; stroke: #fff; pointer-events: none; }
 @media (hover: hover) {
-  .btn:hover .t3d, .dr-kind:hover .t3d, .kl-tile:hover .t3d, .raw-card:hover .t3d {
+  .btn:hover .t3d, .dr-kind:hover .t3d, .kl-tile:hover .t3d {
     transform: translateY(-1px) scale(1.04);
     filter: brightness(1.06);
   }
 }
-:where(.btn, .nav-item, .tab, .dr-chip, .dr-seg button, .dr-kind, .rpt-card, .rw-item, .kl-tile, .raw-card, .wc, .tb-btn, .pw-toggle, .combo-caret, .combo-plus, .s-btn, .b-btn, .row-del, .pv-zoom button):focus-visible {
+:where(.btn, .nav-item, .tab, .dr-chip, .dr-seg button, .dr-kind, .rpt-card, .rw-item, .kl-tile, .wc, .tb-btn, .pw-toggle, .combo-caret, .combo-plus, .s-btn, .b-btn, .row-del, .pv-zoom button):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }

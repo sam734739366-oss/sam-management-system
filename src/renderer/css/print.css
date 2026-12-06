@@ -60,7 +60,7 @@
 .sheet {
   display: flex;
   flex-direction: column;
-  font-size: 11pt;
+  font-size: 11.5pt;
   color: #000;
   /* V9 — «هوامش صغيرة جدا»: 5mm on every side, on the preview and on the
      paper alike. The footer follows the same inset so it never hangs
@@ -88,15 +88,15 @@
   flex: 0 0 auto;
   margin-top: auto;
 }
-.sheet .doc-mast .m-side { font-size: 9pt; color: #1d2939; line-height: 1.6; }
+.sheet .doc-mast .m-side { font-size: 9.5pt; color: #1d2939; line-height: 1.6; }
 .sheet .doc-mast .m-brand .b-name { font-size: 15pt; }
-.sheet .doc-mast .m-brand .b-sub { font-size: 9pt; color: #1d2939; }
+.sheet .doc-mast .m-brand .b-sub { font-size: 9.5pt; color: #1d2939; }
 .sheet .doc-title { margin-top: 3mm; padding-top: 2mm; }
 .sheet .doc-title h1 { font-size: 16.5pt; color: #000; }
-.sheet .doc-title .t-sub { font-size: 10.5pt; color: #1d2939; }
+.sheet .doc-title .t-sub { font-size: 11pt; color: #1d2939; }
 .sheet .doc-meta { font-size: 11.5pt; color: #000; gap: 0 10mm; margin: 2.5mm 0 3mm; }
-.sheet .doc-meta .m-k { font-size: 10pt; color: #1d2939; }
-.sheet .doc-note { font-size: 10.5pt; color: #000; line-height: 1.7; }
+.sheet .doc-meta .m-k { font-size: 10.5pt; color: #1d2939; }
+.sheet .doc-note { font-size: 11pt; color: #000; line-height: 1.7; }
 
 /* the table: Excel's grid, at the sizes of the paper —
    a real HAIRLINE between two columns, a clear line between two rows,
@@ -114,7 +114,7 @@
   print-color-adjust: exact;
 }
 .sheet table.tbl th {
-  font-size: 10pt !important;
+  font-size: 10.5pt !important;
   font-weight: 900 !important;
   color: #000 !important;
   background: var(--tbl-head-bg) !important;
@@ -123,7 +123,7 @@
   padding: 4px 6px !important;
 }
 .sheet table.tbl td {
-  font-size: 10pt !important;
+  font-size: 10.5pt !important;
   font-weight: 700 !important;
   color: #000 !important;
   padding: 4px 6px !important;
@@ -215,16 +215,16 @@
 .sheet .dense table.tbl th,
 .sheet .dense table.tbl td,
 .sheet.dense table.tbl th,
-.sheet.dense table.tbl td {
-  font-size: 8.6pt !important;
+.sheet .dense table.tbl td {
+  font-size: 9pt !important;
   padding: 3px 4px !important;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
 /* the half-sheet permit stays compact — it has a fixed height */
-.sheet.half table.tbl th { font-size: 9pt !important; padding: 3px 5px !important; }
-.sheet.half table.tbl td { font-size: 9pt !important; padding: 3px 5px !important; }
+.sheet.half table.tbl th { font-size: 9.2pt !important; padding: 3px 5px !important; }
+.sheet.half table.tbl td { font-size: 9.2pt !important; padding: 3px 5px !important; }
 .sheet.half.tight table.tbl th { font-size: 8.2pt !important; padding: 2.5px 4px !important; }
 .sheet.half.tight table.tbl td { font-size: 8.2pt !important; padding: 2.5px 4px !important; }
 
@@ -236,8 +236,8 @@
 .sheet.a5 { width: 148mm !important; min-height: 209mm !important; page: a5Sheet; }
 .sheet.a5.landscape { width: 210mm !important; min-height: 147mm !important; page: a5LandSheet; }
 .sheet.a5 .doc-title h1 { font-size: 14pt; }
-.sheet.a5 table.tbl th { font-size: 9pt !important; padding: 3px 4px !important; }
-.sheet.a5 table.tbl td { font-size: 9pt !important; padding: 3px 4px !important; }
+.sheet.a5 table.tbl th { font-size: 9.5pt !important; padding: 3px 4px !important; }
+.sheet.a5 table.tbl td { font-size: 9.5pt !important; padding: 3px 4px !important; }
 
 /* ------------------------------------------------------------------ *
    4 — THE PAGE RULES — must be the last @page rules in the cascade
