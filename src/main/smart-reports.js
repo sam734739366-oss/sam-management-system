@@ -371,7 +371,9 @@ function saveSmartTarget(payload = {}) {
 function smartReferences() {
   database();
   return {
-    items: db.prepare('SELECT id,code,name,base_unit,category,is_active FROM items ORDER BY code').all(),
+    items: db.prepare(
+      'SELECT id,code,name,base_unit,pieces_per_carton,pieces_per_bag,unit_label,unit_pieces,category,is_active FROM items ORDER BY code'
+    ).all(),
     parties: db.prepare('SELECT id,name,phone,type,is_active FROM parties ORDER BY name').all(),
     warehouses: db.prepare('SELECT id,code,name,kind,location,is_active FROM warehouses ORDER BY id').all(),
     profiles: listSmartProfiles()

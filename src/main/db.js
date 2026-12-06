@@ -1458,6 +1458,7 @@ function saveDocument(payload) {
     if (id) {
       // drop the old ledger rows first so availability checks see the pre-edit state
       db.prepare("DELETE FROM stock_moves WHERE doc_id=? AND doc_type<>'opening'").run(id);
+      db.prepare("DELETE FROM scrap_movements WHERE doc_id=? AND doc_type='prod_receipt'").run(id);
       db.prepare('DELETE FROM doc_lines WHERE document_id=?').run(id);
     }
 
@@ -1561,6 +1562,16 @@ function saveDocument(payload) {
       ).run(numbers.docNo, payload.doc_date, int(payload.party_id) || null,
         int(first.item_id) || null, int(first.warehouse_id) || null,
         int(first.pieces) || 0, int(first.bags) || 0, str(payload.notes) || null, batchId);
+    }
+    if (payload.kind === 'prod_receipt' && batchId) {
+      for (const l of payload.lines) {
+        if ((l.bucket || 'good') !== 'defect' || int(l.pieces) <= 0) continue;
+        db.prepare(
+          `INSERT INTO scrap_movements(source,is_customer,party_id,item_id,warehouse_id,pieces,bucket,doc_type,doc_id,doc_no,note)
+           VALUES('tolling',1,?,?,?,?,?,'prod_receipt',?,?,?)`
+        ).run(batch.party_id, int(l.item_id), int(l.warehouse_id || payload.warehouse_id) || null,
+          int(l.pieces), 'defect', docId, numbers.docNo, str(l.note) || 'تالف نفخ للغير');
+      }
     }
     savedWarnings[docId] = warnings;
     return docId;
@@ -1707,6 +1718,7 @@ function deleteDocument(id) {
   const impact = documentImpact(id);
   if (!impact) throw new Error('المستند غير موجود');
   const tx = db.transaction(() => {
+    db.prepare("DELETE FROM scrap_movements WHERE doc_id=? AND doc_type='prod_receipt'").run(id);
     db.prepare("DELETE FROM stock_moves WHERE doc_id=? AND doc_type<>'opening'").run(id);
     db.prepare('DELETE FROM doc_lines WHERE document_id=?').run(id);
     db.prepare('DELETE FROM documents WHERE id=?').run(id);
@@ -2716,7 +2728,9 @@ function dailyReport(filters = {}) {
   const allWhs = listWarehouses().map((w) => ({ id: w.id, code: w.code, name: w.name, location: w.location || '' }));
   const whs = whIds.length ? allWhs.filter((w) => whIds.includes(w.id)) : allWhs;
   const items = db.prepare(
-    `SELECT id, code, name, base_unit, IFNULL(category,'') AS category FROM items
+    `SELECT id, code, name, base_unit, IFNULL(category,'') AS category,
+            pieces_per_carton AS perCarton, pieces_per_bag AS perBag,
+            unit_label AS unitLabel, unit_pieces AS perUnit FROM items
      WHERE is_active=1 ${itemIds.length ? `AND id IN (${holes(itemIds)})` : ''} ${cats.length ? `AND IFNULL(category,'') IN (${holes(cats)})` : ''}
      ORDER BY code`
   ).all(...itemIds, ...catParams);
@@ -2738,7 +2752,11 @@ function dailyReport(filters = {}) {
       warehouseTotals[w.id].opening += opening;
     }
     grand.inQty += totalIn; grand.outQty += totalOut; grand.balance += totalBalance; grand.opening += totalOpening;
-    return { itemId: it.id, itemCode: it.code, itemName: it.name, baseUnit: it.base_unit, category: it.category, cells, totalIn, totalOut, totalBalance, totalOpening };
+    return {
+      itemId: it.id, itemCode: it.code, itemName: it.name, baseUnit: it.base_unit, category: it.category,
+      perCarton: it.perCarton, perBag: it.perBag, unitLabel: it.unitLabel, perUnit: it.perUnit,
+      cells, totalIn, totalOut, totalBalance, totalOpening
+    };
   });
 
   /* V9 — a total for every unit that appears, never one number that mixes
@@ -2746,10 +2764,15 @@ function dailyReport(filters = {}) {
   const unitMap = {};
   rows.forEach((r) => {
     const u = r.baseUnit || 'حبة';
-    if (!unitMap[u]) unitMap[u] = { unit: u, inQty: 0, outQty: 0, balance: 0, opening: 0, items: 0 };
+    if (!unitMap[u]) unitMap[u] = { unit: u, inQty: 0, outQty: 0, balance: 0, opening: 0, items: 0, itemDetails: [] };
     unitMap[u].inQty += r.totalIn; unitMap[u].outQty += r.totalOut;
     unitMap[u].balance += r.totalBalance; unitMap[u].opening += r.totalOpening;
     unitMap[u].items += 1;
+    unitMap[u].itemDetails.push({
+      itemId: r.itemId, itemName: r.itemName, baseUnit: u,
+      perCarton: r.perCarton, perBag: r.perBag, unitLabel: r.unitLabel, perUnit: r.perUnit,
+      inQty: r.totalIn, outQty: r.totalOut, balance: r.totalBalance, opening: r.totalOpening
+    });
   });
   const totalsByUnit = Object.values(unitMap);
 
@@ -2895,10 +2918,8 @@ function stockStatusReport(filters = {}) {
   };
 }
 
-/** Current total stock for every active item, across all warehouses.
-    Customer-owned movements are excluded in the JOIN condition so an active
-    item with no owned stock still survives for includeZero. Conversion columns
-    are per item only and are never added across different factors. */
+/** Current physical stock for every active item, split by owner.
+    Conversion columns are per item and are never added across different factors. */
 function totalStockReport(filters = {}) {
   const where = ['i.is_active = 1'];
   const params = [];
@@ -2910,22 +2931,31 @@ function totalStockReport(filters = {}) {
     `SELECT i.id AS itemId, i.code AS itemCode, i.name AS itemName, i.base_unit AS baseUnit,
             i.pieces_per_carton AS perCarton, i.pieces_per_bag AS perBag,
             i.unit_label AS unitLabel, i.unit_pieces AS perUnit,
-            COALESCE(SUM(CASE WHEN m.bucket='good' THEN m.piece_delta ELSE 0 END),0) AS good,
-            COALESCE(SUM(CASE WHEN m.bucket='defect' THEN m.piece_delta ELSE 0 END),0) AS defect
+            COALESCE(SUM(CASE WHEN m.is_customer=0 AND m.bucket='good' THEN m.piece_delta ELSE 0 END),0) AS factoryGood,
+            COALESCE(SUM(CASE WHEN m.is_customer=0 AND m.bucket='defect' THEN m.piece_delta ELSE 0 END),0) AS factoryDefect,
+            COALESCE(SUM(CASE WHEN m.is_customer=1 AND m.bucket='good' THEN m.piece_delta ELSE 0 END),0) AS customerGood,
+            COALESCE(SUM(CASE WHEN m.is_customer=1 AND m.bucket='defect' THEN m.piece_delta ELSE 0 END),0) AS customerDefect
      FROM items i
-     LEFT JOIN stock_moves m ON m.item_id=i.id AND m.is_customer=0
+     LEFT JOIN stock_moves m ON m.item_id=i.id
      WHERE ${where.join(' AND ')}
      GROUP BY i.id
      ORDER BY i.code, i.id`
   ).all(...params);
   const includeZero = filters.includeZero === true;
   const rows = source.map((r) => {
-    const good = quantityNum(r.good), defect = quantityNum(r.defect);
+    const factoryGood = quantityNum(r.factoryGood);
+    const factoryDefect = quantityNum(r.factoryDefect);
+    const customerGood = quantityNum(r.customerGood);
+    const customerDefect = quantityNum(r.customerDefect);
+    const good = factoryGood + customerGood;
+    const defect = factoryDefect + customerDefect;
     const total = good + defect;
     const perCarton = quantityNum(r.perCarton), perBag = quantityNum(r.perBag), perUnit = quantityNum(r.perUnit);
     return {
       itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName, baseUnit: r.baseUnit || 'حبة',
       good, defect, total,
+      factoryTotal: factoryGood + factoryDefect,
+      customerTotal: customerGood + customerDefect,
       cartons: perCarton > 0 ? total / perCarton : null,
       bags: perBag > 0 ? total / perBag : null,
       unitCount: perUnit > 0 ? total / perUnit : null,
@@ -2934,9 +2964,12 @@ function totalStockReport(filters = {}) {
   }).filter((r) => includeZero || r.total !== 0);
   const unitMap = new Map();
   rows.forEach((r) => {
-    if (!unitMap.has(r.baseUnit)) unitMap.set(r.baseUnit, { unit: r.baseUnit, good: 0, defect: 0, total: 0 });
+    if (!unitMap.has(r.baseUnit)) {
+      unitMap.set(r.baseUnit, { unit: r.baseUnit, good: 0, defect: 0, total: 0, factoryTotal: 0, customerTotal: 0 });
+    }
     const u = unitMap.get(r.baseUnit);
     u.good += r.good; u.defect += r.defect; u.total += r.total;
+    u.factoryTotal += r.factoryTotal; u.customerTotal += r.customerTotal;
   });
   return {
     report: 'total_stock', kind: 'total_stock', mode: 'detail', title: 'متبقي المخزون الكلي',
@@ -2946,6 +2979,8 @@ function totalStockReport(filters = {}) {
       { key: 'baseUnit', label: 'الوحدة' },
       { key: 'good', label: 'سليم', num: true, fraction: true },
       { key: 'defect', label: 'تالف', num: true, fraction: true },
+      { key: 'factoryTotal', label: 'رصيد المصنع', num: true, fraction: true },
+      { key: 'customerTotal', label: 'رصيد عميل النفخ', num: true, fraction: true },
       { key: 'total', label: 'الإجمالي', num: true, fraction: true },
       { key: 'cartons', label: 'كراتين', num: true, fraction: true },
       { key: 'bags', label: 'أكياس', num: true, fraction: true },
@@ -3577,6 +3612,8 @@ function docReport(filters = {}) {
             l.unit_count AS unitCount, l.note AS note, d.notes AS docNote,
             i.id AS itemId, i.code AS itemCode, i.name AS itemName,
             i.base_unit AS baseUnit, IFNULL(i.category,'') AS category,
+            i.pieces_per_carton AS perCarton, i.pieces_per_bag AS perBag,
+            i.unit_label AS unitLabel, i.unit_pieces AS perUnit,
             lw.name AS lineWarehouseName
      FROM documents d
      JOIN doc_lines l ON l.document_id = d.id
@@ -3620,6 +3657,7 @@ function docReport(filters = {}) {
         warehouseName: r.lineWarehouseName || r.warehouseName || '—',
         itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName,
         baseUnit: r.baseUnit || 'حبة', category: r.category,
+        perCarton: r.perCarton, perBag: r.perBag, unitLabel: r.unitLabel, perUnit: r.perUnit,
         bucket: r.bucket, bucketAr: AR_BUCKET[r.bucket] || r.bucket,
         pieces: r.pieces, cartons: r.cartons, bags: r.bags, unitCount: r.unitCount,
         invoiceValue: first ? moneyNum(r.invoiceValue) : null,
@@ -3645,13 +3683,21 @@ function docReport(filters = {}) {
         docDate: r.docDate, partyName: r.partyName, partyId: r.partyId, partyType: r.partyType,
         warehouseName: r.warehouseName,
         itemCount: 0, pieces: 0, cartons: 0, bags: 0, invoiceValue: r.invoiceValue || 0,
-        note: r.docNote || ''
+        note: r.docNote || '', itemQuantities: {}
       });
     }
     const g = byDoc.get(r.docId);
     g.itemCount += 1; g.pieces += r.pieces; g.cartons += r.cartons; g.bags += r.bags;
+    if (!g.itemQuantities[r.itemId]) {
+      g.itemQuantities[r.itemId] = {
+        itemId: r.itemId, itemName: r.itemName, baseUnit: r.baseUnit,
+        perCarton: r.perCarton, perBag: r.perBag, unitLabel: r.unitLabel, perUnit: r.perUnit,
+        pieces: 0
+      };
+    }
+    g.itemQuantities[r.itemId].pieces += r.pieces;
   });
-  const summary = [...byDoc.values()];
+  const summary = [...byDoc.values()].map((r) => ({ ...r, itemQuantities: Object.values(r.itemQuantities) }));
 
   /* a total for every unit that appears, in the words the user typed */
   const unitMap = {};
