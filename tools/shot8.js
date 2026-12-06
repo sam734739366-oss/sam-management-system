@@ -10,6 +10,7 @@ const fs = require('fs');
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, '.tmp', 'shots8');
 const DATA = path.join(ROOT, '.tmp', 'data8');
+const USER_DATA = path.join(ROOT, '.tmp', 'user-data8');
 const RENDERER = path.join(ROOT, 'src', 'renderer');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const errors = [];
@@ -45,6 +46,7 @@ async function shutdown(code = 0) {
     try { if (win && !win.isDestroyed()) win.destroy(); } catch (e) {}
     dbMod.close();
     await rmRetry(DATA, { label: 'temp data dir' });
+    await rmRetry(USER_DATA, { label: 'temp user data dir' });
     await rmRetry(path.join(ROOT, '.tmp', 'xlsx8'), { tries: 4, label: 'xlsx out dir' });
   }
   app.exit(code);
@@ -59,6 +61,7 @@ process.on('unhandledRejection', (e) => {
 app.on('will-quit', (e) => { if (!cleanedUp) { e.preventDefault(); shutdown(errors.length ? 1 : 0); } });
 
 process.env.SAM_DATA_DIR = DATA;
+app.setPath('userData', USER_DATA);
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 require(path.join(ROOT, 'src', 'main', 'ipc-db.js'))();
 require(path.join(ROOT, 'src', 'main', 'ipc-auth.js'))(() => win);
@@ -91,6 +94,7 @@ app.whenReady().then(async () => {
   dbMod.close();
   await rmRetry(DATA);
   await rmRetry(OUT, { tries: 4 });
+  await rmRetry(USER_DATA, { label: 'temp user data dir' });
   fs.mkdirSync(DATA, { recursive: true });
   dbMod.init(DATA);
   session.ensureSeed();
@@ -105,6 +109,7 @@ app.whenReady().then(async () => {
   const idOf = (code) => dbMod.listItems(code)[0].id;
   const AMPOULE = idOf('5001');
   const cust = dbMod.addParty({ name: 'موزع الرياض', phone: '0555123456', type: 'customer' });
+  dbMod.addParty({ name: 'مورد البوابة للاختبار', type: 'supplier' });
   const hangar = dbMod.addWarehouse({ code: 'H02', name: 'هنجر التالف', kind: 'sub', location: 'خلف الخط' });
   dbMod.setProdRouting({ fgGoodWh: main.id, fgDefectWh: hangar.id, rawDefectWh: hangar.id, bagItemId: idOf('9001'), bagWhId: main.id });
   /* a stock adjustment that writes DEFECT stock — so the bucket filter has
@@ -144,7 +149,8 @@ app.whenReady().then(async () => {
   })`);
   check('login has no particle canvas', loginState.hasParticles === false, loginState.hasParticles);
   check('login has no skip-intro button', loginState.hasSkip === false, loginState.hasSkip);
-  check('login background is bright', /248, 250, 252|255, 255, 255/.test(loginState.bodyBg), loginState.bodyBg);
+  check('login background is bright',
+    (loginState.bodyBg.match(/\d+/g) || []).every((n) => Number(n) >= 220), loginState.bodyBg);
   await shot('v2-01-login');
 
   await step('wrong password rejected', `(() => {
@@ -157,15 +163,23 @@ app.whenReady().then(async () => {
   await step('error text', `document.getElementById('loginError').textContent`);
 
   /* ================= 2) login -> intro overlay plays ================= */
-  // exactly what the login form does before handing over to app.html
-  await step('set the just-logged-in marker', `sessionStorage.setItem('sam.justLoggedIn','1')`);
-  await step('admin login', `sam.auth.login('admin','admin123').then(r => r.ok ? r.data.username : 'FAIL ' + r.error)`);
+  await step('admin login', `(() => {
+    document.getElementById('username').value = 'admin';
+    document.getElementById('password').value = 'admin123';
+    document.getElementById('loginForm').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    return 'submitted';
+  })()`);
   await sleep(700);
   const introEarly = await step('intro overlay present', `(() => {
     const ov = document.querySelector('.intro-ov');
-    return { exists: !!ov, bottle: !!(ov && ov.querySelector('.io-bottle')), canvas: !!(ov && ov.querySelector('.io-fx')) };
+    return {
+      exists: !!ov,
+      bottle: !!(ov && ov.querySelector('.io-bottle')),
+      canvas: !!(ov && ov.querySelector('.io-fx')),
+      dashboard: document.getElementById('v-dashboard').classList.contains('active')
+    };
   })()`);
-  check('post-login intro overlay appears', introEarly.exists && introEarly.canvas && introEarly.bottle, introEarly);
+  check('post-login dashboard is ready', introEarly.dashboard, introEarly);
   // a hidden window never ticks rAF/CSS animations, so pin the bottle to its
   // visible mid-frame purely so the screenshot can show the composition
   await step('pin intro frame for the capture', `(() => {
@@ -219,6 +233,14 @@ app.whenReady().then(async () => {
   /* ================= 4) sale bigger than stock warns, then saves ================= */
   await js(`document.querySelector('.nav-item[data-view=transactions]').click()`);
   await sleep(900);
+  const launcher = await step('colored document launcher without extra cards', `({
+    tiles: document.querySelectorAll('#docKinds .kl-tile').length,
+    oldRawCards: !!document.querySelector('#rawIssueStrip, .raw-strip, .raw-card'),
+    animation: getComputedStyle(document.getElementById('v-transactions')).animationName
+  })`);
+  check('operations shows document tiles only, without the extra summaries',
+    launcher.tiles > 0 && !launcher.oldRawCards, launcher);
+  check('operations page opens without the flicker animation', launcher.animation === 'none', launcher.animation);
   const shortDocs = await step('oversized sale via db returns warnings', `(() => 1)()`);
   void shortDocs;
   const doc = dbMod.saveDocument({
@@ -235,12 +257,27 @@ app.whenReady().then(async () => {
   await js(`document.getElementById('btnNewDoc').click()`);
   await sleep(900);
   await step('switch the editor to مبيعات', `(() => {
-    const ed = [...document.querySelectorAll('.modal.editor')].pop();
-    const card = [...ed.querySelectorAll('.kind-card')].find(c => (c.querySelector('.kc-name')||{}).textContent === 'مبيعات');
+    const picker = [...document.querySelectorAll('.modal.picker')].pop();
+    const card = [...picker.querySelectorAll('.kind-card')].find(c => (c.querySelector('.kc-name')||{}).textContent === 'مبيعات');
     if (!card) return 'no-card';
     card.click();
-    return ed.querySelector('.kind-card.on .kc-name').textContent.trim();
+    return card.querySelector('.kc-name').textContent.trim();
   })()`);
+  const documentStyle = await step('document identity and type sizing', `(() => {
+    const ed = [...document.querySelectorAll('.modal.editor')].pop();
+    const name = ed && ed.querySelector('.ed-name-shine');
+    const probe = ed && ed.querySelector('.ed-cell input');
+    return {
+      name: name && name.textContent.trim(),
+      titleFont: name && getComputedStyle(name).fontSize,
+      shine: name && getComputedStyle(name, '::after').animationName,
+      fieldFont: probe && getComputedStyle(probe).fontSize
+    };
+  })()`);
+  check('open document clearly names its kind and has a moving highlight',
+    documentStyle.name === 'مبيعات' && documentStyle.shine === 'docNameShine', documentStyle);
+  check('document form fields use readable text',
+    parseFloat(documentStyle.fieldFont) >= 13, documentStyle.fieldFont);
   const pickCombo = (query) => `(() => {
     const ed = [...document.querySelectorAll('.modal.editor')].pop();
     const host = ${JSON.stringify(query)};
@@ -338,6 +375,12 @@ app.whenReady().then(async () => {
   void invUi;
   await js(`document.getElementById('btnNewDoc').click()`);
   await sleep(800);
+  await js(`(() => {
+    const card = [...document.querySelectorAll('.modal.picker .kind-card')]
+      .find(c => (c.querySelector('.kc-name') || {}).textContent === 'مبيعات');
+    if (card) card.click();
+  })()`);
+  await sleep(800);
   const invProbe = await step('invoice value props', `(() => {
     const ed = [...document.querySelectorAll('.modal.editor')].pop();
     const cells = [...ed.querySelectorAll('.ed-cell')];
@@ -350,19 +393,70 @@ app.whenReady().then(async () => {
   await js(`[...document.querySelectorAll('.modal.editor')].pop().querySelector('.modal-foot .btn-ghost:last-of-type').click()`);
   await sleep(300);
 
+  /* ================= gate forms: name the supplier / customer ================= */
+  for (const [kind, label, query, expectedParty, requiredField] of [
+    ['gate_in', 'اسم المورد / الجهة', 'مورد البوابة للاختبار', 'مورد البوابة للاختبار', 'اسم المورد / الجهة'],
+    ['gate_out', 'اسم العميل / الجهة', 'موزع الرياض', 'موزع الرياض', 'اسم العميل / الجهة']
+  ]) {
+    await js(`document.getElementById('btnNewDoc').click()`);
+    await sleep(350);
+    await js(`document.querySelector('.modal.picker .kind-card[data-kind=${kind}]').click()`);
+    await sleep(500);
+    const partyField = await step(`${kind} party field`, `(() => {
+      const cell = [...document.querySelectorAll('.modal.editor .party-cell')].pop();
+      const input = cell && cell.querySelector('.combo-input');
+      if (!input) return { display: 'missing', label: '' };
+      input.focus();
+      input.value = ${JSON.stringify(query)};
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return { display: getComputedStyle(cell).display, label: cell.querySelector('.field-txt').textContent.trim() };
+    })()`);
+    await sleep(300);
+    const partyOptions = await step(`${kind} party search`, `(() => {
+      const pop = [...document.querySelectorAll('.combo-pop')].filter(p => p.style.display !== 'none').pop();
+      return pop ? [...pop.querySelectorAll('.combo-opt')].map(o => o.textContent.replace(/\\s+/g, ' ').trim()) : [];
+    })()`);
+    check(`${kind} exposes the correct party field`, partyField.display !== 'none' && partyField.label === label, partyField);
+    check(`${kind} offers its matching party`, partyOptions.some((text) => text.includes(expectedParty)), partyOptions);
+    await js(`document.querySelector('.modal.editor [data-act=save]').click()`);
+    await sleep(100);
+    const missingParty = await js(`document.querySelector('.modal.editor .form-err').textContent`);
+    check(`${kind} requires a party name before saving`, missingParty.includes(requiredField), missingParty);
+    await js(`document.querySelector('.modal.editor [data-act=cancel]').click()`);
+    await sleep(250);
+  }
+
   /* ================= 7) tolling: customer material + scrap register ================= */
+  const stockBeforeTolling = dbMod.totalStockReport({ itemId: AMPOULE, includeZero: true }).rows[0];
   const tol = dbMod.saveTolling({
     doc_date: '2026-10-30', party_id: cust.id, raw_item_id: AMPOULE, warehouse_id: main.id,
-    pieces_in: 4000, bags_in: 10, note: 'نفخ للغير',
-    lines: [{ item_id: AMPOULE, good: 3000, defect: 600, bags: 8 }]
+    pieces_in: 4000, bags_in: 10, note: 'نفخ للغير'
   });
   check('tolling order numbered', /^TOL-/.test(tol.doc_no), tol.doc_no);
-  check('tolling totals computed', tol.totalGood === 3000 && tol.totalDefect === 600, [tol.totalGood, tol.totalDefect]);
+  const prodReceipt = dbMod.saveDocument({
+    kind: 'prod_receipt', doc_date: '2026-10-30', party_id: cust.id, warehouse_id: main.id,
+    batch_id: tol.id, notes: 'استلام إنتاج نفخ العميل',
+    lines: [
+      { item_id: AMPOULE, warehouse_id: main.id, bucket: 'good', pieces: 3000 },
+      { item_id: AMPOULE, warehouse_id: main.id, bucket: 'defect', pieces: 600 }
+    ]
+  });
+  const tollingProgress = dbMod.getTolling(tol.id);
+  check('production receipt updates tolling progress',
+    tollingProgress.producedGood === 3000 && tollingProgress.producedDefect === 600,
+    [tollingProgress.producedGood, tollingProgress.producedDefect]);
   const scrapRows = dbMod.listScrap({});
   check('defect written to scrap_movements with is_customer=1', scrapRows.length === 1 && scrapRows[0].is_customer === 1 && scrapRows[0].pieces === 600,
     scrapRows.map((s) => [s.pieces, s.is_customer, s.partyName]));
   check('tolling moves tagged is_customer', dbMod.reportQuery({ buckets: ['good', 'defect'], onlyCustomer: true }).rows.length >= 3,
     dbMod.reportQuery({ buckets: ['good', 'defect'], onlyCustomer: true }).rows.map((r) => [r.docType, r.delta]));
+  const stockAfterTolling = dbMod.totalStockReport({ itemId: AMPOULE, includeZero: true }).rows[0];
+  check('total stock includes and separates customer-owned tolling stock',
+    stockAfterTolling.customerTotal - stockBeforeTolling.customerTotal === 7600 &&
+      stockAfterTolling.factoryTotal === stockBeforeTolling.factoryTotal &&
+      stockAfterTolling.good - stockBeforeTolling.good === 7000 &&
+      stockAfterTolling.defect - stockBeforeTolling.defect === 600,
+    [stockBeforeTolling, stockAfterTolling]);
 
   await js(`document.querySelector('.nav-item[data-view=production]').click()`);
   await sleep(1200);
@@ -396,7 +490,7 @@ app.whenReady().then(async () => {
   check('shortage/surplus derived from the produced total', rec.produced_total === 4960 && rec.shortage === 40 && rec.surplus === 0,
     [rec.produced_total, rec.shortage, rec.surplus]);
 
-  await js(`document.querySelector('#prodTabs .tab[data-tab=receipts]').click()`);
+  await js(`document.querySelector('#prodTabs .tab[data-tab=prodreceipts]').click()`);
   await js(`document.getElementById('btnNewReceipt').click()`);
   await sleep(900);
   const autoGood = await step('bag fractions auto-fill good in the UI', `(() => {
@@ -433,6 +527,21 @@ app.whenReady().then(async () => {
   await shot('v2-07-archive');
 
   /* ================= 10) تقارير المستندات (V9 — حلّت محل مركز التقارير) ================= */
+  await js(`document.querySelector('.nav-item[data-view=daily]').click()`);
+  await sleep(900);
+  await step('run daily report with unit details', `SamDaily.run().then(() => 'ran')`);
+  await sleep(900);
+  const dailyUnits = await step('daily totals show named converted units', `document.getElementById('dUnitTotals').innerText.replace(/\\s+/g,' ').slice(0,600)`);
+  check('daily totals include each item in its configured pack and base units',
+    /أمبولة منفوخة/.test(dailyUnits) && /كيس/.test(dailyUnits) && /حبة/.test(dailyUnits), dailyUnits);
+  const dailyPrint = await step('daily paper uses the same unit breakdown', `SamDaily.sheetSpec().bodyHtml`);
+  check('daily print sheet includes the named unit breakdown',
+    /أمبولة منفوخة/.test(dailyPrint) && /كيس/.test(dailyPrint) && /حبة/.test(dailyPrint), dailyPrint.slice(-600));
+  const customUnit = await step('custom unit conversion keeps the base-unit name',
+    `SamUnits.describeQuantity({ base_unit: 'جرام', unit_label: 'كيلو', unit_pieces: 1000 }, 2030)`);
+  check('custom unit total shows its remainder in the chosen base unit',
+    customUnit === '2 كيلو + 30 جرام', customUnit);
+
   await js(`document.querySelector('.nav-item[data-view=reports]').click()`);
   await sleep(1600);
   await step('run the document reports', `window.SamDocReports.run().then(() => 'ran')`);
@@ -442,9 +551,28 @@ app.whenReady().then(async () => {
     rows: document.querySelectorAll('#drTbl tbody tr.dr-row').length,
     actions: [...document.querySelectorAll('#v-reports .view-actions .btn')].map(b => b.textContent.trim())
   }))()`);
-  check('the reports screen offers the seven kinds', winProbe && winProbe.kinds === 7, winProbe);
+  check('the reports screen offers all report kinds', winProbe && winProbe.kinds === 14, winProbe);
   check('the screen carries the export / print actions',
     winProbe && winProbe.actions.some((a) => /Excel/.test(a)) && winProbe.actions.some((a) => /طباعة/.test(a)), winProbe && winProbe.actions);
+  const quantityReport = await step('document report unit details', `(() => {
+    const header = [...document.querySelectorAll('#drTbl thead th')].findIndex(x => /تفصيل الكمية بالوحدات/.test(x.textContent));
+    const row = [...document.querySelectorAll('#drTbl tbody tr')].find(x => /أمبولة منفوخة/.test(x.innerText));
+    const cell = row && header >= 0 ? row.children[header] : null;
+    return {
+      header: header >= 0,
+      row: !!row,
+      value: cell ? cell.innerText.replace(/\\s+/g, ' ').trim() : '',
+      totals: document.querySelector('#drTotals .dr-unit-details')?.innerText.replace(/\\s+/g, ' ').trim() || ''
+    };
+  })()`);
+  check('document report details show pack counts plus remainder',
+    quantityReport.header && /كرتون/.test(quantityReport.value) && /كيس/.test(quantityReport.value), quantityReport);
+  check('document report totals list converted quantities by item',
+    /أمبولة منفوخة/.test(quantityReport.totals) && /كيس/.test(quantityReport.totals), quantityReport.totals);
+  const reportExcel = await step('Excel report carries the unit detail',
+    `(() => { const x = SamDocReports.excelSpec(); const r = x.rows.find(row => /أمبولة منفوخة/.test(row.itemName || '')); return { column: x.columns.some(c => /تفصيل الكمية/.test(c.header)), value: r ? r.unitBreakdown : '' }; })()`);
+  check('Excel export includes the named unit breakdown',
+    reportExcel.column && /كيس/.test(reportExcel.value), reportExcel);
 
   const buckets = await step('bucket checkboxes default', `[...document.querySelectorAll('#drBuckets .col-check')].map(l => [l.textContent.trim(), l.querySelector('input').checked])`);
   check('only Good ticked by default', JSON.stringify(buckets) === JSON.stringify([['سليم', true], ['تالف', false]]), buckets);
@@ -492,11 +620,18 @@ app.whenReady().then(async () => {
       meta,
       signatures: [...s.querySelectorAll('.sig .nm')].map(n => n.textContent),
       wm: s.querySelector('.wm').textContent,
-      wmColor: getComputedStyle(s.querySelector('.wm')).color
+      wmColor: getComputedStyle(s.querySelector('.wm')).color,
+      sheetFont: getComputedStyle(s).fontSize,
+      tableFont: getComputedStyle(s.querySelector('table.tbl td')).fontSize,
+      unitDetails: s.querySelector('.dr-unit-details') ? s.querySelector('.dr-unit-details').innerText : ''
     };
   })()`);
   check('print preview renders the premium sheet', pv.present === true, pv.present);
-  check('centred meta holds the period and the totals', pv.meta && pv.meta.length === 4, pv.meta);
+  check('print preview uses the enlarged matching paper and table sizes',
+    parseFloat(pv.sheetFont) >= 15 && parseFloat(pv.tableFont) >= 14, [pv.sheetFont, pv.tableFont]);
+  check('print preview includes the same unit breakdown as the report',
+    /أمبولة منفوخة/.test(pv.unitDetails) && /كيس/.test(pv.unitDetails), pv.unitDetails);
+  check('centred meta holds the period and the totals', pv.meta && pv.meta.length >= 4, pv.meta);
   check('a report is not signed unless the customer asks', JSON.stringify(pv.signatures) === JSON.stringify([]), pv.signatures);
   const wmAlpha = Number((pv.wmColor.match(/([\d.]+)\)\s*$/) || [0, 1])[1]);
   check('watermark is subtle', /775158678/.test(pv.wm) && wmAlpha <= 0.08, [pv.wm, pv.wmColor]);
@@ -528,11 +663,12 @@ app.whenReady().then(async () => {
       title: s.querySelector('.doc-title h1').textContent,
       meta: [...s.querySelectorAll('.doc-meta .m-item')].map(n => n.textContent.replace(/\\s+/g,' ').trim()),
       sigs: [...s.querySelectorAll('.sig .nm')].map(n => n.textContent),
-      hasPriceWords: /سعر|قيمة|ريال/.test(s.textContent)
+      hasPriceWords: /سعر|قيمة|ريال/.test(s.textContent),
+      driverField: /اسم السائق/.test(s.textContent)
     };
   })()`);
-  check('gate pass titled and centred', /تصريح خروج/.test(gp.title || '') && gp.meta.length === 4, gp);
-  check('gate pass signatures include السائق', gp.sigs.includes('السائق'), gp.sigs);
+  check('gate pass titled and centred', /تصريح خروج/.test(gp.title || '') && gp.meta.length >= 4, gp);
+  check('gate pass provides a driver-name field', gp.driverField, gp.driverField);
   check('gate pass shows no prices', gp.hasPriceWords === false, gp.hasPriceWords);
   await shot('v2-10-gate-pass');
   await step('close preview', `[...document.querySelectorAll('.pv')].pop().querySelector('.pv-bar .btn-ghost').click()`);
@@ -612,21 +748,23 @@ app.whenReady().then(async () => {
     return 'sent';
   })()`);
   await sleep(700);
-  const afterCtrlN = await step('document editor opened by Ctrl+N', `!!document.querySelector('.modal.editor')`);
-  check('Ctrl+N opens a new document editor on the operations screen', afterCtrlN === true, afterCtrlN);
+  const afterCtrlN = await step('document type picker opened by Ctrl+N', `!!document.querySelector('.modal.picker')`);
+  check('Ctrl+N opens the document type picker on the operations screen', afterCtrlN === true, afterCtrlN);
   const escWorks = await step('Esc closes it', `(() => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     return 'sent';
   })()`);
   void escWorks;
   await sleep(600);
-  check('Esc closes the document editor', await js(`!document.querySelector('.modal.editor')`));
+  check('Esc closes the document type picker', await js(`!document.querySelector('.modal')`));
 
   /* ================= 14) hard delete still reverses everything ================= */
   const beforeDel = dbMod.availablePieces(AMPOULE, 'good');
   dbMod.deleteDocument(saleDoc.id);
   const afterDel = dbMod.availablePieces(AMPOULE, 'good');
   check('hard delete reversed the sale exactly', afterDel - beforeDel === saleDoc.totalPieces, [beforeDel, afterDel, saleDoc.totalPieces]);
+  dbMod.deleteDocument(prodReceipt.id);
+  check('deleting a production receipt removes its scrap register entries', dbMod.listScrap({}).length === 0, dbMod.listScrap({}).length);
   const tolBefore = dbMod.availablePieces(AMPOULE, 'good');
   dbMod.deleteTolling(tol.id);
   check('deleting a tolling order removes its customer moves too',

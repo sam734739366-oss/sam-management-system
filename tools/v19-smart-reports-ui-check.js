@@ -321,7 +321,13 @@ async function run() {
   const good = db.addItem({ code: 'GOOD', name: 'منتج سليم', base_unit: 'علبة', category: 'منتج تام' });
   const defectPre = db.addItem({ code: 'DEFECT-PRE', name: 'تالف قبل الإنتاج', base_unit: 'علبة', category: 'منتج تام' });
   const defectPost = db.addItem({ code: 'DEFECT-POST', name: 'تالف بعد الإنتاج', base_unit: 'علبة', category: 'منتج تام' });
-  const ready = db.addItem({ code: 'READY', name: 'منتج جاهز', base_unit: 'علبة', category: 'منتج جاهز' });
+  const ready = db.addItem({
+    code: 'READY', name: 'منتج جاهز', base_unit: 'علبة', category: 'منتج جاهز',
+    pieces_per_carton: 10
+  });
+  Object.assign(RESULT_FIXTURES.ready.rows[0], {
+    itemId: ready.id, itemName: ready.name, netQty: 103
+  });
   const excluded = db.addItem({ code: 'EXCLUDED', name: 'صنف مستبعد', base_unit: 'حبة', category: 'أخرى' });
   const customer = db.addParty({ name: 'عميل الاختبار', phone: '0555', type: 'customer' });
   db.addParty({ name: 'مورد الاختبار', phone: '0444', type: 'supplier' });
@@ -1156,6 +1162,22 @@ async function run() {
   eq('ranking export preserves every aggregate total, including arrays', rankingView.missingExportTotalKeys, []);
 
   eq('ready-made runs against its fixture', await selectAndRun('ready'), { ok: true, page: 'ready' });
+  eq('ready-made report shows the configured unit and base-unit remainder',
+    await js(`document.querySelector('[data-sr-ready-item="${ready.id}"] [data-sr-field="unitBreakdown"]')?.textContent.trim()`),
+    'صافي الكمية: 10 كرتون + 3 علبة');
+  const readyExport = await js(`(() => {
+    const workbook = SamSmartReports.excelSpec();
+    const details = workbook.sheets.find(sheet => sheet.sheetName === 'التفاصيل');
+    const row = details.rows.find(item => item.itemId === ${ready.id});
+    const print = SamSmartReports.sheetOpts('details');
+    return {
+      column: details.columns.some(column => column.header === 'تفصيل الكمية بالوحدات'),
+      excel: row && row.unitBreakdown,
+      print: print.bodyHtml.includes('10 كرتون + 3 علبة')
+    };
+  })()`);
+  check('smart-report Excel and print include the converted quantity',
+    readyExport.column && /10 كرتون \+ 3 علبة/.test(readyExport.excel) && readyExport.print, readyExport);
   const readyView = await js(`(() => {
     const output = document.getElementById('srOutput');
     const missing = output.querySelector('[data-sr-ready-item="22"]');
