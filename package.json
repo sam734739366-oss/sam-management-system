@@ -1,6 +1,6 @@
 {
   "name": "sam-management-system",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "SAM Management System — نظام إدارة الأصناف والمخازن والإنتاج",
   "author": "SAM",
   "license": "UNLICENSED",
@@ -12,6 +12,7 @@
     "rebuild:native": "node tools/rebuild-sqlite.js",
     "test:ui": "electron tools/shot6.js",
     "test:v2": "electron tools/shot8.js",
+    "test:stock": "electron tools/test-stock-owner.js",
     "dist": "electron-builder --win --x64",
     "dist:publish": "electron-builder --win --x64 --publish always",
     "publish:gh": "node tools/publish-gh.js",
