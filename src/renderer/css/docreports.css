@@ -122,20 +122,6 @@
   background: var(--warn-bg); border: 1px solid var(--warn-line);
   color: var(--warn); font-size: 13px; font-weight: 700; line-height: 1.5;
 }
-
-.dr-unit-details {
-  display: grid;
-  gap: 4px;
-  grid-column: 1 / -1;
-  padding: 10px 12px;
-  border: 1px solid var(--accent-300);
-  border-radius: 12px;
-  background: linear-gradient(135deg, var(--accent-050), #fff);
-  color: var(--label-fg);
-  font-size: 13px;
-  line-height: 1.55;
-}
-.dr-unit-details b { color: var(--accent-700); }
 .dr-unit-breakdown { display: block; min-width: 0; max-width: 300px; white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.5; }
 
 /* ---------------- narrow screens ---------------- */

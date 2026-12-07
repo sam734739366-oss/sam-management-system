@@ -670,14 +670,22 @@ app.whenReady().then(async () => {
   /* ================= 10) تقارير المستندات (V9 — حلّت محل مركز التقارير) ================= */
   await js(`document.querySelector('.nav-item[data-view=daily]').click()`);
   await sleep(900);
-  await step('run daily report with unit details', `SamDaily.run().then(() => 'ran')`);
+  await step('run daily report without the per-item unit breakdown', `SamDaily.run().then(() => 'ran')`);
   await sleep(900);
-  const dailyUnits = await step('daily totals show named converted units', `document.getElementById('dUnitTotals').innerText.replace(/\\s+/g,' ').slice(0,600)`);
-  check('daily totals include each item in its configured pack and base units',
-    /أمبولة منفوخة/.test(dailyUnits) && /كيس/.test(dailyUnits) && /حبة/.test(dailyUnits), dailyUnits);
-  const dailyPrint = await step('daily paper uses the same unit breakdown', `SamDaily.sheetSpec().bodyHtml`);
-  check('daily print sheet includes the named unit breakdown',
-    /أمبولة منفوخة/.test(dailyPrint) && /كيس/.test(dailyPrint) && /حبة/.test(dailyPrint), dailyPrint.slice(-600));
+  const dailyUnits = await step('daily totals keep only the per-unit totals', `(() => {
+    const box = document.getElementById('dUnitTotals');
+    return {
+      text: box.innerText.replace(/\\s+/g, ' ').slice(0, 600),
+      itemLines: box.querySelectorAll('.dr-unit-detail').length,
+      cards: box.querySelectorAll('.dr-tot.unit').length
+    };
+  })()`);
+  check('daily totals list each unit without the per-item breakdown',
+    dailyUnits.itemLines === 0 && dailyUnits.cards > 0 && /كيس/.test(dailyUnits.text) && /حبة/.test(dailyUnits.text) && !/أمبولة منفوخة/.test(dailyUnits.text), dailyUnits);
+  const dailyPrint = await step('daily paper keeps the unit totals only', `SamDaily.sheetSpec().bodyHtml`);
+  const printUnitBlock = (dailyPrint.match(/<div class="dr-unit-summary"[\s\S]*$/) || [''])[0];
+  check('daily print sheet lists unit totals without the per-item breakdown',
+    /كيس/.test(printUnitBlock) && !/أمبولة منفوخة/.test(printUnitBlock) && !/<small/.test(printUnitBlock), printUnitBlock.slice(-600));
   const customUnit = await step('custom unit conversion keeps the base-unit name',
     `SamUnits.describeQuantity({ base_unit: 'جرام', unit_label: 'كيلو', unit_pieces: 1000 }, 2030)`);
   check('custom unit total shows its remainder in the chosen base unit',
