@@ -42,7 +42,7 @@ const API = {
   deleteMove: (id) => d.deleteMove(id),
 
   DOC_KINDS: () => d.DOC_KINDS,
-  nextDocNo: (kind) => d.nextDocNo(kind),
+  nextDocNo: (kind, docDate) => d.nextDocNo(kind, docDate),
   availablePieces: (itemId, bucket, ignoreDocId) => d.availablePieces(itemId, bucket, ignoreDocId),
   availableInLocation: (itemId, whId, bucket, ignoreDocId) => d.availableInLocation(itemId, whId, bucket, ignoreDocId),
   availableByLocation: (itemId, bucket, ignoreDocId) => d.availableByLocation(itemId, bucket, ignoreDocId),
@@ -88,6 +88,18 @@ const API = {
   /* the program's own settings (the company name, the logo, the options) */
   getSetting: (key) => d.getSetting(key, ''),
   setSetting: (key, value) => d.setSetting(key, value),
+  printTemplatesList: () => d.printTemplatesList(),
+  printTemplateSave: (payload) => d.printTemplateSave(payload),
+  fiscalYearsList: () => d.fiscalYearsList(),
+  fiscalYearForReports: () => d.fiscalYearForReports(),
+  fiscalYearSave: (payload) => d.fiscalYearSave(payload),
+  fiscalYearActivate: (id) => d.fiscalYearActivate(id),
+  fiscalYearOpeningBalances: (id) => d.fiscalYearOpeningBalances(id),
+  fiscalOpeningAt: (startDate) => d.fiscalOpeningAt(startDate),
+  fiscalYearRollover: (payload) => d.fiscalYearRollover(payload),
+  fiscalRolloverInfo: (id) => d.fiscalRolloverInfo(id),
+  fiscalViewYear: () => d.fiscalViewYear(),
+  setFiscalViewYear: (id) => d.setFiscalViewYear(id),
   allSettings: () => {
     const rows = d.listSettings ? d.listSettings() : [];
     return rows;
@@ -197,6 +209,13 @@ const PERMS = {
 
   getSetting: ['settings', 'view'],
   setSetting: ['settings', 'edit'],
+  printTemplatesList: ['reports', 'view'],
+  printTemplateSave: (a) => ['reports', a[0] && a[0].id ? 'edit' : 'add'],
+  fiscalYearsList: ['settings', 'view'],
+  fiscalYearForReports: ['reports', 'view'],
+  fiscalYearSave: ['settings', 'manage'],
+  fiscalYearActivate: ['settings', 'manage'],
+  fiscalYearOpeningBalances: ['settings', 'view'],
   allSettings: ['settings', 'view'],
   reportQuery: ['reports', 'view'],
   reportFacets: ['reports', 'view'],

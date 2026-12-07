@@ -98,6 +98,26 @@ app.whenReady().then(async () => {
   fs.mkdirSync(DATA, { recursive: true });
   dbMod.init(DATA);
   session.ensureSeed();
+  const templateStockBefore = dbMod.summary();
+  const templateId = dbMod.printTemplateSave({
+    name: 'اختبار قالب', title: 'نموذج تجريبي', subtitle: 'للاختبار فقط',
+    columns: ['م', 'البيان', 'الكمية'], rowCount: 6, landscape: true
+  });
+  const storedTemplate = dbMod.printTemplatesList().find((template) => template.id === templateId);
+  check('print template persists independently', !!storedTemplate && storedTemplate.columns.length === 3 && storedTemplate.rowCount === 6 && storedTemplate.landscape);
+  dbMod.printTemplateSave({ ...storedTemplate, title: 'نموذج تجريبي محدّث' });
+  check('print template edits are retained', dbMod.printTemplatesList().length === 1 && dbMod.printTemplatesList()[0].title === 'نموذج تجريبي محدّث');
+  const templateStockAfter = dbMod.summary();
+  check('print template changes do not affect stock or documents',
+    templateStockBefore.mainPieces === templateStockAfter.mainPieces
+      && templateStockBefore.moves === templateStockAfter.moves
+      && templateStockBefore.documents === templateStockAfter.documents);
+  const salePrefix = dbMod.DOC_KINDS.sale.prefix;
+  const nextSale2026 = dbMod.nextDocNo('sale', '2026-03-10');
+  const nextSale2027 = dbMod.nextDocNo('sale', '2027-03-10');
+  check('document numbers use their document year',
+    nextSale2026 === `${salePrefix}-2026-0001` && nextSale2027 === `${salePrefix}-2027-0001`,
+    [nextSale2026, nextSale2027]);
 
   const main = dbMod.getMainWarehouse();
   dbMod.addItem({ code: '0001', name: 'مياه جلدلة 1.5 لتر', base_unit: 'حبة', category: 'خام', pieces_per_carton: 12, pieces_per_bag: 0, min_good_alert: 500, max_defect_alert: 200 },
@@ -118,6 +138,53 @@ app.whenReady().then(async () => {
     kind: 'adjustment', doc_date: '2026-10-30', warehouse_id: main.id, notes: 'تالف مخزني',
     lines: [{ item_id: AMPOULE, warehouse_id: main.id, bucket: 'defect', pieces: 120, sign: 1 }]
   });
+  const fiscalStockBefore = dbMod.summary();
+  const fy2026 = dbMod.fiscalYearSave({ name: '2026', startDate: '2026-01-01', endDate: '2026-12-31', isActive: true });
+  const fy2027 = dbMod.fiscalYearSave({ name: '2027', startDate: '2027-01-01', endDate: '2027-12-31', isActive: true });
+  const fiscalYears = dbMod.fiscalYearsList();
+  const opening2027 = dbMod.fiscalYearOpeningBalances(fy2027);
+  const openingGood = opening2027.find((row) => row.itemId === AMPOULE && row.warehouseId === main.id && row.bucket === 'good' && !row.isCustomer);
+  const openingDefect = opening2027.find((row) => row.itemId === AMPOULE && row.warehouseId === main.id && row.bucket === 'defect' && !row.isCustomer);
+  check('fiscal rollover preserves prior year and activates only the next',
+    fiscalYears.length === 2 && fiscalYears.find((year) => year.id === fy2026 && !year.isActive)
+      && fiscalYears.find((year) => year.id === fy2027 && year.isActive));
+  check('new-year opening balances derive from prior ledger',
+    openingGood && openingGood.pieces === 5000 && openingDefect && openingDefect.pieces === 120);
+  let fiscalOverlapRejected = false;
+  try {
+    dbMod.fiscalYearSave({ name: 'متداخلة', startDate: '2026-12-15', endDate: '2027-01-15', isActive: true });
+  } catch (error) {
+    fiscalOverlapRejected = /تتداخل/.test(error.message);
+  }
+  check('overlapping fiscal periods are rejected', fiscalOverlapRejected);
+  const fiscalStockAfter = dbMod.summary();
+  check('fiscal rollover creates no stock or document movements',
+    fiscalStockBefore.mainPieces === fiscalStockAfter.mainPieces
+      && fiscalStockBefore.moves === fiscalStockAfter.moves
+      && fiscalStockBefore.documents === fiscalStockAfter.documents);
+  const numberingProbe = dbMod.saveDocument({
+    kind: 'sale', doc_date: '2026-03-10', party_id: cust.id, warehouse_id: main.id,
+    lines: [{ item_id: AMPOULE, warehouse_id: main.id, bucket: 'good', pieces: 1 }]
+  });
+  const issuedSaleNo = numberingProbe.doc_no;
+  const numberingMove = dbMod.listRecentMoves(20).find((row) => row.doc_id === numberingProbe.id);
+  const openingDuringHistoricalEdit = dbMod.fiscalYearOpeningBalances(fy2027)
+    .find((row) => row.itemId === AMPOULE && row.warehouseId === main.id && row.bucket === 'good' && !row.isCustomer);
+  dbMod.deleteDocument(numberingProbe.id);
+  const openingAfterHistoricalDelete = dbMod.fiscalYearOpeningBalances(fy2027)
+    .find((row) => row.itemId === AMPOULE && row.warehouseId === main.id && row.bucket === 'good' && !row.isCustomer);
+  const saleNoAfterDelete = dbMod.nextDocNo('sale', '2026-03-11');
+  const saleNoNewYear = dbMod.nextDocNo('sale', '2027-03-10');
+  check('year-specific document counters never reuse deleted numbers',
+    issuedSaleNo === `${salePrefix}-2026-0001`
+      && saleNoAfterDelete === `${salePrefix}-2026-0002`
+      && saleNoNewYear === `${salePrefix}-2027-0001`,
+    [issuedSaleNo, saleNoAfterDelete, saleNoNewYear]);
+  check('opening balances recalculate after historical edits',
+    openingDuringHistoricalEdit && openingDuringHistoricalEdit.pieces === 4999
+      && openingAfterHistoricalDelete && openingAfterHistoricalDelete.pieces === 5000,
+    [numberingMove && numberingMove.move_date, numberingMove && numberingMove.piece_delta,
+      openingDuringHistoricalEdit && openingDuringHistoricalEdit.pieces, openingAfterHistoricalDelete && openingAfterHistoricalDelete.pieces]);
 
   win = new BrowserWindow({
     width: 1440, height: 900, show: false, frame: false, backgroundColor: '#f8fafc',
@@ -192,6 +259,77 @@ app.whenReady().then(async () => {
   const introAfter = await step('intro finished', `({ overlay: !!document.querySelector('.intro-ov'), dashActive: document.getElementById('v-dashboard').classList.contains('active') })`);
   check('intro removes itself within ~2s', introAfter.overlay === false && introAfter.dashActive, introAfter);
   await shot('v2-03-dashboard');
+
+  /* ================= 2b) independent printable templates ================= */
+  await js(`document.querySelector('.nav-item[data-view=templates]').click()`);
+  await sleep(600);
+  const templateScreen = await step('template archive screen', `({
+    active: document.getElementById('v-templates').classList.contains('active'),
+    listed: document.getElementById('templateList').innerText.includes('اختبار قالب'),
+    saveVisible: getComputedStyle(document.getElementById('btnTemplateSave')).display !== 'none'
+  })`);
+  check('template archive is reachable and populated', templateScreen.active && templateScreen.listed && templateScreen.saveVisible, templateScreen);
+  const beforeTemplatePrint = dbMod.summary();
+  await js(`document.querySelector('#templateList [data-template-print]').click()`);
+  await sleep(500);
+  const templatePreview = await step('template paper preview', `({
+    shown: !!document.querySelector('.pv'),
+    table: !!document.querySelector('.pv .template-print-table'),
+    rows: document.querySelectorAll('.pv .template-print-table tbody tr').length,
+    title: document.querySelector('.pv .doc-title h1') && document.querySelector('.pv .doc-title h1').textContent.trim()
+  })`);
+  check('saved template renders as a printable blank form', templatePreview.shown && templatePreview.table && templatePreview.rows === 6 && templatePreview.title === 'نموذج تجريبي محدّث', templatePreview);
+  await js(`document.querySelector('.pv-bar .btn-ghost:last-child').click()`);
+  await sleep(250);
+  const afterTemplatePrint = dbMod.summary();
+  check('printing a template does not create an operational record',
+    beforeTemplatePrint.mainPieces === afterTemplatePrint.mainPieces
+      && beforeTemplatePrint.moves === afterTemplatePrint.moves
+      && beforeTemplatePrint.documents === afterTemplatePrint.documents);
+
+  /* ================= 2c) financial years are ledger-derived ================= */
+  await js(`document.querySelector('.nav-item[data-view=fiscal]').click()`);
+  await sleep(600);
+  const fiscalScreen = await step('financial year screen', `({
+    active: document.getElementById('v-fiscal').classList.contains('active'),
+    years: document.querySelectorAll('#fiscalYearsTbl tbody tr').length,
+    openingHasItem: [...document.querySelectorAll('#fiscalOpeningTbl tbody tr')].some(row => row.innerText.includes('أمبولة منفوخة')),
+    manageVisible: getComputedStyle(document.getElementById('btnFiscalSave')).display !== 'none'
+  })`);
+  check('financial year screen loads periods and opening balances',
+    fiscalScreen.active && fiscalScreen.years === 2 && fiscalScreen.openingHasItem && fiscalScreen.manageVisible,
+    fiscalScreen);
+  await js(`document.getElementById('btnFiscalNext').click()`);
+  const fiscalNext = await step('next fiscal period defaults', `({
+    name: document.getElementById('fiscalName').value,
+    start: document.getElementById('fiscalStart').value,
+    end: document.getElementById('fiscalEnd').value
+  })`);
+  check('next period is prefilled without being saved',
+    fiscalNext.name === '2028' && fiscalNext.start === '2028-01-01' && fiscalNext.end === '2028-12-31',
+    fiscalNext);
+  await js(`document.querySelector('.nav-item[data-view=reports]').click()`);
+  await sleep(500);
+  await js(`document.querySelectorAll('#drPeriods .dr-chip').forEach(button => { if (button.textContent.trim() === 'السنة المالية') button.click(); })`);
+  await sleep(400);
+  const reportFiscalDates = await step('document report uses active fiscal dates', `({
+    from: document.getElementById('drFrom').value,
+    to: document.getElementById('drTo').value
+  })`);
+  check('document report fiscal filter follows the active period',
+    reportFiscalDates.from === '2027-01-01' && reportFiscalDates.to === '2027-12-31', reportFiscalDates);
+  await js(`document.querySelectorAll('#drPeriods .dr-chip').forEach(button => { if (button.textContent.trim() === 'كل الفترات') button.click(); })`);
+  await js(`document.querySelector('.nav-item[data-view=daily]').click()`);
+  await sleep(500);
+  await js(`document.querySelectorAll('#dPeriods .dr-chip').forEach(button => { if (button.textContent.trim() === 'السنة المالية') button.click(); })`);
+  await sleep(300);
+  const dailyFiscalDates = await step('daily report uses active fiscal dates', `({
+    from: document.getElementById('dFrom').value,
+    to: document.getElementById('dTo').value
+  })`);
+  check('daily report fiscal filter follows the active period',
+    dailyFiscalDates.from === '2027-01-01' && dailyFiscalDates.to === '2027-12-31', dailyFiscalDates);
+  await js(`document.querySelectorAll('#dPeriods .dr-chip').forEach(button => { if (button.textContent.trim() === 'اليوم') button.click(); })`);
 
   /* ================= 3) items form: no default zeros + comma format ================= */
   await js(`document.querySelector('.nav-item[data-view=items]').click()`);
@@ -515,16 +653,19 @@ app.whenReady().then(async () => {
   await step('close receipt editor', `[...document.querySelectorAll('.modal.editor')].pop().querySelector('.modal-foot .btn-ghost:last-of-type').click()`);
   await sleep(400);
 
-  /* ================= 9) archive: a record with no stock effect ================= */
+  /* ================= 9) production archive page retired ================= */
   const before = dbMod.summary().mainPieces;
   dbMod.saveArchive({ doc_date: '2026-10-29', shift: 'نهارية', machine: 'خط 2', raw_item_id: AMPOULE, product_item_id: AMPOULE, cartons: 12, bags: 5, good: 900, defect: 40, note: 'يوم سابق' });
   const afterArchive = dbMod.summary().mainPieces;
-  check('archive row stored', dbMod.listArchive().length === 1, dbMod.listArchive().map((a) => [a.doc_no, a.pieces]));
-  check('archive changed no stock at all', before === afterArchive, [before, afterArchive]);
-  await js(`document.querySelector('#prodTabs .tab[data-tab=archive]').click()`);
+  check('legacy archive rows remain stored and never touch stock',
+    dbMod.listArchive().length === 1 && before === afterArchive, [before, afterArchive]);
+  await js(`document.querySelector('.nav-item[data-view=production]').click()`);
   await sleep(700);
-  await step('archive table', `[...document.querySelectorAll('#archiveTbl tbody tr')].map(t=>[t.children[1].textContent.trim(), t.children[3].textContent.trim(), t.children[4].textContent.trim(), t.children[9].textContent.trim()])`);
-  await shot('v2-07-archive');
+  const prodTabs = await step('production tabs after removing the archive page',
+    `[...document.querySelectorAll('#prodTabs .tab')].map(t => t.textContent.trim())`);
+  check('the retired archive page is gone from production',
+    Array.isArray(prodTabs) && !prodTabs.some((t) => /أرشيف/.test(t)) && prodTabs.length >= 1, prodTabs);
+  await shot('v2-07-production-no-archive');
 
   /* ================= 10) تقارير المستندات (V9 — حلّت محل مركز التقارير) ================= */
   await js(`document.querySelector('.nav-item[data-view=daily]').click()`);
@@ -562,7 +703,7 @@ app.whenReady().then(async () => {
       header: header >= 0,
       row: !!row,
       value: cell ? cell.innerText.replace(/\\s+/g, ' ').trim() : '',
-      totals: document.querySelector('#drTotals .dr-unit-details')?.innerText.replace(/\\s+/g, ' ').trim() || ''
+      totals: document.querySelector('#drTotals .dr-unit-panel')?.innerText.replace(/\\s+/g, ' ').trim() || ''
     };
   })()`);
   check('document report details show pack counts plus remainder',
@@ -607,6 +748,15 @@ app.whenReady().then(async () => {
   const headsAfter = await step('the heads after hiding the column', `[...document.querySelectorAll('#drTbl thead th')].map(t => t.textContent.trim())`);
   check('the hidden column is gone from the table', !/ملاحظة/.test(headsAfter.join('|')), headsAfter);
 
+  await step('select automatic page orientation', `(() => {
+    const b = document.querySelector('#drPaper [data-orient="auto"]');
+    if (b) b.click();
+    return !!b;
+  })()`);
+  const autoOrientation = await step('wide report chooses landscape automatically',
+    `SamDocReports.sheetOpts().landscape`);
+  check('wide reports use landscape paper without hiding chosen columns', autoOrientation === true, autoOrientation);
+
   await step('print report to preview', `(() => { document.getElementById('btnDocPrint').click(); return 'clicked'; })()`);
   await sleep(1600);
   const pv = await step('print sheet structure', `(() => {
@@ -623,10 +773,36 @@ app.whenReady().then(async () => {
       wmColor: getComputedStyle(s.querySelector('.wm')).color,
       sheetFont: getComputedStyle(s).fontSize,
       tableFont: getComputedStyle(s.querySelector('table.tbl td')).fontSize,
-      unitDetails: s.querySelector('.dr-unit-details') ? s.querySelector('.dr-unit-details').innerText : ''
+      tableGeometry: (() => {
+        const table = s.querySelector('table.tbl');
+        const rect = table.getBoundingClientRect();
+        return {
+          clientWidth: table.clientWidth,
+          scrollWidth: table.scrollWidth,
+          tableWidth: Math.round(rect.width),
+          sheetWidth: Math.round(s.getBoundingClientRect().width),
+          sheetClientWidth: s.clientWidth,
+          overflowingCells: [...table.querySelectorAll('th,td')].map((cell, index) => {
+            const style = getComputedStyle(cell);
+            return {
+              index,
+              text: cell.innerText.replace(/\s+/g, ' ').trim().slice(0, 40),
+              clientWidth: cell.clientWidth,
+              scrollWidth: cell.scrollWidth,
+              whiteSpace: style.whiteSpace,
+              overflowWrap: style.overflowWrap,
+              wordBreak: style.wordBreak
+            };
+          }).filter((cell) => cell.scrollWidth > cell.clientWidth + 2).slice(0, 5)
+        };
+      })(),
+      unitDetails: s.querySelector('.dr-unit-panel') ? s.querySelector('.dr-unit-panel').innerText : ''
     };
   })()`);
   check('print preview renders the premium sheet', pv.present === true, pv.present);
+  check('wide report table fits its landscape sheet',
+    pv.landscape === true && pv.tableGeometry.scrollWidth <= pv.tableGeometry.clientWidth + 2,
+    [pv.landscape, pv.tableGeometry]);
   check('print preview uses the enlarged matching paper and table sizes',
     parseFloat(pv.sheetFont) >= 15 && parseFloat(pv.tableFont) >= 14, [pv.sheetFont, pv.tableFont]);
   check('print preview includes the same unit breakdown as the report',
@@ -771,6 +947,65 @@ app.whenReady().then(async () => {
     dbMod.reportQuery({ buckets: ['good', 'defect'], onlyCustomer: true }).rows.length === 0,
     dbMod.reportQuery({ buckets: ['good', 'defect'], onlyCustomer: true }).rows.length);
   void tolBefore;
+
+  const dateDoc = dbMod.saveDocument({
+    kind: 'adjustment', external_no: 'DATE-KEEP', doc_date: '2026-11-07', warehouse_id: main.id,
+    lines: [{ item_id: AMPOULE, warehouse_id: main.id, bucket: 'good', pieces: 10, sign: 1 }]
+  });
+  const stockBeforeEdit = dbMod.availablePieces(AMPOULE, 'good');
+  dbMod.saveDocument({
+    id: dateDoc.id, kind: 'adjustment', external_no: 'DATE-KEEP', warehouse_id: main.id,
+    lines: [{ item_id: AMPOULE, warehouse_id: main.id, bucket: 'good', pieces: 15, sign: 1 }]
+  });
+  const editedDateDoc = dbMod.getDocument(dateDoc.id);
+  check('editing without a date preserves the original document date', editedDateDoc.doc_date === '2026-11-07', editedDateDoc.doc_date);
+  check('editing a document replaces its stock effect instead of duplicating it',
+    dbMod.availablePieces(AMPOULE, 'good') - stockBeforeEdit === 5,
+    dbMod.availablePieces(AMPOULE, 'good') - stockBeforeEdit);
+
+  const sortLate = dbMod.saveDocument({
+    kind: 'adjustment', external_no: 'SORT-01', doc_date: '2026-11-03', warehouse_id: main.id,
+    lines: [{ item_id: AMPOULE, warehouse_id: main.id, bucket: 'good', pieces: 1, sign: 1 }]
+  });
+  const sortEarly = dbMod.saveDocument({
+    kind: 'adjustment', external_no: 'SORT-01', doc_date: '2026-11-01', warehouse_id: main.id,
+    lines: [{ item_id: AMPOULE, warehouse_id: main.id, bucket: 'good', pieces: 1, sign: 1 }]
+  });
+  const sortedByExternalThenDate = dbMod.listDocuments({ kind: 'adjustment' })
+    .filter((d) => d.external_no === 'SORT-01').map((d) => d.id);
+  check('documents with the same external number are ordered by date',
+    JSON.stringify(sortedByExternalThenDate) === JSON.stringify([sortEarly.id, sortLate.id]), sortedByExternalThenDate);
+  [dateDoc.id, sortLate.id, sortEarly.id].forEach((id) => dbMod.deleteDocument(id));
+
+  const datedIssue = dbMod.saveIssue({
+    doc_no: 'ISS-DATE-01', doc_date: '2026-11-08', item_id: AMPOULE, warehouse_id: main.id,
+    cartons: 0, pieces: 10, note: 'اختبار تثبيت التاريخ'
+  });
+  const stockBeforeIssueEdit = dbMod.availablePieces(AMPOULE, 'good');
+  const editedIssue = dbMod.saveIssue({
+    id: datedIssue.id, doc_no: datedIssue.doc_no, item_id: AMPOULE, warehouse_id: main.id,
+    cartons: 0, pieces: 14, note: 'اختبار تعديل الصرف'
+  });
+  check('editing production issue without a date preserves its date', editedIssue.doc_date === '2026-11-08', editedIssue.doc_date);
+  check('editing production issue replaces its stock movement',
+    dbMod.availablePieces(AMPOULE, 'good') - stockBeforeIssueEdit === -4,
+    dbMod.availablePieces(AMPOULE, 'good') - stockBeforeIssueEdit);
+
+  const datedTolling = dbMod.saveTolling({
+    doc_date: '2026-11-09', party_id: cust.id, raw_item_id: AMPOULE, warehouse_id: main.id,
+    pieces_in: 5, bags_in: 0, note: 'اختبار تاريخ الدفعة'
+  });
+  const stockBeforeTollingEdit = dbMod.availablePieces(AMPOULE, 'good');
+  const editedTolling = dbMod.saveTolling({
+    id: datedTolling.id, doc_no: datedTolling.doc_no, party_id: cust.id, raw_item_id: AMPOULE,
+    warehouse_id: main.id, pieces_in: 8, bags_in: 0, note: 'اختبار تعديل الدفعة'
+  });
+  check('editing customer batch without a date preserves its date', editedTolling.doc_date === '2026-11-09', editedTolling.doc_date);
+  check('editing customer batch replaces its stock movement',
+    dbMod.availablePieces(AMPOULE, 'good') - stockBeforeTollingEdit === 3,
+    dbMod.availablePieces(AMPOULE, 'good') - stockBeforeTollingEdit);
+  dbMod.deleteTolling(datedTolling.id);
+  dbMod.deleteIssue(datedIssue.id);
 
   /* ================= summary ================= */
   console.log('\n--- V2 checks ---');

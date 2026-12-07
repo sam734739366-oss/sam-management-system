@@ -40,6 +40,48 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS print_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  subtitle TEXT NOT NULL DEFAULT '',
+  columns_json TEXT NOT NULL,
+  row_count INTEGER NOT NULL DEFAULT 8,
+  landscape INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS fiscal_years (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0,1)),
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  CHECK (start_date <= end_date)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fiscal_year_active
+  ON fiscal_years(is_active) WHERE is_active=1;
+
+/* V10 — every rollover leaves a signed record: which year opened, from
+   which year, and the exact opening picture at the moment it opened.
+   The live balances are still recomputed from the ledger, so a later
+   correction to an old document is reflected; this row is the audit. */
+CREATE TABLE IF NOT EXISTS fiscal_rollovers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  year_id INTEGER NOT NULL UNIQUE,
+  source_year_id INTEGER,
+  year_name TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  item_count INTEGER NOT NULL DEFAULT 0,
+  party_count INTEGER NOT NULL DEFAULT 0,
+  total_pieces REAL NOT NULL DEFAULT 0,
+  opening_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS warehouses (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   code TEXT NOT NULL UNIQUE,
@@ -481,14 +523,20 @@ function widenDocumentsV6() {
  * not one of ours (the user's own invoice number, for instance).
  */
 function internalSuffix(no, kind) {
+  const parts = internalNoParts(no, kind);
+  return parts ? parts.sequence : 0;
+}
+
+function internalNoParts(no, kind) {
   const meta = DOC_KINDS[kind];
-  if (!meta) return 0;
+  if (!meta) return null;
   const s = String(no == null ? '' : no).trim();
   const head = meta.prefix + '-';
-  if (!s.startsWith(head)) return 0;
+  if (!s.startsWith(head)) return null;
   const tail = s.slice(head.length);
-  if (!/^\d{4,}$/.test(tail)) return 0;
-  return Number(tail);
+  if (/^\d{4,}$/.test(tail)) return { year: null, sequence: Number(tail) };
+  const match = /^(\d{4}|\d{8})-(\d{4,})$/.exec(tail);
+  return match ? { year: match[1], sequence: Number(match[2]) } : null;
 }
 
 /** is this number one of ours? (the user's own numbers never are) */
@@ -610,7 +658,8 @@ function migrateLegacyProduction() {
   const tx = db.transaction(() => {
     /* ---- the old raw-material issues → documents of kind prod_issue ---- */
     for (const r of oldIssues) {
-      const docNo = String(r.doc_no || '').trim() || nextDocNo('prod_issue');
+      const docNo = String(r.doc_no || '').trim() || nextDocNo('prod_issue', r.doc_date);
+      rememberDocNo('prod_issue', docNo);
       const info = db.prepare(
         `INSERT INTO documents(kind,doc_no,external_no,doc_date,party_id,warehouse_id,dest_warehouse_id,invoice_value,notes)
          VALUES('prod_issue',?,?,?,?,?,?,?,?)`
@@ -630,7 +679,8 @@ function migrateLegacyProduction() {
 
     /* ---- the old production receipts → documents of kind prod_receipt ---- */
     for (const r of oldReceipts) {
-      const docNo = String(r.doc_no || '').trim() || nextDocNo('prod_receipt');
+      const docNo = String(r.doc_no || '').trim() || nextDocNo('prod_receipt', r.doc_date);
+      rememberDocNo('prod_receipt', docNo);
       const info = db.prepare(
         `INSERT INTO documents(kind,doc_no,external_no,doc_date,party_id,warehouse_id,dest_warehouse_id,invoice_value,notes)
          VALUES('prod_receipt',?,?,?,?,?,?,?,?)`
@@ -674,7 +724,7 @@ function migrateLegacyProduction() {
  *
  * The old raw-material rows were numbered plainly («1», «2», «3»), which
  * does not sit beside the other documents. They receive the program's own
- * number (PRI-0001 …) and the old number stays as the EXTERNAL number, so
+ * number (PRI-YYYY-0001 …) and the old number stays as the EXTERNAL number, so
  * the customer still recognises his own papers.
  */
 function fixConvertedDocumentNumbers() {
@@ -682,10 +732,11 @@ function fixConvertedDocumentNumbers() {
     const meta = DOC_KINDS[kind];
     if (!meta) return;
     const rows = db.prepare(
-      `SELECT id, doc_no FROM documents WHERE kind=? AND doc_no NOT LIKE ?`
+      `SELECT id, doc_no, doc_date FROM documents WHERE kind=? AND doc_no NOT LIKE ?`
     ).all(kind, `${meta.prefix}-%`);
     rows.forEach((d) => {
-      const no = nextDocNo(kind);
+      const no = nextDocNo(kind, d.doc_date);
+      rememberDocNo(kind, no);
       db.prepare(
         `UPDATE documents SET doc_no=?, external_no=COALESCE(NULLIF(TRIM(external_no),''),?) WHERE id=?`
       ).run(no, String(d.doc_no || '').trim() || null, d.id);
@@ -771,11 +822,13 @@ function migrateBatchesToDocuments() {
     for (const b of batches) {
       const exists = db.prepare("SELECT id FROM documents WHERE kind='tolling_in' AND batch_id=?").get(b.id);
       if (exists) continue;
+      const docNo = String(b.doc_no || '').trim() || nextDocNo('tolling_in', b.doc_date);
+      const docDate = b.doc_date || db.prepare("SELECT date('now','localtime') AS d").get().d;
+      rememberDocNo('tolling_in', docNo);
       const info = db.prepare(
         `INSERT INTO documents(kind,doc_no,external_no,doc_date,party_id,warehouse_id,dest_warehouse_id,invoice_value,blowing_fee,batch_id,notes)
          VALUES('tolling_in',?,?,?,?,?,?,?,?,?,?)`
-      ).run(String(b.doc_no || '').trim() || nextDocNo('tolling_in'), null,
-        b.doc_date || db.prepare("SELECT date('now','localtime') AS d").get().d,
+      ).run(docNo, null, docDate,
         b.party_id, b.warehouse_id || null, null, null, null, b.id, b.note || null);
       const docId = info.lastInsertRowid;
       db.prepare(
@@ -785,7 +838,7 @@ function migrateBatchesToDocuments() {
         int(b.pieces_in), 0, int(b.bags_in), 0, 0, 0, 0, null, 1);
       /* the ledger row of the batch follows its document */
       db.prepare("UPDATE stock_moves SET doc_type='tolling_in', doc_id=?, doc_no=? WHERE doc_type='tolling_in' AND doc_id=?")
-        .run(docId, String(b.doc_no || '').trim(), b.id);
+        .run(docId, docNo, b.id);
       made++;
     }
   });
@@ -810,7 +863,28 @@ function init(userDataDir) {
     db.prepare("INSERT INTO meta(key,value) VALUES('schema_version','1') ON CONFLICT(key) DO UPDATE SET value='1'").run();
   }
   seedDefaults();
+  ensureCurrentFiscalYear();
   return { path: dbPath };
+}
+
+/**
+ * V10 — a new installation, or a profile created before fiscal years
+ * existed, opens on a real current year instead of an empty page. It only
+ * writes ONE row when there is no year at all — never overwrites a choice.
+ */
+function ensureCurrentFiscalYear() {
+  const active = db.prepare('SELECT COUNT(*) AS n FROM fiscal_years WHERE is_active=1').get().n;
+  if (active) return false;
+  const latest = db.prepare('SELECT id FROM fiscal_years ORDER BY start_date DESC, id DESC LIMIT 1').get();
+  if (latest) {
+    db.prepare('UPDATE fiscal_years SET is_active=1 WHERE id=?').run(latest.id);
+    return true;
+  }
+  const today = db.prepare("SELECT date('now','localtime') AS d").get().d;
+  const year = today.slice(0, 4);
+  db.prepare('INSERT INTO fiscal_years(name,start_date,end_date,is_active) VALUES(?,?,?,1)')
+    .run(year, `${year}-01-01`, `${year}-12-31`);
+  return true;
 }
 
 /** first run: one plain default warehouse so the opening-balance flow works.
@@ -1282,30 +1356,35 @@ const DOC_LABELS_ALL = {
 };
 
 /**
- * The highest number this kind EVER received. A deleted document never
+ * The highest number this kind received in the requested period. A deleted document never
  * frees its number: the paper of the warehouse and the ledger must never
  * disagree about which number belongs to what. The number is therefore
  * remembered in `meta`, not only read from the rows that still exist.
  */
-function docNoMax(kind) {
+function docNoMax(kind, year) {
   const meta = DOC_KINDS[kind];
   if (!meta) return 0;
+  const targetYear = String(year || new Date().getFullYear());
   let max = 0;
-  db.prepare('SELECT doc_no FROM documents WHERE kind=?').all(kind).forEach((r) => {
-    const n = internalSuffix(r.doc_no, kind);
+  const rows = db.prepare('SELECT doc_no FROM documents WHERE kind=?').all(kind);
+  if (kind === 'tolling_in') rows.push(...db.prepare('SELECT doc_no FROM tolling_orders').all());
+  rows.forEach((r) => {
+    const parts = internalNoParts(r.doc_no, kind);
+    const n = parts && parts.year === targetYear ? parts.sequence : 0;
     if (n > max) max = n;
   });
   const remembered = Number(
-    (db.prepare('SELECT value FROM meta WHERE key=?').get('docno_max:' + kind) || {}).value || 0
+    (db.prepare('SELECT value FROM meta WHERE key=?').get(`docno_max:${kind}:${targetYear}`) || {}).value || 0
   );
   return Math.max(max, remembered || 0);
 }
 
 /** remember that this number has been issued, so it is never issued twice */
 function rememberDocNo(kind, no) {
-  const n = internalSuffix(no, kind);
-  if (!n) return;
-  const key = 'docno_max:' + kind;
+  const parts = internalNoParts(no, kind);
+  if (!parts || !parts.sequence) return;
+  const key = parts.year ? `docno_max:${kind}:${parts.year}` : `docno_max:${kind}`;
+  const n = parts.sequence;
   const cur = Number((db.prepare('SELECT value FROM meta WHERE key=?').get(key) || {}).value || 0);
   if (n <= cur) return;
   db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
@@ -1313,21 +1392,29 @@ function rememberDocNo(kind, no) {
 }
 
 /**
- * The next number of this kind — OUR number, always `PREFIX-0001`.
+ * The next number of this kind and period. Calendar years use YYYY; a
+ * non-calendar fiscal year uses its start date as YYYYMMDD.
  *
- * The number comes from the HIGHEST number ever used by this kind, never
- * from the number of rows: deleting a document must not make its number
- * available again, or the ledger and the paper would disagree.
+ * The number comes from the HIGHEST sequence ever used by this kind and
+ * period, never from the number of rows: deleting a document must not make
+ * its number available again.
  */
-function nextDocNo(kind) {
+function nextDocNo(kind, docDate) {
   const meta = DOC_KINDS[kind];
   if (!meta) throw new Error('نوع المستند غير صالح');
-  let n = docNoMax(kind) + 1;
-  const exists = db.prepare('SELECT 1 FROM documents WHERE doc_no=?');
-  let candidate = `${meta.prefix}-${String(n).padStart(4, '0')}`;
-  while (exists.get(candidate)) {
+  const date = validIsoDate(docDate) ? docDate : db.prepare("SELECT date('now','localtime') AS d").get().d;
+  const fiscal = db.prepare('SELECT start_date,end_date FROM fiscal_years WHERE start_date<=? AND end_date>=?').get(date, date);
+  const calendarYear = date.slice(0, 4);
+  const calendarPeriod = fiscal && fiscal.start_date === `${calendarYear}-01-01` && fiscal.end_date === `${calendarYear}-12-31`;
+  const year = fiscal && !calendarPeriod ? fiscal.start_date.replace(/-/g, '') : calendarYear;
+  let n = docNoMax(kind, year) + 1;
+  const exists = kind === 'tolling_in'
+    ? db.prepare('SELECT 1 FROM documents WHERE doc_no=? UNION ALL SELECT 1 FROM tolling_orders WHERE doc_no=? LIMIT 1')
+    : db.prepare('SELECT 1 FROM documents WHERE doc_no=?');
+  let candidate = `${meta.prefix}-${year}-${String(n).padStart(4, '0')}`;
+  while (kind === 'tolling_in' ? exists.get(candidate, candidate) : exists.get(candidate)) {
     n += 1;
-    candidate = `${meta.prefix}-${String(n).padStart(4, '0')}`;
+    candidate = `${meta.prefix}-${year}-${String(n).padStart(4, '0')}`;
   }
   return candidate;
 }
@@ -1403,7 +1490,7 @@ function resolveDocNumbers(payload, id) {
 
   if (id) {
     const cur = db.prepare('SELECT doc_no, external_no FROM documents WHERE id=?').get(id);
-    const docNo = cur ? cur.doc_no : nextDocNo(payload.kind);
+    const docNo = cur ? cur.doc_no : nextDocNo(payload.kind, payload.doc_date);
     const externalNo = payload.external_no === undefined
       ? (cur ? cur.external_no : null)
       : (givenExt || null);
@@ -1414,7 +1501,7 @@ function resolveDocNumbers(payload, id) {
   if (given && isInternalNo(given, payload.kind) && !free.get(given)) {
     return { docNo: given, externalNo: givenExt || null };
   }
-  return { docNo: nextDocNo(payload.kind), externalNo: givenExt || given || null };
+  return { docNo: nextDocNo(payload.kind, payload.doc_date), externalNo: givenExt || given || null };
 }
 
 /**
@@ -1428,8 +1515,14 @@ function resolveDocNumbers(payload, id) {
  * paper that came from another system — the only one the user types.
  */
 function saveDocument(payload) {
-  const meta = validateDocument(payload);
+  payload = { ...(payload || {}) };
   const id = int(payload.id) || null;
+  const current = id ? db.prepare('SELECT doc_date FROM documents WHERE id=?').get(id) : null;
+  if (id && !current) throw new Error('المستند غير موجود');
+  if (id && (payload.doc_date == null || String(payload.doc_date).trim() === '')) {
+    payload.doc_date = current.doc_date;
+  }
+  const meta = validateDocument(payload);
   const savedWarnings = {};
 
   /* V7 — the tolling batch this document belongs to. A document that
@@ -1447,7 +1540,7 @@ function saveDocument(payload) {
     const bInfo = db.prepare(
       `INSERT INTO tolling_orders(doc_no,doc_date,party_id,raw_item_id,warehouse_id,pieces_in,bags_in,note)
        VALUES(?,?,?,?,?,?,?,?)`
-    ).run(String(payload.doc_no || '').trim() || nextDocNo('tolling_in'), payload.doc_date,
+    ).run(String(payload.doc_no || '').trim() || nextDocNo('tolling_in', payload.doc_date), payload.doc_date,
       int(payload.party_id) || null, int(first.item_id) || null, int(first.warehouse_id) || null,
       int(first.pieces) || 0, int(first.bags) || 0, str(payload.notes) || null);
     batchId = bInfo.lastInsertRowid;
@@ -1641,7 +1734,7 @@ function listDocuments(filter = {}) {
      LEFT JOIN warehouses dw ON dw.id=d.dest_warehouse_id
      WHERE (?='' OR d.kind=?)
        AND (?='' OR d.doc_no LIKE ? OR IFNULL(d.external_no,'') LIKE ? OR IFNULL(p.name,'') LIKE ? OR IFNULL(d.invoice_value,'') LIKE ?)
-     ORDER BY COALESCE(NULLIF(TRIM(d.external_no),''), d.doc_no) COLLATE NOCASE, d.id
+     ORDER BY COALESCE(NULLIF(TRIM(d.external_no),''), d.doc_no) COLLATE NOCASE, d.doc_date, d.id
      LIMIT ?`
   ).all(kind, kind, search.slice(1), search, search, search, search, int(filter.limit) || 300);
   return rows.map((r) => ({ ...r, kindAr: DOC_KINDS[r.kind] ? DOC_KINDS[r.kind].ar : r.kind }));
@@ -1825,6 +1918,288 @@ function getSetting(key, fallback = '') {
   return row ? row.value : fallback;
 }
 
+function printTemplatesList() {
+  return db.prepare('SELECT * FROM print_templates ORDER BY name COLLATE NOCASE').all().map((row) => ({
+    id: row.id,
+    name: row.name,
+    title: row.title,
+    subtitle: row.subtitle,
+    columns: JSON.parse(row.columns_json),
+    rowCount: row.row_count,
+    landscape: !!row.landscape,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }));
+}
+
+function printTemplateSave(payload) {
+  const p = payload || {};
+  const name = String(p.name || '').trim();
+  const title = String(p.title || '').trim();
+  const subtitle = String(p.subtitle || '').trim();
+  const columns = Array.isArray(p.columns)
+    ? p.columns.map((column) => String(column || '').trim()).filter(Boolean)
+    : [];
+  const rowCount = Number(p.rowCount);
+  if (!name || name.length > 80) throw new Error('اسم القالب مطلوب وبحد أقصى 80 حرفاً');
+  if (!title || title.length > 120) throw new Error('عنوان النموذج مطلوب وبحد أقصى 120 حرفاً');
+  if (subtitle.length > 200) throw new Error('الوصف الإضافي يجب ألا يتجاوز 200 حرف');
+  if (columns.length < 1 || columns.length > 14 || columns.some((column) => column.length > 60)) {
+    throw new Error('أدخل من عمود إلى 14 عموداً، وبحد أقصى 60 حرفاً لاسم العمود');
+  }
+  if (!Number.isInteger(rowCount) || rowCount < 1 || rowCount > 40) {
+    throw new Error('عدد الأسطر يجب أن يكون بين 1 و40');
+  }
+  const data = [name, title, subtitle, JSON.stringify(columns), rowCount, p.landscape ? 1 : 0];
+  if (p.id == null || p.id === '') {
+    const result = db.prepare(
+      'INSERT INTO print_templates(name,title,subtitle,columns_json,row_count,landscape) VALUES(?,?,?,?,?,?)'
+    ).run(...data);
+    return Number(result.lastInsertRowid);
+  }
+  const id = Number(p.id);
+  if (!Number.isInteger(id) || id < 1) throw new Error('معرّف القالب غير صالح');
+  const result = db.prepare(
+    "UPDATE print_templates SET name=?,title=?,subtitle=?,columns_json=?,row_count=?,landscape=?,updated_at=datetime('now','localtime') WHERE id=?"
+  ).run(...data, id);
+  if (!result.changes) throw new Error('القالب غير موجود');
+  return id;
+}
+
+function validIsoDate(value) {
+  const date = String(value || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = new Date(`${date}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+function fiscalYearsList() {
+  return db.prepare(`SELECT y.*, r.created_at AS rolled_at, r.item_count AS rolloverItems,
+                            r.party_count AS rolloverParties
+                     FROM fiscal_years y LEFT JOIN fiscal_rollovers r ON r.year_id=y.id
+                     ORDER BY y.start_date DESC, y.id DESC`).all().map((row) => ({
+    id: row.id,
+    name: row.name,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    isActive: !!row.is_active,
+    rolledAt: row.rolled_at || null,
+    rolloverItems: row.rolloverItems || 0,
+    rolloverParties: row.rolloverParties || 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }));
+}
+
+function fiscalYearForReports() {
+  const row = db.prepare('SELECT id,name,start_date,end_date FROM fiscal_years WHERE is_active=1').get();
+  return row ? {
+    id: row.id,
+    name: row.name,
+    startDate: row.start_date,
+    endDate: row.end_date
+  } : null;
+}
+
+function fiscalYearSave(payload) {
+  const p = payload || {};
+  const name = String(p.name || '').trim();
+  const startDate = String(p.startDate || '');
+  const endDate = String(p.endDate || '');
+  let id = p.id == null || p.id === '' ? null : Number(p.id);
+  if (!name || name.length > 60) throw new Error('اسم السنة المالية مطلوب وبحد أقصى 60 حرفاً');
+  if (!validIsoDate(startDate) || !validIsoDate(endDate) || startDate > endDate) {
+    throw new Error('تحقق من تاريخ بداية السنة ونهايتها');
+  }
+  /* V10 — a year that already exists with EXACTLY these dates is updated,
+     never duplicated. The current year is opened automatically on a new
+     profile, so «حفظ 2026» must land on that same row. */
+  if (id == null) {
+    const same = db.prepare('SELECT id FROM fiscal_years WHERE start_date=? AND end_date=?').get(startDate, endDate);
+    if (same) id = same.id;
+  }
+  if (id != null && (!Number.isInteger(id) || id < 1)) throw new Error('معرّف السنة المالية غير صالح');
+  const overlap = db.prepare(
+    'SELECT name FROM fiscal_years WHERE start_date<=? AND end_date>=? AND (? IS NULL OR id<>?) LIMIT 1'
+  ).get(endDate, startDate, id, id);
+  if (overlap) throw new Error(`الفترة تتداخل مع السنة المالية «${overlap.name}»`);
+
+  const tx = db.transaction(() => {
+    if (p.isActive) db.prepare('UPDATE fiscal_years SET is_active=0 WHERE is_active=1').run();
+    if (id == null) {
+      const result = db.prepare(
+        'INSERT INTO fiscal_years(name,start_date,end_date,is_active) VALUES(?,?,?,?)'
+      ).run(name, startDate, endDate, p.isActive ? 1 : 0);
+      const newId = Number(result.lastInsertRowid);
+      if (p.isActive) setSetting('fiscal.view_year_id', String(newId));
+      return newId;
+    }
+    const result = db.prepare(
+      "UPDATE fiscal_years SET name=?,start_date=?,end_date=?,is_active=?,updated_at=datetime('now','localtime') WHERE id=?"
+    ).run(name, startDate, endDate, p.isActive ? 1 : 0, id);
+    if (!result.changes) throw new Error('السنة المالية غير موجودة');
+    if (p.isActive) setSetting('fiscal.view_year_id', String(id));
+    return id;
+  });
+  return tx();
+}
+
+function fiscalYearActivate(id) {
+  const yearId = Number(id);
+  if (!Number.isInteger(yearId) || yearId < 1) throw new Error('معرّف السنة المالية غير صالح');
+  const tx = db.transaction(() => {
+    const year = db.prepare('SELECT id FROM fiscal_years WHERE id=?').get(yearId);
+    if (!year) throw new Error('السنة المالية غير موجودة');
+    db.prepare('UPDATE fiscal_years SET is_active=0 WHERE is_active=1').run();
+    db.prepare("UPDATE fiscal_years SET is_active=1,updated_at=datetime('now','localtime') WHERE id=?").run(yearId);
+    return true;
+  });
+  return tx();
+}
+
+function fiscalYearOpeningBalances(id) {
+  const year = db.prepare('SELECT id,name,start_date,end_date FROM fiscal_years WHERE id=?').get(Number(id));
+  if (!year) throw new Error('السنة المالية غير موجودة');
+  return openingSnapshot(year.start_date).map((row) => ({ ...row, yearName: year.name }));
+}
+
+/** the opening picture for any date — used to preview a rollover before it runs */
+function fiscalOpeningAt(startDate) {
+  if (!validIsoDate(startDate)) throw new Error('تاريخ بداية غير صالح');
+  return openingSnapshot(startDate);
+}
+
+/** the same opening picture for any start date (used by the rollover) */
+function openingSnapshot(startDate) {
+  return db.prepare(`
+    SELECT m.item_id AS itemId, i.code AS itemCode, i.name AS itemName, i.base_unit AS unit,
+           m.warehouse_id AS warehouseId, w.name AS warehouseName,
+           m.bucket, m.is_customer AS isCustomer,
+           CASE WHEN m.is_customer=1 THEN m.party_id END AS partyId,
+           COALESCE(CASE WHEN m.is_customer=1 THEN p.name END,'') AS partyName,
+           SUM(m.piece_delta) AS pieces
+    FROM stock_moves m
+    JOIN items i ON i.id=m.item_id
+    JOIN warehouses w ON w.id=m.warehouse_id
+    LEFT JOIN parties p ON p.id=m.party_id
+    WHERE m.move_date < ?
+    GROUP BY m.item_id,i.code,i.name,i.base_unit,m.warehouse_id,w.name,m.bucket,m.is_customer,
+             CASE WHEN m.is_customer=1 THEN m.party_id END,
+             CASE WHEN m.is_customer=1 THEN p.name END
+    HAVING SUM(m.piece_delta)<>0
+    ORDER BY i.name,w.name,m.is_customer DESC,p.name,m.bucket
+  `).all(startDate).map((row) => ({ ...row, isCustomer: !!row.isCustomer }));
+}
+
+/**
+ * V10 — «ترحيل وفتح سنة جديدة».
+ *
+ * It opens the next period and freezes the opening picture into an audit
+ * row. The stock itself is NOT touched: no move is inserted and no
+ * existing document changes, so nothing is ever counted twice. Before the
+ * write it takes a consistent copy of the database file; if the copy
+ * cannot be taken the rollover refuses to run.
+ */
+async function fiscalYearRollover(payload) {
+  const p = payload || {};
+  const name = String(p.name || '').trim();
+  const startDate = String(p.startDate || '');
+  const endDate = String(p.endDate || '');
+  const sourceId = p.sourceYearId == null || p.sourceYearId === '' ? null : Number(p.sourceYearId);
+  if (!name || name.length > 60) throw new Error('اسم السنة المالية مطلوب وبحد أقصى 60 حرفاً');
+  if (!validIsoDate(startDate) || !validIsoDate(endDate) || startDate > endDate) {
+    throw new Error('تحقق من تاريخ بداية السنة ونهايتها');
+  }
+  const overlap = db.prepare(
+    'SELECT name FROM fiscal_years WHERE start_date<=? AND end_date>=? LIMIT 1'
+  ).get(endDate, startDate);
+  if (overlap) throw new Error(`الفترة تتداخل مع السنة المالية «${overlap.name}»`);
+
+  const source = sourceId
+    ? db.prepare('SELECT * FROM fiscal_years WHERE id=?').get(sourceId)
+    : db.prepare('SELECT * FROM fiscal_years WHERE is_active=1').get();
+  let opening = [];
+  try { opening = openingSnapshot(startDate); } catch (e) { opening = []; }
+
+  /* A rollover never runs without a verified copy beside the database. If
+     the copy cannot be written the operation stops here — the customer's
+     books are never touched on a hope. */
+  let backup = null;
+  if (dbPath) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const backupPath = path.join(path.dirname(dbPath), `sam-before-rollover-${stamp}.db`);
+    try {
+      backup = await backupTo(backupPath);
+      if (!backup || !backup.size) throw new Error('النسخة فارغة');
+    } catch (e) {
+      throw new Error(`تعذّر أخذ نسخة احتياطية قبل الترحيل (${e.message}) — لم يُنفَّذ أي تغيير`);
+    }
+  }
+
+  const parties = new Set(opening.filter((r) => r.isCustomer && r.partyId).map((r) => r.partyId));
+  const items = new Set(opening.map((r) => r.itemId));
+  const totalPieces = opening.reduce((sum, r) => sum + Number(r.pieces || 0), 0);
+
+  const tx = db.transaction(() => {
+    const inserted = db.prepare(
+      'INSERT INTO fiscal_years(name,start_date,end_date,is_active) VALUES(?,?,?,0)'
+    ).run(name, startDate, endDate);
+    const yearId = Number(inserted.lastInsertRowid);
+    db.prepare('UPDATE fiscal_years SET is_active=0 WHERE is_active=1').run();
+    db.prepare('UPDATE fiscal_years SET is_active=1 WHERE id=?').run(yearId);
+    db.prepare(`INSERT INTO fiscal_rollovers
+      (year_id,source_year_id,year_name,start_date,item_count,party_count,total_pieces,opening_json)
+      VALUES(?,?,?,?,?,?,?,?)`).run(
+      yearId, source ? source.id : null, name, startDate,
+      items.size, parties.size, totalPieces, JSON.stringify(opening)
+    );
+    setSetting('fiscal.view_year_id', String(yearId));
+    return yearId;
+  });
+  const yearId = tx();
+  return {
+    yearId, name, startDate, endDate,
+    itemCount: items.size, partyCount: parties.size,
+    rowCount: opening.length, totalPieces,
+    sourceYear: source ? source.name : null,
+    backupPath: backup ? backup.path : null,
+    backupSize: backup ? backup.size : 0
+  };
+}
+
+function fiscalRolloverInfo(yearId) {
+  const row = db.prepare('SELECT * FROM fiscal_rollovers WHERE year_id=?').get(Number(yearId));
+  if (!row) return null;
+  let opening = [];
+  try { opening = JSON.parse(row.opening_json || '[]'); } catch (e) { opening = []; }
+  return {
+    yearId: row.year_id,
+    sourceYearId: row.source_year_id,
+    yearName: row.year_name,
+    startDate: row.start_date,
+    itemCount: row.item_count,
+    partyCount: row.party_count,
+    totalPieces: row.total_pieces,
+    createdAt: row.created_at,
+    opening
+  };
+}
+
+function fiscalViewYear() {
+  const wanted = int(getSetting('fiscal.view_year_id'));
+  const row = wanted ? db.prepare('SELECT id,name,start_date,end_date FROM fiscal_years WHERE id=?').get(wanted) : null;
+  if (row) return { id: row.id, name: row.name, startDate: row.start_date, endDate: row.end_date };
+  return fiscalYearForReports();
+}
+
+function setFiscalViewYear(id) {
+  const yearId = Number(id);
+  const row = db.prepare('SELECT id,name FROM fiscal_years WHERE id=?').get(yearId);
+  if (!row) throw new Error('السنة المالية غير موجودة');
+  setSetting('fiscal.view_year_id', String(yearId));
+  return { id: row.id, name: row.name };
+}
+
 /** every setting of the program, as one map */
 function listSettings() {
   const out = {};
@@ -1886,7 +2261,7 @@ function listIssues(limit = 200) {
      FROM prod_issues i
      JOIN items it ON it.id = i.item_id
      JOIN warehouses w ON w.id = i.warehouse_id
-     ORDER BY i.id DESC LIMIT ?`
+     ORDER BY i.doc_no COLLATE NOCASE, i.doc_date, i.id LIMIT ?`
   ).all(limit);
 }
 
@@ -1902,6 +2277,10 @@ function saveIssue(payload) {
   const item = db.prepare('SELECT code,name,base_unit FROM items WHERE id=?').get(itemId);
   if (!item) throw new Error('الصنف غير موجود');
   const id = int(payload.id) || null;
+  const current = id ? db.prepare('SELECT doc_date FROM prod_issues WHERE id=?').get(id) : null;
+  if (id && !current) throw new Error('سند الصرف غير موجود');
+  const docDate = String(payload.doc_date || current && current.doc_date || '').trim();
+  if (!docDate) throw new Error('تاريخ سند الصرف مطلوب');
   // never blocks: the ledger simply goes negative and the screen warns the user
   const availBefore = availablePieces(itemId, 'good', id);
   const warning = pieces > availBefore
@@ -1913,18 +2292,18 @@ function saveIssue(payload) {
     let docId = id;
     if (id) {
       db.prepare("UPDATE prod_issues SET doc_no=?, doc_date=?, item_id=?, warehouse_id=?, cartons=?, pieces=?, note=?, updated_at=datetime('now','localtime') WHERE id=?")
-        .run(payload.doc_no, payload.doc_date, itemId, whId, cartons, pieces, str(payload.note), id);
+        .run(payload.doc_no, docDate, itemId, whId, cartons, pieces, str(payload.note), id);
     } else {
       const info = db.prepare(
         'INSERT INTO prod_issues(doc_no,doc_date,item_id,warehouse_id,cartons,pieces,note) VALUES(?,?,?,?,?,?,?)'
-      ).run(payload.doc_no || nextProdNo('prod_issues', 'ISS'), payload.doc_date, itemId, whId, cartons, pieces, str(payload.note));
+      ).run(payload.doc_no || nextProdNo('prod_issues', 'ISS'), docDate, itemId, whId, cartons, pieces, str(payload.note));
       docId = info.lastInsertRowid;
     }
     const no = db.prepare('SELECT doc_no FROM prod_issues WHERE id=?').get(docId).doc_no;
     db.prepare(
       `INSERT INTO stock_moves(item_id,warehouse_id,bucket,piece_delta,carton_qty,bag_qty,doc_type,doc_id,doc_no,note,move_date)
        VALUES(?,?,?,?,?,?,?,?,?,?,?)`
-    ).run(itemId, whId, 'good', -pieces, cartons, 0, 'issue', docId, no, str(payload.note) || 'صرف للمنتج', payload.doc_date);
+    ).run(itemId, whId, 'good', -pieces, cartons, 0, 'issue', docId, no, str(payload.note) || 'صرف للمنتج', docDate);
     return docId;
   });
 
@@ -2042,9 +2421,11 @@ function saveReceipt(payload) {
   const surplus = Math.max(0, produced - cartonPieces);
 
   const id = int(payload.id) || null;
+  const current = id ? db.prepare('SELECT doc_date FROM prod_receipts WHERE id=?').get(id) : null;
+  if (id && !current) throw new Error('إيصال الإنتاج غير موجود');
   let newId = null;
-  // a production report is a documentation record — it always carries a date
-  const docDate = String(payload.doc_date || '').trim() || new Date().toISOString().slice(0, 10);
+  const docDate = String(payload.doc_date || current && current.doc_date || '').trim()
+    || new Date().toISOString().slice(0, 10);
   const tx = db.transaction(() => {
     if (id) {
       db.prepare('DELETE FROM prod_receipt_lines WHERE receipt_id=?').run(id);
@@ -2232,11 +2613,15 @@ function saveTolling(payload) {
   const piecesIn = int(payload.pieces_in);
   const whId = int(payload.warehouse_id) || (getMainWarehouse() || {}).id || null;
   const id = int(payload.id) || null;
+  const current = id ? db.prepare('SELECT doc_date FROM tolling_orders WHERE id=?').get(id) : null;
+  if (id && !current) throw new Error('دفعة النفخ غير موجودة');
+  const docDate = String(payload.doc_date || current && current.doc_date || '').trim();
 
   if (!partyId) throw new Error('اختر العميل (صاحب الخامة) من القائمة');
   if (!rawItemId) throw new Error('اختر صنف المادة الخام المستلمة');
   if (piecesIn <= 0) throw new Error('عدد الحبات المستلمة يجب أن يكون أكبر من صفر');
   if (!whId) throw new Error('اختر المخزن الذي دخلت إليه خامة العميل');
+  if (!docDate) throw new Error('تاريخ الدفعة مطلوب');
   const raw = db.prepare('SELECT code,name FROM items WHERE id=?').get(rawItemId);
   if (!raw) throw new Error('الصنف غير موجود');
 
@@ -2247,7 +2632,7 @@ function saveTolling(payload) {
       db.prepare(
         `UPDATE tolling_orders SET doc_no=?, doc_date=?, party_id=?, raw_item_id=?, warehouse_id=?,
          pieces_in=?, bags_in=?, note=?, updated_at=datetime('now','localtime') WHERE id=?`
-      ).run(docNo, payload.doc_date, partyId, rawItemId, whId, piecesIn,
+      ).run(docNo, docDate, partyId, rawItemId, whId, piecesIn,
         int(payload.bags_in), str(payload.note), orderId);
       /* the old incoming movement goes away with the old numbers — the
          ledger must show the batch as it is now, not as it was */
@@ -2256,7 +2641,7 @@ function saveTolling(payload) {
       const info = db.prepare(
         `INSERT INTO tolling_orders(doc_no,doc_date,party_id,raw_item_id,warehouse_id,pieces_in,bags_in,note)
          VALUES(?,?,?,?,?,?,?,?)`
-      ).run(docNo, payload.doc_date, partyId, rawItemId, whId, piecesIn,
+      ).run(docNo, docDate, partyId, rawItemId, whId, piecesIn,
         int(payload.bags_in), str(payload.note));
       orderId = info.lastInsertRowid;
     }
@@ -2265,7 +2650,7 @@ function saveTolling(payload) {
       `INSERT INTO stock_moves(item_id,warehouse_id,bucket,piece_delta,carton_qty,bag_qty,doc_type,doc_id,doc_no,party_id,is_customer,note,move_date)
        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`
     ).run(rawItemId, whId, 'good', piecesIn, 0, int(payload.bags_in), 'tolling_in', orderId, realNo,
-      partyId, 1, str(payload.note) || `استلام خامة العميل — ${raw.name}`, payload.doc_date);
+      partyId, 1, str(payload.note) || `استلام خامة العميل — ${raw.name}`, docDate);
     return orderId;
   });
 
@@ -2385,10 +2770,14 @@ function getArchive(id) {
 
 /** archive rows never touch stock_moves — that is the whole point of the screen */
 function saveArchive(payload) {
-  if (!payload.doc_date) throw new Error('تاريخ الأرشيف مطلوب');
+  const id = int(payload.id) || null;
+  const current = id ? db.prepare('SELECT doc_date FROM prod_archive WHERE id=?').get(id) : null;
+  if (id && !current) throw new Error('السجل غير موجود');
+  const docDate = String(payload.doc_date || current && current.doc_date || '').trim();
+  if (!docDate) throw new Error('تاريخ الأرشيف مطلوب');
   const row = {
     doc_no: (payload.doc_no || '').trim() || nextProdNo('prod_archive', 'ARC'),
-    doc_date: payload.doc_date,
+    doc_date: docDate,
     shift: str(payload.shift),
     machine: str(payload.machine),
     raw_item_id: int(payload.raw_item_id) || null,
@@ -2400,9 +2789,7 @@ function saveArchive(payload) {
     pieces: int(payload.pieces) || int(payload.good) + int(payload.defect),
     note: str(payload.note)
   };
-  const id = int(payload.id) || null;
   if (id) {
-    if (!getArchive(id)) throw new Error('السجل غير موجود');
     db.prepare(
       `UPDATE prod_archive SET doc_no=?, doc_date=?, shift=?, machine=?, raw_item_id=?, product_item_id=?,
        cartons=?, bags=?, good=?, defect=?, pieces=?, note=?, updated_at=datetime('now','localtime') WHERE id=?`
@@ -4685,6 +5072,18 @@ module.exports = {
   availableInLocation,
   availableByLocation,
   getSetting,
+  printTemplatesList,
+  printTemplateSave,
+  fiscalYearsList,
+  fiscalYearForReports,
+  fiscalYearSave,
+  fiscalYearActivate,
+  fiscalYearOpeningBalances,
+  fiscalOpeningAt,
+  fiscalYearRollover,
+  fiscalRolloverInfo,
+  fiscalViewYear,
+  setFiscalViewYear,
   listSettings,
   migrateLegacyProduction,
   fixConvertedDocumentNumbers,

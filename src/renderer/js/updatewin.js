@@ -102,10 +102,42 @@
       return hasArabic(s && s.message) ? s.message : (s && s.message) || 'جارٍ العمل…';
     }
 
+    /* V10 — the moment the file is fully downloaded the window celebrates:
+       a short burst of emerald-and-gold, a chime, then it settles. It runs
+       ONCE per transition, respects reduced motion and is silent when the
+       customer muted the click sounds. */
+    let celebrated = false;
+    function celebrate() {
+      if (celebrated) return;
+      celebrated = true;
+      if (window.SamSound) { try { window.SamSound.ok(); } catch (e) { /* optional */ } }
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const sky = el('div', 'upd-confetti');
+      const colours = ['#0f766e', '#14b8a6', '#5eead4', '#f59e0b', '#fbbf24', '#fcd34d'];
+      for (let i = 0; i < 40; i += 1) {
+        const bit = el('i');
+        bit.style.left = `${Math.random() * 100}%`;
+        bit.style.background = colours[i % colours.length];
+        bit.style.animationDelay = `${Math.random() * 0.35}s`;
+        bit.style.animationDuration = `${0.9 + Math.random() * 0.8}s`;
+        bit.style.transform = `rotate(${Math.random() * 360}deg)`;
+        sky.appendChild(bit);
+      }
+      ov.appendChild(sky);
+      setTimeout(() => sky.remove(), 2400);
+    }
+
     function paint(s) {
+      const previous = last;
       s = s || last;
       last = s;
       const st = s.status || 'idle';
+      if (st === 'downloaded' && previous.status !== 'downloaded') celebrate();
+      if (st === 'error' && previous.status !== 'error') {
+        /* a failed step is stated plainly — never hidden behind a moving bar */
+        bar.classList.add('shake');
+        setTimeout(() => bar.classList.remove('shake'), 600);
+      }
       const pct = Math.max(0, Math.min(100, Number(s.percent) || 0));
       badge.textContent = labelOf(s);
       badge.className = `badge ${st === 'error' ? 'bad' : st === 'downloaded' || st === 'up-to-date' ? 'ok' : 'gold'}`;
@@ -162,6 +194,7 @@
         paint(st && st.ok ? st.data : st);
         const [info2, feed] = await Promise.all([sam.app.info(), sam.update.feed()]);
         meta = { info: info2, feed };
+        btns.simulate.classList.toggle('hidden', !!info2.packaged);
         renderInfo();
       } catch (e) { toast(e.message, 'bad'); }
     }
@@ -194,6 +227,7 @@
         if (kind === 'install') { await sam.update.install(); return; }
         if (kind === 'simulate') {
           const r = await sam.update.simulate();
+          if (r && r.ok === false) return toast(r.error || 'تعذّرت معاينة التحديث', 'bad');
           paint(r && r.ok ? r.data : r);
         }
       } catch (e) { toast(e.message, 'bad'); }

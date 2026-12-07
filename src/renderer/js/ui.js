@@ -743,8 +743,10 @@
         built.querySelectorAll('.print-page').forEach((p, i) => {
           const isA5 = p.classList.contains('a5');
           const paperMm = isA5 ? (p.classList.contains('land') ? 148 : 210) : (p.classList.contains('land') ? 210 : 297);
-          const used = [...p.querySelectorAll('.sheet')].reduce((a, s) => a + s.offsetHeight, 0);
-          if (used > paperMm * MM + 2) overflowing.push(i + 1);
+          const sheets = [...p.querySelectorAll('.sheet')];
+          const used = sheets.reduce((a, s) => a + s.offsetHeight, 0);
+          const wide = sheets.some((s) => [...s.querySelectorAll('table')].some((t) => t.scrollWidth > t.clientWidth + 2));
+          if (used > paperMm * MM + 2 || wide) overflowing.push(i + 1);
         });
         if (overflowing.length) {
           built.querySelectorAll('.pv-frame').forEach((f, i) => {

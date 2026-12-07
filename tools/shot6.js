@@ -57,6 +57,7 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 require(path.join(ROOT, 'src', 'main', 'ipc-db.js'))();
 require(path.join(ROOT, 'src', 'main', 'ipc-auth.js'))(() => win);
 require(path.join(ROOT, 'src', 'main', 'ipc.js'))(() => win);
+require(path.join(ROOT, 'src', 'main', 'updater.js')).init(() => win);
 
 async function shot(name, settle = 1200) {
   await sleep(settle);

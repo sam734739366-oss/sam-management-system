@@ -75,6 +75,7 @@
     warehouseMode: initialOptions.warehouseMode,
     from: SamUI.today(),
     to: SamUI.today(),
+    fiscalYear: null,
     /* V9 — the new filters. Each holds SEVERAL choices; empty means «الكل» */
     kind: [],
     partyId: [],
@@ -427,6 +428,7 @@
     { key: 'd7', label: 'آخر ٧ أيام' },
     { key: 'd30', label: 'آخر ٣٠ يوم' },
     { key: 'month', label: 'هذا الشهر' },
+    { key: 'fiscal', label: 'السنة المالية' },
     { key: 'all', label: 'كل الفترات' }
   ];
   let dCombos = null;
@@ -435,6 +437,10 @@
     return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
   }
   function applyDailyPeriod(key) {
+    if (key === 'fiscal' && !state.fiscalYear) {
+      toast('أنشئ أو فعّل سنة مالية أولاً من شاشة السنوات المالية', 'warn');
+      key = 'all';
+    }
     state.period = key;
     const t = SamUI.today();
     const d = new Date();
@@ -442,6 +448,7 @@
     else if (key === 'd7') { d.setDate(d.getDate() - 6); state.from = isoDate(d); state.to = t; }
     else if (key === 'd30') { d.setDate(d.getDate() - 29); state.from = isoDate(d); state.to = t; }
     else if (key === 'month') { state.from = `${t.slice(0, 7)}-01`; state.to = t; }
+    else if (key === 'fiscal') { state.from = state.fiscalYear.startDate; state.to = state.fiscalYear.endDate; }
     else { state.from = ''; state.to = ''; }
     const f = document.getElementById('dFrom'); const o = document.getElementById('dTo');
     if (f) f.value = state.from;
@@ -452,7 +459,7 @@
     const host = document.getElementById('dPeriods');
     if (!host) return;
     host.innerHTML = '';
-    D_PERIODS.forEach((p) => {
+    D_PERIODS.filter((period) => period.key !== 'fiscal' || state.fiscalYear).forEach((p) => {
       const b = el('button', `dr-chip ${state.period === p.key ? 'on' : ''}`, esc(p.label));
       b.type = 'button';
       b.addEventListener('click', () => { applyDailyPeriod(p.key); run(); });
@@ -1227,6 +1234,12 @@
 
   /* ---------------- wiring ---------------- */
   async function load() {
+    try {
+      state.fiscalYear = await SamDB.call('fiscalViewYear');
+    } catch (error) {
+      state.fiscalYear = null;
+      toast(`تعذّر تحميل نطاق السنة المالية: ${error.message}`, 'warn');
+    }
     initUi();
     if (!state.from) state.from = SamUI.today();
     if (!state.to) state.to = SamUI.today();

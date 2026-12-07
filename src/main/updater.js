@@ -632,6 +632,7 @@ function init(getWindowFn) {
 
   /* honest preview of the progress UI while developing */
   ipcMain.handle('update:simulate', async () => {
+    if (app.isPackaged) return { ok: false, error: 'معاينة التحديث متاحة في وضع التطوير فقط' };
     const total = 78 * 1024 * 1024;
     set({ status: 'available', phase: '', version: '0.2.0', percent: 0, message: 'معاينة — يتوفر إصدار جديد 0.2.0' });
     await new Promise((r) => setTimeout(r, 500));

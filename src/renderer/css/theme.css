@@ -8,72 +8,71 @@
    ===================================================================== */
 
 :root {
-  /* primary blue */
-  --brand: #2563eb;
-  --brand-700: #1d4ed8;
-  --brand-600: #2f6fed;
-  --brand-500: #3b82f6;
-  --brand-300: #93c5fd;
-  --brand-200: #bfdbfe;
-  --brand-100: #dbeafe;
-  --brand-050: #eff6ff;
+  /* V10 — «زمردي وذهبي»: a deep emerald brand with a warm gold accent.
+     The light working surfaces stay light so the paper and the tables keep
+     their contrast; the jewel tones live in the chrome, the heads and the
+     accents. */
+  --brand: #0f766e;
+  --brand-700: #115e59;
+  --brand-600: #0d9488;
+  --brand-500: #14b8a6;
+  --brand-300: #5eead4;
+  --brand-200: #99f6e4;
+  --brand-100: #ccfbf1;
+  --brand-050: #f0fdfa;
 
-  /* soft teal accent */
-  --accent: #0d9488;
-  --accent-600: #0f766e;
-  --accent-300: #5eead4;
-  --accent-100: #ccfbf1;
-  --accent-050: #f0fdfa;
+  /* warm gold accent */
+  --accent: #b45309;
+  --accent-600: #92400e;
+  --accent-300: #fcd34d;
+  --accent-100: #fef3c7;
+  --accent-050: #fffbeb;
 
-  /* neutrals */
-  --ink: #172033;
-  --ink-soft: #3c4a60;
-  --muted-fg: #526176;
-  --label-fg: #2b3849;
-  --bg: #eef3f9;
-  --paper: #f4f7fb;
+  /* neutrals with a warm paper cast */
+  --ink: #132a2e;
+  --ink-soft: #33525a;
+  --muted-fg: #5a7078;
+  --label-fg: #2b444a;
+  --bg: #f2f6f4;
+  --paper: #f7faf8;
   --surface: #ffffff;
-  --surface-2: #f8fafc;
-  --surface-3: #eaf0f7;
-  --line: #d6dfeb;
-  --line-strong: #aebdd0;
-  --control-border: #7d8da3;
-  --focus: #1d4ed8;
-  --info: #0369a1;
+  --surface-2: #f6faf8;
+  --surface-3: #e9f2ee;
+  --line: #d3e2dc;
+  --line-strong: #a9c4ba;
+  --control-border: #78978d;
+  --focus: #0d9488;
+  --info: #0e7490;
 
-  /* V5 — the app canvas: a cool, layered wash instead of a flat grey.
-     Four tinted pools over a soft vertical wash: the corner colours are
-     different on purpose, so every screen gets its own quiet depth
-     without a single loud patch of colour. */
+  /* the app canvas: deep emerald and gold pools over warm paper */
   --bg-grad:
-    radial-gradient(1150px 600px at 6% -12%, #d8e7ff 0%, rgba(216,231,255,0) 60%),
-    radial-gradient(860px 500px at 97% -6%, #d2f3ec 0%, rgba(210,243,236,0) 58%),
-    radial-gradient(900px 620px at 78% 112%, #e7e2fc 0%, rgba(231,226,252,0) 62%),
-    radial-gradient(700px 460px at 12% 104%, #ffeede 0%, rgba(255,238,222,0) 60%),
-    linear-gradient(180deg, #f4f8fd 0%, #e2e9f6 100%);
-  --side-grad: linear-gradient(180deg, #ffffff 0%, #f3f8fe 52%, #e9f1fb 100%);
-  --desk-grad: linear-gradient(180deg, #e6ecf6 0%, #d8e1ef 100%);
-  /* the paper-like surface of a card: a hair of light on the top edge */
-  --card-grad: linear-gradient(180deg, #ffffff 0%, #f6fafd 100%);
+    radial-gradient(1200px 620px at 4% -14%, #c9f3e9 0%, rgba(201,243,233,0) 62%),
+    radial-gradient(880px 520px at 98% -8%, #ffe7b8 0%, rgba(255,231,184,0) 58%),
+    radial-gradient(940px 660px at 80% 114%, #d8ecff 0%, rgba(216,236,255,0) 64%),
+    radial-gradient(720px 480px at 8% 106%, #ffe9d1 0%, rgba(255,233,209,0) 60%),
+    linear-gradient(180deg, #f7fbf9 0%, #e7f0ec 100%);
+  --side-grad: linear-gradient(180deg, #ffffff 0%, #f1faf7 48%, #e4f2ed 100%);
+  --desk-grad: linear-gradient(180deg, #e9f1ed 0%, #d9e7e1 100%);
+  --card-grad: linear-gradient(180deg, #ffffff 0%, #f8fcfa 100%);
 
   /* V5 — the tone palette. One source of truth for the whole program:
      the 3D plates, the document chips and the tinted surfaces all read
      these, so a colour can never drift between two places. */
   --c-plain: #475569;
-  --c-buy: #2563eb;
+  --c-buy: #0f766e;
   --c-sell: #b45309;
   --c-sreturn: #7c3aed;
   --c-pretn: #be123c;
-  --c-move: #4f46e5;
-  --c-produce: #0d9488;
+  --c-move: #4338ca;
+  --c-produce: #047857;
   --c-gin: #0e7490;
   --c-gout: #0369a1;
   --c-issue: #c2410c;
   --c-adjust: #b91c1c;
-  --c-ok: #166534;
+  --c-ok: #15803d;
   --c-ok-dark: #14532d;
-  --c-warn: #92400e;
-  --c-info: #0369a1;
+  --c-warn: #a16207;
+  --c-info: #0e7490;
 
   /* A compact, readable type ladder shared by controls, forms and tables. */
   --fs-2xs: 12px;

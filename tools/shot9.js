@@ -171,6 +171,9 @@ app.whenReady().then(async () => {
   await shot('09-transactions');
   await js(`document.getElementById('btnNewDoc').click()`);
   await sleep(900);
+  await shot('10-doc-type-picker');
+  await js(`SamDocs.openEditor(null, 'sale'); 1`);
+  await sleep(1000);
   await js(`(() => {
     const ed = [...document.querySelectorAll('.modal.editor')].pop();
     const inp = [...ed.querySelectorAll('.lines-tbl .combo-input')][0];
@@ -178,7 +181,7 @@ app.whenReady().then(async () => {
     return 1;
   })()`);
   await sleep(400);
-  await shot('10-doc-editor-open-combo');
+  await shot('10b-doc-editor-open-combo');
   await js(`(() => {
     const pop = [...document.querySelectorAll('.combo-pop')].filter(x => x.style.display !== 'none').pop();
     pop.querySelector('.combo-opt').click();
@@ -200,8 +203,6 @@ app.whenReady().then(async () => {
 
   await go('production');
   await shot('15-production-issues');
-  await js(`document.querySelector('#prodTabs .tab[data-tab=receipts]').click()`);
-  await sleep(700);
   await js(`document.getElementById('btnNewReceipt').click()`);
   await sleep(900);
   await shot('16-production-receipt-form');
@@ -212,9 +213,6 @@ app.whenReady().then(async () => {
   await js(`document.querySelector('#prodTabs .tab[data-tab=scrap]').click()`);
   await sleep(600);
   await shot('18-production-scrap');
-  await js(`document.querySelector('#prodTabs .tab[data-tab=archive]').click()`);
-  await sleep(600);
-  await shot('19-production-archive');
   await js(`SamProd.printReceipt(${dbMod.listReceipts(1)[0].id}); 1`);
   await shot('20-print-receipt');
   await js(`[...document.querySelectorAll('.pv')].pop().querySelectorAll('.pv-bar .btn-ghost')[1].click(); 1`);

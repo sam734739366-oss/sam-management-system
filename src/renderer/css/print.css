@@ -130,6 +130,11 @@
   border-bottom: .75pt solid var(--tbl-row-line) !important;
   border-inline-end: .5pt solid var(--tbl-col-line) !important;
 }
+.sheet table.tbl tbody td.num,
+.sheet table.tbl thead th.num {
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+}
 /* EVERY WRITING INSIDE THE BOXES IS IN THE MIDDLE, on the paper too.
    The `!important` is needed: the tables of the paper carry their
    alignment as an INLINE style, and an inline style beats every class.

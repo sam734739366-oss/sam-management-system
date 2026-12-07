@@ -8,6 +8,9 @@ const { el, icon, esc, toast, bindRow, modal, confirmHardDelete } = SamUI;
 
 /** what this round changed — shown on the dashboard so the update is self-documenting */
 const CHANGES = [
+  { t: 'ترقيم المستندات يتبع السنة المالية، والتعديل على مستند سابق يعيد احتساب الرصيد الافتتاحي للسنة التالية', view: 'fiscal' },
+  { t: 'إدارة الفترات المالية وترحيل السنة مع احتساب الأرصدة الافتتاحية من سجل الحركة دون تكرار المخزون', view: 'fiscal' },
+  { t: 'أرشيف قوالب طباعة قابل للتخصيص — تُحفظ النماذج منفصلة عن المستندات وحركات المخزون', view: 'templates' },
   { t: '«استلام خام عميل» صار مستنداً عادياً: يُفتح في محرّر المستندات نفسه (رقم، عميل، مخزن، أسطر بالكي�� والكرتون) ويُعدَّل ويحذف ويُطبع مثل أي مستند — وتصريح الدخول يُطبع منه', view: 'transactions' },
   { t: 'دفعات العميل صارت مستندات في شاشة العمليات، وبجوارها زر «طباعة تصريح الدخول»', view: 'transactions' },
   { t: 'ورقة الطباعة والمعاينة في التقرير اليومي صارت مثل الشاشة: الأكياس والكراتين لكل مخزن على حدة، وخيارا «إجمالي كل المخازن» و«الصنف مع إجمالي المتبقي لكل المخازن فقط»', view: 'daily' },
@@ -62,6 +65,8 @@ const VIEW_TITLE = {
   production: 'الإنتاج',
   daily: 'التقرير اليومي',
   reports: 'تقارير المستندات',
+  templates: 'قوالب الطباعة',
+  fiscal: 'السنوات المالية',
   settings: 'الإعدادات'
 };
 /**
@@ -69,7 +74,7 @@ const VIEW_TITLE = {
  * the daily report is part of «التقارير» — whoever may see the reports
  * may see the daily report, with no new checkbox in the user screen.
  */
-const PERM_SCREEN = { daily: 'reports' };
+const PERM_SCREEN = { daily: 'reports', templates: 'reports', fiscal: 'settings' };
 const permScreen = (view) => PERM_SCREEN[view] || view;
 const LOADERS = {
   items: () => window.SamItems && window.SamItems.load(),
@@ -82,6 +87,8 @@ const LOADERS = {
     if (window.SamSmartReports && window.SamSmartReports.state.active) return window.SamSmartReports.load();
     return window.SamDocReports && window.SamDocReports.load();
   },
+  templates: () => window.SamTemplates && window.SamTemplates.load(),
+  fiscal: () => window.SamFiscal && window.SamFiscal.load(),
   settings: () => SamSettings.showTab('general'),
   dashboard: () => loadDashboard()
 };
@@ -124,6 +131,99 @@ document.getElementById('nav').addEventListener('click', (e) => {
   go(btn.dataset.view);
 });
 
+/* ---------------- V10 — sound + the working year ---------------- */
+const SAM_SFX = {
+  tick: new Audio('assets/sfx/tick.wav'),
+  ok: new Audio('assets/sfx/success.wav')
+};
+Object.values(SAM_SFX).forEach((a) => { a.preload = 'auto'; a.volume = 0.22; });
+const soundOn = () => window.localStorage.getItem('sam.ui.sounds') !== '0';
+document.addEventListener('click', (e) => {
+  if (!soundOn()) return;
+  const hit = e.target.closest('.btn, .tab, .nav-item, .dr-kind, .dr-chip, .dr-seg button, .kl-tile');
+  if (!hit) return;
+  try { const a = SAM_SFX.tick.cloneNode(); a.volume = 0.18; a.play().catch(() => {}); } catch (err) { /* audio is optional */ }
+}, true);
+window.SamSound = {
+  ok() {
+    if (!soundOn()) return;
+    try { SAM_SFX.ok.currentTime = 0; SAM_SFX.ok.play().catch(() => {}); } catch (e) { /* ignore */ }
+  },
+  get on() { return soundOn(); },
+  toggle() {
+    const next = !soundOn();
+    window.localStorage.setItem('sam.ui.sounds', next ? '1' : '0');
+    return next;
+  }
+};
+
+async function refreshFiscalYearSelector() {
+  const sel = document.getElementById('tbFiscalYear');
+  if (!sel) return;
+  try {
+    const years = await SamDB.call('fiscalYearsList');
+    const current = await SamDB.call('fiscalViewYear');
+    sel.innerHTML = '';
+    years.forEach((y) => {
+      const opt = document.createElement('option');
+      opt.value = String(y.id);
+      opt.textContent = y.name;
+      if (current && Number(current.id) === Number(y.id)) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    sel.onchange = async () => {
+      try {
+        await SamDB.call('setFiscalViewYear', Number(sel.value));
+        SamUI.bus.emit();
+        toast(`أصبحت السنة المعروضة: ${(years.find((y) => Number(y.id) === Number(sel.value)) || {}).name || ''}`, 'ok');
+        if (window.SamFiscal) window.SamFiscal.load();
+      } catch (e) { toast(e.message, 'bad'); }
+    };
+  } catch (e) { /* the screen still works without a year */ }
+}
+window.SamRefreshYear = refreshFiscalYearSelector;
+
+/* ---------------- V10 — long words fit their boxes ---------------- */
+function fitField(el) {
+  if (!el || el.nodeType !== 1) return;
+  if (el.tagName === 'TEXTAREA') {
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(240, Math.max(el.scrollHeight + 2, 34))}px`;
+    return;
+  }
+  if (el.tagName !== 'INPUT') return;
+  if (['date', 'number', 'checkbox', 'radio', 'file'].includes((el.type || '').toLowerCase())) return;
+  el.style.fontSize = '';
+  const base = parseFloat(window.getComputedStyle(el).fontSize) || 14;
+  let size = base;
+  let guard = 0;
+  while (el.scrollWidth > el.clientWidth + 1 && size > 10 && guard < 30) {
+    size -= 0.5;
+    el.style.fontSize = `${size}px`;
+    guard += 1;
+  }
+  if (el.value) el.title = el.value;
+}
+function fitAllFields(root) {
+  (root || document).querySelectorAll('input, textarea').forEach(fitField);
+}
+document.addEventListener('input', (e) => fitField(e.target), true);
+document.addEventListener('change', (e) => fitField(e.target), true);
+document.addEventListener('focusin', (e) => fitField(e.target), true);
+if (window.MutationObserver) {
+  const fieldObserver = new MutationObserver((records) => {
+    records.forEach((r) => {
+      r.addedNodes.forEach((n) => {
+        if (n.nodeType !== 1) return;
+        if (n.matches && n.matches('input, textarea')) setTimeout(() => fitField(n), 30);
+        if (n.querySelectorAll) n.querySelectorAll('input, textarea').forEach((x) => setTimeout(() => fitField(x), 30));
+      });
+    });
+  });
+  fieldObserver.observe(document.body, { childList: true, subtree: true });
+}
+window.SamFitFields = fitAllFields;
+
 /* global shortcuts: Ctrl+N follows the visible screen, F5 refreshes it,
    Ctrl+P prints the visible screen (every screen in the program is
    printable — the documents have their own print, the screens use the
@@ -155,7 +255,6 @@ const PERM_BUTTONS = [
   ['#rawGoReport', 'reports', 'view'],
   ['#btnNewIssue', 'production', 'add'],
   ['#btnNewTolling', 'production', 'add'],
-  ['#btnNewArchive', 'production', 'add'],
   ['#btnNewReceipt', 'production', 'add'],
   ['#btnSaveRouting', 'production', 'edit'],
   ['#btnGoItems', 'items', 'add'],
@@ -444,6 +543,15 @@ document.getElementById('btnToggleSound').addEventListener('click', (e) => {
 });
 document.getElementById('btnToggleSound').textContent =
   SamIntro.isMuted() ? 'تشغيل صوت المقدمة' : 'كتم صوت المقدمة';
+const uiSoundBtn = document.getElementById('btnToggleUiSound');
+if (uiSoundBtn) {
+  uiSoundBtn.textContent = window.SamSound.on ? 'كتم أصوات النقر' : 'تشغيل أصوات النقر';
+  uiSoundBtn.addEventListener('click', () => {
+    const on = window.SamSound.toggle();
+    uiSoundBtn.textContent = on ? 'كتم أصوات النقر' : 'تشغيل أصوات النقر';
+    toast(on ? 'أصوات النقر مفعّلة' : 'أصوات النقر مكتومة', 'ok');
+  });
+}
 
 /* ---------------- clock ---------------- */
 function tickClock() {
@@ -471,6 +579,8 @@ function tickClock() {
   applyPermissions();
   /* the company of the customer — its name and its logo on the papers */
   try { if (window.SamCompany) await SamCompany.load(); } catch (e) { /* no settings yet */ }
+  await refreshFiscalYearSelector();
+  SamUI.bus.on(() => refreshFiscalYearSelector());
   fillSysInfo();
   tickClock();
   setInterval(tickClock, 1000);

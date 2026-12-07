@@ -41,6 +41,7 @@
     { key: 'd7', label: 'آخر ٧ أيام' },
     { key: 'd30', label: 'آخر ٣٠ يوم' },
     { key: 'month', label: 'هذا الشهر' },
+    { key: 'fiscal', label: 'السنة المالية' },
     { key: 'all', label: 'كل الفترات' }
   ];
 
@@ -57,6 +58,7 @@
     includeZero: false,
     from: SamUI.today(),
     to: SamUI.today(),
+    fiscalYear: null,
     /* V9 — every filter holds SEVERAL choices; an empty array means «الكل».
        The report opens on «كل الفترات»: opening on «اليوم» showed an EMPTY
        table whenever the last invoice was yesterday, and the customer read
@@ -70,7 +72,7 @@
     batchIds: [],
     back: [],
     paper: 'a4',
-    orient: 'portrait',
+    orient: 'auto',
     cols: {},          // per «kind|mode» → { columnKey: bool }
     modes: {},         // per kind → 'detail' | 'summary'
     res: null,
@@ -93,7 +95,7 @@
         if (raw.warehouseMode === 'detail' || raw.warehouseMode === 'aggregate') state.warehouseMode = raw.warehouseMode;
         if (typeof raw.includeZero === 'boolean') state.includeZero = raw.includeZero;
         if (raw.paper) state.paper = raw.paper;
-        if (raw.orient) state.orient = raw.orient;
+        if (['auto', 'portrait', 'landscape'].includes(raw.orient)) state.orient = raw.orient;
         if (Array.isArray(raw.buckets)) state.buckets = raw.buckets;
         if (raw.cols && typeof raw.cols === 'object') state.cols = raw.cols;
         if (raw.modes && typeof raw.modes === 'object') state.modes = raw.modes;
@@ -318,6 +320,10 @@
   }
 
   function applyPeriod(key) {
+    if (key === 'fiscal' && !state.fiscalYear) {
+      toast('أنشئ أو فعّل سنة مالية أولاً من شاشة السنوات المالية', 'warn');
+      key = 'all';
+    }
     state.period = key;
     const t = SamUI.today();
     const d = new Date();
@@ -326,6 +332,7 @@
     else if (key === 'd7') { d.setDate(d.getDate() - 6); state.from = iso(d); state.to = t; }
     else if (key === 'd30') { d.setDate(d.getDate() - 29); state.from = iso(d); state.to = t; }
     else if (key === 'month') { state.from = `${t.slice(0, 7)}-01`; state.to = t; }
+    else if (key === 'fiscal') { state.from = state.fiscalYear.startDate; state.to = state.fiscalYear.endDate; }
     else { state.from = ''; state.to = ''; }
     if (refs) { refs.from.value = state.from; refs.to.value = state.to; }
     paintPeriods();
@@ -334,7 +341,7 @@
   function paintPeriods() {
     if (!refs) return;
     refs.periods.innerHTML = '';
-    PERIODS.forEach((p) => {
+    PERIODS.filter((period) => period.key !== 'fiscal' || state.fiscalYear).forEach((p) => {
       const b = el('button', `dr-chip ${state.period === p.key ? 'on' : ''}`, esc(p.label));
       b.type = 'button';
       b.addEventListener('click', () => { applyPeriod(p.key); run(); });
@@ -485,7 +492,7 @@
     category: 22, unit: 12, documents: 16, lines: 14,
     itemName: 34, baseUnit: 12, bucketAr: 12, itemCount: 14, moves: 14, pieces: 16,
     inQty: 15, outQty: 15, delta: 15, net: 15, opening: 16, balance: 18, signedValue: 20, value: 20,
-    cartons: 14, bags: 14, invoiceValue: 22, note: 26,
+    cartons: 14, bags: 14, invoiceValue: 22, note: 26, unitBreakdown: 34,
     batchNo: 18, unitLabel: 25, received: 18, issued: 18, producedGood: 18,
     delivered: 20, inWarehouse: 21, inProduction: 21, rawInWarehouse: 17,
     finishedInWarehouse: 17, producedDefect: 17, returned: 17
@@ -499,6 +506,13 @@
   };
   const narrowRaw = () => isCustomerRaw() && state.paper === 'a5' && state.orient !== 'landscape';
   const paperColMM = (c) => (narrowRaw() && RAW_A5_MM[c.key]) || COL_MM[c.key] || 24;
+  const reportLandscape = (cols = activeColumns()) => {
+    if (state.orient === 'landscape') return true;
+    if (state.orient !== 'auto') return false;
+    const requestedWidth = cols.reduce((sum, c) => sum + paperColMM(c), 0);
+    const portraitWidth = state.paper === 'a5' ? 148 : 210;
+    return requestedWidth > portraitWidth - 10;
+  };
 
   /* ---------------- one cell, one truth ---------------- */
   /* =====================================================================
@@ -593,13 +607,27 @@
       }
     });
     const lines = [...totals.values()].map((group) => {
-      const values = QUANTITY_FIELDS.filter(([key]) => group.values[key] != null && group.values[key] !== 0)
-        .map(([key, label]) => `${label} ${SamUnits.describeQuantity(group.item, group.values[key])}`);
-      return values.length ? `${group.name}: ${values.join(' · ')}` : '';
-    }).filter(Boolean);
+      const cells = QUANTITY_FIELDS.filter(([key]) => group.values[key] != null && group.values[key] !== 0)
+        .map(([key, label]) => ({ label, value: `${SamUnits.describeQuantity(group.item, group.values[key])}` }));
+      return { name: group.name, cells };
+    }).filter((line) => line.cells.length);
     if (!lines.length) return '';
-    return `<div class="dr-unit-details"><b>تفصيل الوحدات حسب الصنف</b>`
-      + lines.map((line) => `<span>${esc(line)}</span>`).join('') + '</div>';
+    /* A real table, never a wall of writing: the same details, one row per
+       item, one column per quantity kind that actually appears. */
+    const labels = [];
+    lines.forEach((line) => line.cells.forEach((cell) => {
+      if (!labels.includes(cell.label)) labels.push(cell.label);
+    }));
+    const rows = lines.map((line) => `<tr><td class="dr-unit-name">${esc(line.name)}</td>`
+      + labels.map((label) => {
+        const cell = line.cells.find((x) => x.label === label);
+        return `<td class="num">${cell ? esc(cell.value) : '—'}</td>`;
+      }).join('') + '</tr>').join('');
+    return `<div class="dr-unit-panel"><div class="dr-unit-head"><b>تفصيل الوحدات حسب الصنف</b>`
+      + `<span>${SamDB.fmt(lines.length)} صنف</span></div>`
+      + '<div class="dr-unit-scroll"><table class="tbl dr-unit-table">'
+      + `<thead><tr><th>الصنف</th>${labels.map((l) => `<th class="num">${esc(l)}</th>`).join('')}</tr></thead>`
+      + `<tbody>${rows}</tbody></table></div></div>`;
   }
 
   function cellHtml(row, c, print) {
@@ -835,6 +863,17 @@
     refs.count.textContent = `${SamDB.fmt(res.rows.length)} ${countUnit}`;
     refs.totals.innerHTML = totalsHtml();
 
+    /* V10 — the screen grid must never squeeze a word into a column of
+       letters. Every column keeps the width it asked for, the table grows
+       wider than the card when it has to, and the card scrolls sideways. */
+    const widths = cols.map((c) => paperColMM(c));
+    const totalMM = widths.reduce((sum, w) => sum + w, 0) || 1;
+    const minPx = Math.max(760, Math.round(totalMM * 4.35));
+    const colgroup = `<colgroup>${widths.map((w) => `<col style="width:${(w / totalMM * 100).toFixed(2)}%">`).join('')}</colgroup>`;
+    refs.tbl.style.tableLayout = 'fixed';
+    refs.tbl.style.width = '100%';
+    refs.tbl.style.minWidth = `${minPx}px`;
+    refs.tbl.classList.add('dr-grid');
     const head = `<thead><tr>${cols.map((c) => `<th class="${c.pic ? 'pic' : ''} ${c.num || c.money || c.fraction ? 'num' : ''}">${esc(c.label)}</th>`).join('')}</tr></thead>`;
     const body = res.rows.map((r) => `<tr class="dr-row ${r.docFirst ? 'doc-first' : ''}" data-doc="${r.docId || ''}">`
       + cols.map((c) => {
@@ -842,7 +881,7 @@
         const attr = d ? ` data-drill="${d.type}" data-id="${esc(String(d.id))}" data-kind="${esc(d.kind)}" style="cursor:pointer"` : '';
         return `<td class="${c.num || c.money || c.fraction ? 'num' : ''}"${attr}>${cellHtml(r, c, false)}</td>`;
       }).join('') + '</tr>').join('');
-    refs.tbl.innerHTML = head + `<tbody>${body}</tbody>`;
+    refs.tbl.innerHTML = colgroup + head + `<tbody>${body}</tbody>`;
     toggleEmpty(refs.empty, refs.tbl, res.rows.length === 0);
     if (!res.rows.length) {
       if (isTotalStock()) emptyState(refs.empty, { icon: 'i-search', title: 'لا توجد أصناف بهذه الخيارات', hint: 'الأصناف صفرية الرصيد مخفية افتراضياً؛ فعّل «إظهار الأصناف صفرية الرصيد» أو اختر «الكل» في الصنف والفئة.' });
@@ -984,7 +1023,7 @@
           ${customerRawTotalsTable(t)}
           ${quantityTotalsDetails(res)}`,
         dense: false,
-        landscape: state.orient === 'landscape',
+        landscape: reportLandscape(cols),
         paper: state.paper,
         footer: `SAM Management System — تقرير ${res.title}${optionFooter()}`,
         kind: 'report'
@@ -1008,7 +1047,7 @@
           ${advancedTotalsTable(t)}
           ${quantityTotalsDetails(res)}`,
         dense: false,
-        landscape: state.orient === 'landscape',
+        landscape: reportLandscape(cols),
         paper: state.paper,
         footer: `SAM Management System — تقرير ${res.title}${optionFooter()}`,
         kind: 'report'
@@ -1059,7 +1098,7 @@
         </div>
         ${quantityTotalsDetails(res)}`,
       dense: false,
-      landscape: state.orient === 'landscape',
+      landscape: reportLandscape(cols),
       paper: state.paper,
       footer: `SAM Management System — تقرير ${res.title}${optionFooter()}`,
       /* a report is not a document — the signature band stays OPTIONAL and
@@ -1077,7 +1116,7 @@
     if (!state.res) return toast('شغّل التقرير أولاً', 'bad');
     const node = SamUI.sheet(sheetOpts());
     const r = await SamUI.exportPdf(node, {
-      landscape: state.orient === 'landscape',
+      landscape: reportLandscape(),
       paper: state.paper,
       fileName: `SAM-${state.kind}-${artifactScope()}.pdf`
     });
@@ -1336,6 +1375,12 @@
     };
     if (!refs.kinds) return;
     await loadRef();
+    try {
+      state.fiscalYear = await SamDB.call('fiscalViewYear');
+    } catch (error) {
+      state.fiscalYear = null;
+      toast(`تعذّر تحميل نطاق السنة المالية: ${error.message}`, 'warn');
+    }
     initCombos();
     wire();
     applyPeriod(state.period === 'custom' ? 'today' : state.period);

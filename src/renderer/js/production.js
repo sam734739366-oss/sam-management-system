@@ -24,14 +24,12 @@
     confirmHardDelete, confirmWarning, emptyState, toggleEmpty, tableHtml, printPreview
   } = SamUI;
 
-  const state = { items: [], warehouses: [], parties: [], issues: [], receipts: [], tolling: [], scrap: [], archive: [], routing: {}, prodDocs: [], prodIssueDocs: [], gap: null, tab: 'issues' };
+  const state = { items: [], warehouses: [], parties: [], issues: [], receipts: [], tolling: [], scrap: [], routing: {}, prodDocs: [], prodIssueDocs: [], gap: null, tab: 'issues' };
   let rt = null;
 
-  /* An edit carries today's date, never the date the record was first made.
-     The original date stays visible so nothing is lost. */
+  /* Editing keeps the record date unless the user chooses another date. */
   function dateHint(original) {
-    if (!original || original === SamUI.today()) return '';
-    return `تاريخ الإنشاء الأصلي: ${original} — التعديل يُسجَّل بتاريخ اليوم`;
+    return original ? `التاريخ الحالي ${original} — لن يتغير إلا إذا اخترت تاريخاً آخر.` : '';
   }
 
   const itemById = (id) => state.items.find((i) => i.id === Number(id)) || null;
@@ -46,7 +44,7 @@
   /* ---------------- load ---------------- */
   async function load() {
     try {
-      const [items, whs, parties, issues, receipts, routing, tolling, scrap, archive, prodDocs, prodIssueDocs] = await Promise.all([
+      const [items, whs, parties, issues, receipts, routing, tolling, scrap, prodDocs, prodIssueDocs] = await Promise.all([
         SamDB.call('listItems', ''),
         SamDB.call('listWarehouses'),
         SamDB.call('listParties', ''),
@@ -55,17 +53,15 @@
         SamDB.call('prodRouting'),
         SamDB.call('listTolling', 200),
         SamDB.call('listScrap', { limit: 300 }),
-        SamDB.call('listArchive', 300),
         SamDB.call('listProdReceipts', 200),
         SamDB.call('listProdIssues', 200)
       ]);
-      Object.assign(state, { items, warehouses: whs, parties, issues, receipts, routing, tolling, scrap, archive, prodDocs, prodIssueDocs });
+      Object.assign(state, { items, warehouses: whs, parties, issues, receipts, routing, tolling, scrap, prodDocs, prodIssueDocs });
       initRoutingUI();
       /* the old tables are gone — their records became documents */
 
       renderTolling();
       renderScrap();
-      renderArchive();
       renderProdDocs();
       renderProdIssueDocs();
       await loadGap();
@@ -113,7 +109,7 @@
     const grid = el('div', 'form-grid');
 
     const docNo = input({ value: editing ? row.doc_no : '', placeholder: 'يُولَّد تلقائياً' });
-    const docDate = input({ type: 'date', value: SamUI.today() });
+    const docDate = input({ type: 'date', value: editing ? (row.doc_date || SamUI.today()) : SamUI.today() });
     const cartons = numInput({ value: editing ? row.cartons : 0, placeholder: '0' });
     const pieces = numInput({ value: editing ? row.pieces : 0, placeholder: '0' });
     const note = input({ value: editing ? row.note || '' : '', placeholder: 'ملاحظة' });
@@ -274,7 +270,7 @@
     ov.appendChild(box);
 
     const docNo = input({ value: doc ? doc.doc_no : '', placeholder: 'يُولَّد تلقائياً' });
-    const docDate = input({ type: 'date', value: SamUI.today() });
+    const docDate = input({ type: 'date', value: doc ? (doc.doc_date || SamUI.today()) : SamUI.today() });
     const cartonNo = input({ value: doc ? doc.carton_no : '', placeholder: 'مثال: C-2026-10-301' });
     const cartonPieces = numInput({ value: doc ? doc.carton_pieces : 0, placeholder: '0' });
     const note = input({ value: doc ? doc.note || '' : '', placeholder: 'ملاحظات' });
@@ -723,7 +719,7 @@
       readonly: true,
       placeholder: 'يُولَّد تلقائياً'
     });
-    const docDate = input({ type: 'date', value: SamUI.today() });
+    const docDate = input({ type: 'date', value: doc ? (doc.doc_date || SamUI.today()) : SamUI.today() });
     const piecesIn = numInput({ value: doc ? doc.pieces_in : 0, placeholder: '0' });
     const bagsIn = numInput({ value: doc ? doc.bags_in : 0, placeholder: '0' });
     const note = input({ value: doc ? doc.note || '' : '', placeholder: 'ملاحظات' });
@@ -1041,194 +1037,6 @@
     toggleEmpty('scrapEmpty', state.scrap.length > 0);
   }
 
-  /* ---------------- archive (no stock effect) ---------------- */
-  function openArchiveForm(row) {
-    const editing = !!row;
-    const body = el('div');
-    const grid = el('div', 'form-grid');
-
-    const docNo = input({ value: editing ? row.doc_no : '', placeholder: 'يُولَّد تلقائياً' });
-    const docDate = input({ type: 'date', value: SamUI.today() });
-    const shift = input({ value: editing ? row.shift || '' : '', placeholder: 'مثال: نهارية' });
-    const machine = input({ value: editing ? row.machine || '' : '', placeholder: 'مثال: خط 2' });
-    const cartons = numInput({ value: editing ? row.cartons : 0, placeholder: '0' });
-    const bags = numInput({ value: editing ? row.bags : 0, placeholder: '0' });
-    const good = numInput({ value: editing ? row.good : 0, placeholder: '0' });
-    const defect = numInput({ value: editing ? row.defect : 0, placeholder: '0' });
-    const note = input({ value: editing ? row.note || '' : '', placeholder: 'ملاحظة' });
-
-    const rawHost = el('div');
-    const prodHost = el('div');
-    const rawCombo = combo(rawHost, { placeholder: 'المادة الخام (اختياري)…', emptyText: 'لا يوجد صنف مطابق', items: itemOptions(false) });
-    const prodCombo = combo(prodHost, { placeholder: 'المنتج التام (اختياري)…', emptyText: 'لا يوجد صنف مطابق', items: itemOptions(false) });
-    rawCombo.setValue(editing ? row.raw_item_id : null, false);
-    prodCombo.setValue(editing ? row.product_item_id : null, false);
-
-    grid.append(
-      field('رقم السجل', docNo, '', 'i-hash'),
-      field('التاريخ', docDate, editing ? dateHint(row.doc_date) : '', 'i-calendar'),
-      field('الوردية', shift, '', 'i-day'),
-      field('الماكينة', machine, '', 'i-gear'),
-      field('المادة الخام', rawHost, '', 'i-box'),
-      field('المنتج التام', prodHost, '', 'i-factory'),
-      field('كراتين', cartons, '', 'i-archive-box'),
-      field('أكياس', bags, '', 'i-archive'),
-      field('جيد', good, '', 'i-check'),
-      field('تالف', defect, '', 'i-warn'),
-      (() => { const f = field('ملاحظة', note, '', 'i-clipboard'); f.classList.add('full'); return f; })()
-    );
-    body.appendChild(grid);
-    body.appendChild(el('p', 'foot-note', 'هذا السجل للتوثيق فقط: لا ينشئ أي حركة مخزون ولا يغيّر أي رصيد.'));
-
-    SamSuggest.attach(shift, 'shift');
-    SamSuggest.attach(machine, 'machine');
-
-    form({
-      title: editing ? `تعديل سجل ${row.doc_no}` : 'سجل أرشيف إنتاج',
-      body,
-      wide: true,
-      submitLabel: 'حفظ السجل',
-      async onSubmit() {
-        const payload = {
-          id: editing ? row.id : null,
-          doc_no: docNo.value.trim(),
-          doc_date: docDate.value,
-          shift: shift.value,
-          machine: machine.value,
-          raw_item_id: rawCombo.getValue(),
-          product_item_id: prodCombo.getValue(),
-          cartons: SamDB.n(cartons.value),
-          bags: SamDB.n(bags.value),
-          good: SamDB.n(good.value),
-          defect: SamDB.n(defect.value),
-          note: note.value
-        };
-        if (!payload.doc_date) throw new Error('تاريخ السجل مطلوب');
-        const saved = await SamDB.call('saveArchive', payload);
-        toast(`تم حفظ سجل الأرشيف ${saved.doc_no} (بلا أثر على المخزون)`, 'ok');
-        SamSuggest.invalidate('shift');
-        SamSuggest.invalidate('machine');
-        SamUI.bus.emit();
-        return saved;
-      }
-    }).then(async (v) => { if (v) await load(); });
-  }
-
-  function renderArchive() {
-    const tb = document.querySelector('#archiveTbl tbody');
-    tb.innerHTML = '';
-    state.archive.forEach((a, idx) => {
-      const tr = el('tr');
-      tr.innerHTML = `
-        <td class="num">${idx + 1}</td>
-        <td class="mono">${esc(a.doc_no)}</td>
-        <td>${esc(a.doc_date)}</td>
-        <td>${esc(a.shift || '—')}</td>
-        <td>${esc(a.machine || '—')}</td>
-        <td>${esc(a.rawName || '—')}</td>
-        <td>${esc(a.productName || '—')}</td>
-        <td class="num">${a.cartons ? SamDB.fmt(a.cartons) : '—'}</td>
-        <td class="num">${a.bags ? SamDB.fmt(a.bags) : '—'}</td>
-        <td class="num qty plus">${SamDB.fmt(a.good)}</td>
-        <td class="num qty ${a.defect ? 'minus' : ''}">${SamDB.fmt(a.defect)}</td>
-        <td>${esc(a.note || '—')}</td>`;
-      bindRow(tr, {
-        view: () => viewArchive(a),
-        edit: () => openArchiveForm(a),
-        del: () => removeArchive(a)
-      });
-      tb.appendChild(tr);
-    });
-    emptyState('archiveEmpty', {
-      icon: 'i-archive',
-      title: 'الأرشيف فارغ',
-      hint: 'سجّل أيام الإنتاج التي لا تريد أن تمسّ المخزون — للرجوع إليها وطباعتها لاحقاً.',
-      actionLabel: 'سجل أرشيف',
-      onAction: () => openArchiveForm(null)
-    });
-    toggleEmpty('archiveEmpty', state.archive.length > 0);
-  }
-
-  function viewArchive(a) {
-    modal({
-      title: `سجل أرشيف — ${a.doc_no}`,
-      body: `<dl class="info">
-        <dt>التاريخ</dt><dd>${esc(a.doc_date)}</dd>
-        <dt>الوردية</dt><dd>${esc(a.shift || '—')}</dd>
-        <dt>الماكينة</dt><dd>${esc(a.machine || '—')}</dd>
-        <dt>المادة الخام</dt><dd>${esc(a.rawName || '—')}</dd>
-        <dt>المنتج التام</dt><dd>${esc(a.productName || '—')}</dd>
-        <dt>كراتين</dt><dd>${SamDB.fmt(a.cartons)}</dd>
-        <dt>أكياس</dt><dd>${SamDB.fmt(a.bags)}</dd>
-        <dt>جيد</dt><dd>${SamDB.fmt(a.good)}</dd>
-        <dt>تالف</dt><dd>${SamDB.fmt(a.defect)}</dd>
-        <dt>الإجمالي</dt><dd>${SamDB.fmt(a.pieces)}</dd>
-        <dt>ملاحظة</dt><dd>${esc(a.note || '—')}</dd>
-      </dl>
-      <p class="foot-note">بلا أثر على المخزون — للحفظ والطباعة فقط.</p>`,
-      actions: [
-        { label: 'طباعة', value: 'print', kind: 'btn-primary', icon: 'i-print' },
-        { label: 'تعديل', value: 'edit', kind: 'btn-ghost', icon: 'i-edit' },
-        { label: 'إغلاق', value: 'close', kind: 'btn-ghost' }
-      ]
-    }).then((v) => {
-      if (v === 'edit') openArchiveForm(a);
-      if (v === 'print') printArchive(a);
-    });
-  }
-
-  function printArchive(a) {
-    printPreview({
-      title: 'أرشيف الإنتاج',
-      subtitle: 'سجل بلا أثر على المخزون',
-      docRef: a.doc_no,
-      docRefLabel: 'رقم السجل',
-      head: [
-        { k: 'الوردية', v: a.shift || '—' },
-        { k: 'رقم السجل', v: a.doc_no },
-        { k: 'التاريخ', v: a.doc_date }
-      ],
-      bodyHtml: tableHtml(
-        [
-          { key: 'k', label: 'البيان' },
-          { key: 'v', label: 'القيمة', align: 'end' }
-        ],
-        [
-          { k: 'الماكينة', v: a.machine || '—' },
-          { k: 'المادة الخام', v: a.rawCode ? `${a.rawCode} — ${a.rawName}` : '—' },
-          { k: 'المنتج التام', v: a.productCode ? `${a.productCode} — ${a.productName}` : '—' },
-          { k: 'كراتين', v: SamDB.fmt(a.cartons) },
-          { k: 'أكياس', v: SamDB.fmt(a.bags) },
-          { k: 'جيد', v: SamDB.fmt(a.good) },
-          { k: 'تالف', v: SamDB.fmt(a.defect) },
-          { k: 'الإجمالي', v: SamDB.fmt(a.pieces) },
-          { k: 'ملاحظة', v: a.note || '—' }
-        ]
-      ),
-      footer: 'SAM Management System — أرشيف الإنتاج',
-      kind: 'production_receipt'
-    });
-  }
-
-  async function removeArchive(a) {
-    const yes = await modal({
-      title: 'حذف سجل أرشيف',
-      danger: true,
-      body: `<p>سيُحذف السجل <b>${esc(a.doc_no)}</b> نهائياً. لا توجد حركات مخزون مرتبطة به، فلن يتغيّر أي رصيد.</p>`,
-      actions: [
-        { label: 'حذف', value: 'yes', kind: 'btn-danger', icon: 'i-trash' },
-        { label: 'إلغاء', value: 'cancel', kind: 'btn-ghost' }
-      ]
-    });
-    if (yes !== 'yes') return;
-    try {
-      await SamDB.call('deleteArchive', a.id);
-      toast(`تم حذف السجل ${a.doc_no}`, 'bad');
-      SamUI.bus.emit();
-      await load();
-    } catch (e) { toast(e.message, 'bad'); }
-  }
-
   /* ---------------- سندات استلام الإنتاج — the documents that DID move the stock -------
      The daily production report only writes down what came out of a carton.
      This list is the other half: the document that really put the pieces
@@ -1484,7 +1292,7 @@
 
   /* ---------------- tabs + wiring ---------------- */
   /* the old records are not tabs any more — they live under the new tab */
-  const PANELS = ['tolling', 'scrap', 'archive', 'prodreceipts', 'prodissues', 'gap'];
+  const PANELS = ['tolling', 'scrap', 'prodreceipts', 'prodissues', 'gap'];
   function showTab(tab) {
     state.tab = tab;
     document.querySelectorAll('#prodTabs .tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
@@ -1498,7 +1306,6 @@
   function newFromTab() {
     if (state.tab === 'receipts') return openReceiptForm(null);
     if (state.tab === 'tolling') return openTollingForm(null);
-    if (state.tab === 'archive') return openArchiveForm(null);
     if (state.tab === 'prodreceipts') return SamDocs.openEditor(null, 'prod_receipt');
     if (state.tab === 'prodissues') return SamDocs.openEditor(null, 'prod_issue');
     if (state.tab === 'gap') return loadGap();
@@ -1534,7 +1341,6 @@
     setBtnText(btnNewTolling, 'استلام خام عميل');
     btnNewTolling.addEventListener('click', () => openTollingForm(null));
   }
-  document.getElementById('btnNewArchive').addEventListener('click', () => openArchiveForm(null));
   const btnNewProdReceipt = document.getElementById('btnNewProdReceipt');
   if (btnNewProdReceipt) {
     setBtnText(btnNewProdReceipt, 'استلام المنتج التام');
@@ -1593,7 +1399,7 @@
   });
 
   window.SamProd = {
-    load, showTab, newFromTab, openIssueForm, openReceiptForm, openTollingForm, openArchiveForm,
+    load, showTab, newFromTab, openIssueForm, openReceiptForm, openTollingForm,
     printReceipt, printTolling, renderProdDocs, loadGap, printGap, exportGapExcel
   };
   SamUI.bus.on(load);

@@ -117,6 +117,10 @@
     </div>
 
     <div class="tb-title" id="tbTitle">لوحة التحكم</div>
+    <label class="tb-year" id="tbYearWrap" title="السنة المالية التي تعمل عليها — السنوات السابقة تبقى كاملة للاستعراض">
+      <span>السنة</span>
+      <select id="tbFiscalYear" aria-label="السنة المالية"></select>
+    </label>
 
     <div class="tb-user">
       <span class="clock" id="tbClock">--:--</span>
@@ -154,15 +158,17 @@
         <button class="nav-item" data-view="production"><span class="t3d tone-produce"><svg class="ic"><use href="#i-factory"/></svg></span><span class="btn-txt">الإنتاج</span></button>
         <button class="nav-item" data-view="daily"><span class="t3d tone-gin"><svg class="ic"><use href="#i-day"/></svg></span><span class="btn-txt">التقرير اليومي</span></button>
         <button class="nav-item" data-view="reports"><span class="t3d tone-pretn"><svg class="ic"><use href="#i-chart"/></svg></span><span class="btn-txt">التقارير</span></button>
+        <button class="nav-item" data-view="templates"><span class="t3d tone-info"><svg class="ic"><use href="#i-print"/></svg></span><span class="btn-txt">قوالب الطباعة</span></button>
         <span class="nav-cap">النظام</span>
+        <button class="nav-item" data-view="fiscal"><span class="t3d tone-warn"><svg class="ic"><use href="#i-calendar"/></svg></span><span class="btn-txt">السنوات المالية</span></button>
         <button class="nav-item" data-view="settings"><span class="t3d tone-plain"><svg class="ic"><use href="#i-gear"/></svg></span><span class="btn-txt">الإعدادات</span></button>
       </nav>
 
       <div class="side-foot">
         <div class="phase-card">
           <span class="pc-label">إصدار النظام</span>
-          <span class="pc-num">V9</span>
-          <span class="pc-txt">تقارير جديدة · تبويب واحد لكل نوع · أسهم بين المستندات · ترتيب بالرقم الخارجي</span>
+          <span class="pc-num">V10</span>
+          <span class="pc-txt">سنوات مالية بترحيل حقيقي · تقارير بأعمدة ثابتة · مظهر زمردي وذهبي · أصوات قابلة للإيقاف</span>
         </div>
         <div class="shortcut-hint"><b>Ctrl+S</b> حفظ · <b>Ctrl+N</b> جديد · <b>Esc</b> إغلاق</div>
         <div class="wm-tag">SAM 775158678</div>
@@ -370,7 +376,6 @@
             <button class="btn btn-ghost hidden" id="btnNewIssue"><span class="t3d xs tone-gout"><svg class="ic"><use href="#i-swap"/></svg></span><span class="btn-txt">صرف خام جديد</span></button>
             <button class="btn btn-ghost" id="btnNewTolling"><span class="t3d xs tone-produce"><svg class="ic"><use href="#i-tolling"/></svg></span><span class="btn-txt">استلام خام عميل</span></button>
             <button class="btn btn-ghost" id="btnNewReceipt"><span class="t3d xs tone-produce"><svg class="ic"><use href="#i-factory"/></svg></span><span class="btn-txt">تقرير إنتاج يومي</span></button>
-            <button class="btn btn-ghost" id="btnNewArchive"><span class="t3d xs tone-plain"><svg class="ic"><use href="#i-archive"/></svg></span><span class="btn-txt">سجل أرشيف</span></button>
           </div>
         </div>
 
@@ -413,7 +418,6 @@
           <button class="tab" data-tab="gap"><span class="t3d xs tone-sell"><svg class="ic"><use href="#i-scale"/></svg></span><span class="btn-txt">العجز والتالف</span></button>
           <button class="tab" data-tab="tolling">دفعات العميل</button>
           <button class="tab" data-tab="scrap">سجل الهدر</button>
-          <button class="tab" data-tab="archive">أرشيف الإنتاج</button>
         </div>
 
         <div class="card hidden" id="prodreceiptsPanel">
@@ -545,22 +549,8 @@
           </div>
         </div>
 
-        <div class="card hidden" id="archivePanel">
-          <div class="card-body tight">
-            <div class="tbl-wrap tall">
-              <table class="tbl" id="archiveTbl">
-                <thead><tr>
-                  <th>#</th><th>الرقم</th><th>التاريخ</th><th>الوردية</th><th>الماكينة</th>
-                  <th>المادة الخام</th><th>المنتج</th><th>كراتين</th><th>أكياس</th>
-                  <th>جيد</th><th>تالف</th><th>ملاحظة</th>
-                </tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
-            <div class="empty" id="archiveEmpty"></div>
-          </div>
-        </div>
-        <p class="foot-note">الأرشيف سجل مكتوب بلا أي أثر على المخزون. الحذف النهائي متاح من الزر الأيمن ويعكس كل حركة مخزون ناتجة عن المستند.</p>
+        <div class="card hidden" id="archivePanel" style="display:none"></div>
+        <p class="foot-note">تُسجَّل حركات الإنتاج المخزنية من سندي الاستلام والصرف، والتقارير اليومية للتوثيق فقط. الحذف النهائي متاح من الزر الأيمن ويعكس كل حركة مخزون ناتجة عن المستند.</p>
       </section>
 
       <!-- ---------- document reports (V9 — replaces the old catalogue) ---------- -->
@@ -618,6 +608,7 @@
             <div class="dr-seg" id="drPaper">
               <button type="button" data-paper="a4">A4</button>
               <button type="button" data-paper="a5">A5 — نصف ورقة</button>
+              <button type="button" data-orient="auto">تلقائي للأعمدة</button>
               <button type="button" data-orient="portrait">عمودي</button>
               <button type="button" data-orient="landscape">أفقي</button>
             </div>
@@ -701,9 +692,114 @@
                 <h4>مساحة التقرير</h4>
                 <p>اختر صفحة من التبويبات واضبط المدخلات. لن تظهر نتيجة أو رسالة نجاح قبل تنفيذ التقرير فعلياً.</p>
               </div>
+
             </main>
           </div>
         </section>
+      </section>
+
+      <!-- ---------- financial years ---------- -->
+        <section class="view" id="v-fiscal">
+          <div class="view-head">
+            <div>
+              <h2>إدارة السنوات المالية والترحيل</h2>
+              <p class="sub">الترحيل يفتح سنة جديدة برصيد افتتاحي محسوب من حركة المخزون، ويحفظ كل السنة السابقة كما هي دون حذف أو نسخ حركات</p>
+            </div>
+            <div class="view-actions">
+              <button type="button" class="btn btn-ghost" id="btnFiscalNext">إعداد السنة التالية</button>
+              <button type="button" class="btn btn-gold" id="btnFiscalRollover"><span class="t3d xs tone-plain"><svg class="ic"><use href="#i-calendar"/></svg></span><span class="btn-txt">ترحيل وفتح سنة جديدة</span></button>
+              <button type="button" class="btn btn-primary" id="btnFiscalSave">حفظ وتفعيل السنة</button>
+            </div>
+          </div>
+
+          <div class="fiscal-hero">
+            <div class="fh-main">
+              <span class="fh-cap">السنة المالية الحالية</span>
+              <b id="fiscalCurrentName">—</b>
+              <span class="fh-range" id="fiscalCurrentRange">—</span>
+            </div>
+            <div class="fh-stat"><span>الأصناف المرحّلة</span><b id="fiscalStatItems">0</b></div>
+            <div class="fh-stat"><span>العملاء والجهات</span><b id="fiscalStatParties">0</b></div>
+            <div class="fh-stat"><span>أرصدة افتتاحية</span><b id="fiscalStatRows">0</b></div>
+            <div class="fh-note" id="fiscalRolloverNote">لم يُنفَّذ ترحيل بعد. الترحيل ينشئ سنة جديدة فقط، ولا يمسّ حركات السنة السابقة.</div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head"><h3>إعداد الفترة المالية</h3><span class="badge accent">لا تغيّر الحركات</span></div>
+              <div class="card-body">
+                <div class="filters-grid">
+                  <label class="field"><span>اسم السنة</span><input class="input" id="fiscalName" maxlength="60" placeholder="مثال: 2027" /></label>
+                  <label class="field"><span>من تاريخ</span><input class="input" id="fiscalStart" type="date" /></label>
+                  <label class="field"><span>إلى تاريخ</span><input class="input" id="fiscalEnd" type="date" /></label>
+                </div>
+                <label class="check-row" style="margin-top:12px"><input type="checkbox" id="fiscalActive" checked /><span>تفعيل هذه السنة المالية</span></label>
+                <p class="foot-note">عند تفعيل فترة جديدة تُلغى صفة «نشطة» عن السابقة فقط؛ تبقى مستنداتها وحركاتها كما هي. ويُعاد احتساب رصيد البداية تلقائياً إذا عُدّل مستند تاريخي.</p>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>السجل الافتتاحي للسنة</h3><span class="badge" id="fiscalOpeningYear">—</span><span class="badge" id="fiscalOpeningCount">0</span></div>
+              <div class="card-body tight">
+                <div class="tbl-wrap tall">
+                  <table class="tbl" id="fiscalOpeningTbl">
+                    <thead><tr><th>الصنف</th><th>المخزن</th><th>الملكية</th><th>الحالة</th><th>الرصيد الافتتاحي</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+                <div class="empty" id="fiscalOpeningEmpty">اختر سنة مالية لعرض أرصدتها الافتتاحية.</div>
+              </div>
+            </div>
+          </div>
+          <div class="card" style="margin-top:14px">
+            <div class="card-head"><h3>السنوات المحفوظة</h3><span class="badge" id="fiscalYearCount">0</span></div>
+            <div class="card-body tight">
+              <div class="tbl-wrap">
+                <table class="tbl" id="fiscalYearsTbl">
+                  <thead><tr><th>السنة</th><th>من</th><th>إلى</th><th>الحالة</th><th>الترحيل</th><th>إجراءات</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <div class="empty" id="fiscalYearsEmpty"></div>
+            </div>
+          </div>
+        </section>
+
+      <!-- ---------- print templates ---------- -->
+      <section class="view" id="v-templates">
+        <div class="view-head">
+          <div>
+            <h2>قوالب الطباعة</h2>
+            <p class="sub">نماذج قابلة للتخصيص والطباعة — محفوظة بشكل مستقل ولا تنشئ مستندات أو حركات مخزون</p>
+          </div>
+          <div class="view-actions">
+            <button type="button" class="btn btn-ghost" id="btnTemplateNew">قالب جديد</button>
+            <button type="button" class="btn btn-primary" id="btnTemplatePrint"><span class="t3d xs tone-plain"><svg class="ic"><use href="#i-print"/></svg></span><span class="btn-txt">معاينة وطباعة</span></button>
+            <button type="button" class="btn btn-gold" id="btnTemplateSave"><span class="btn-txt">حفظ القالب</span></button>
+          </div>
+        </div>
+        <div class="grid-2 template-layout">
+          <div class="card">
+            <div class="card-head"><h3>إعداد النموذج</h3><span class="badge accent">بلا أثر على المخزون</span></div>
+            <div class="card-body">
+              <div class="filters-grid">
+                <label class="field"><span>اسم القالب</span><input class="input" id="templateName" maxlength="80" placeholder="مثال: نموذج استلام" /></label>
+                <label class="field"><span>عنوان الورقة</span><input class="input" id="templateTitle" maxlength="120" placeholder="مثال: محضر استلام مواد" /></label>
+                <label class="field"><span>وصف إضافي</span><input class="input" id="templateSubtitle" maxlength="200" placeholder="اختياري" /></label>
+                <label class="field"><span>عدد الأسطر</span><input class="input" id="templateRows" type="number" min="1" max="40" value="8" /></label>
+              </div>
+              <label class="field" style="margin-top:12px"><span>أعمدة الجدول — افصل بينها بفاصلة</span><textarea class="input" id="templateColumns" rows="2" maxlength="700">م, البيان, الوحدة, الكمية, ملاحظات</textarea></label>
+              <label class="check-row" style="margin-top:10px"><input type="checkbox" id="templateLandscape" /><span>طباعة بالاتجاه الأفقي</span></label>
+              <p class="foot-note">تُحفظ هذه القوالب في جدول مستقل. المعاينة والطباعة لا تحفظ قيوداً ولا تعدّل الأصناف أو الأرصدة أو المستندات.</p>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>أرشيف القوالب</h3><span class="badge" id="templateCount">0</span></div>
+            <div class="card-body tight">
+              <div class="template-list" id="templateList"></div>
+              <div class="empty" id="templateEmpty"></div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- ---------- daily report ---------- -->
@@ -815,6 +911,7 @@
                 <div class="row-btns" style="margin-top:14px">
                   <button class="btn btn-ghost" id="btnReplayIntro"><span class="t3d xs tone-ok"><svg class="ic"><use href="#i-play"/></svg></span><span class="btn-txt">إعادة عرض المقدمة</span></button>
                   <button class="btn btn-ghost" id="btnToggleSound">كتم صوت المقدمة</button>
+                  <button class="btn btn-ghost" id="btnToggleUiSound">كتم أصوات النقر</button>
                   <button class="btn btn-ghost" id="btnChangeOwnPw">تغيير كلمة مروري</button>
                   <button class="btn btn-ghost" id="btnOpenGuide"><span class="t3d xs tone-info"><svg class="ic"><use href="#i-help"/></svg></span><span class="btn-txt">دليل الاستخدام</span></button>
                 </div>
@@ -998,6 +1095,8 @@
   <script src="js/reportwindow.js"></script>
   <script src="js/docreports.js"></script>
   <script src="js/smartreports.js"></script>
+  <script src="js/templates.js"></script>
+  <script src="js/fiscal.js"></script>
   <script src="js/daily.js"></script>
   <script src="js/settings.js"></script>
   <script src="js/guide.js"></script>

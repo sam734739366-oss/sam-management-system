@@ -920,6 +920,7 @@
       const [st, feed, info] = await Promise.all([sam.update.state(), sam.update.feed(), sam.app.info()]);
       const s = st && st.ok ? st.data : st;
       renderUpdate(s);
+      document.getElementById('btnSimulateUpdate').classList.toggle('hidden', !!info.packaged);
       document.getElementById('updInfo').innerHTML = rows([
         ['الإصدار الحالي', `v${info.version}`],
         ['الإصدار المنشور على GitHub', (s && s.latest) ? `v${s.latest}` : '—'],
@@ -958,6 +959,7 @@
   }
   async function simulateUpdate() {
     const r = await sam.update.simulate();
+    if (r && r.ok === false) return toast(r.error || 'تعذّرت معاينة التحديث', 'bad');
     renderUpdate((r && r.ok) ? r.data : (r || {}));
   }
 

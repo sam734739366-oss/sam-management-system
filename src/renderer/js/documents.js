@@ -430,10 +430,7 @@
       value: doc ? (doc.external_no || '') : '',
       placeholder: 'رقم الفاتورة من النظام الآخر'
     });
-    /* The edit carries TODAY's date, never the date the voucher was first
-       made — the customer asked for exactly that. The original date stays
-       visible under the box so nothing is lost. */
-    const docDate = input({ class: 'input', type: 'date', value: SamUI.today() });
+    const docDate = input({ class: 'input', type: 'date', value: doc ? (doc.doc_date || SamUI.today()) : SamUI.today() });
     // empty by default, grouped with commas, currency spelled out beside it
     const invoiceValue = numInput({ value: doc ? doc.invoice_value : '', placeholder: '0' });
     /* «أجور نفخ» — what the customer owes for the blowing; it is typed by
@@ -544,12 +541,9 @@
       cell(`أجور نفخ (${CURRENCY})`, affixInput(blowingFee, CURRENCY), 'fee-cell', 'i-money'),
       cell('ملاحظات', notes, 'full', 'i-clipboard')
     );
-    /* the original creation date stays visible under the date box */
-    if (doc && doc.doc_date && doc.doc_date !== SamUI.today()) {
+    if (doc) {
       const dateCell = grid.querySelector('.date-cell');
-      if (dateCell) {
-        dateCell.appendChild(el('em', 'hint-txt', `تاريخ الإنشاء الأصلي: ${esc(doc.doc_date)} — التعديل يُسجَّل بتاريخ اليوم`));
-      }
+      if (dateCell) dateCell.appendChild(el('em', 'hint-txt', 'يبقى تاريخ المستند كما هو ما لم تغيّره؛ ويُطبّق تعديل البيانات والمخزون فور الحفظ.'));
     }
     /* the internal number is never typed — the box says so */
     if (!doc) {
@@ -1109,10 +1103,11 @@
       if (doc) return;                       // an existing document keeps its number
       const wanted = kind;
       try {
-        const n = await SamDB.call('nextDocNo', wanted);
+        const n = await SamDB.call('nextDocNo', wanted, docDate.value);
         if (kind === wanted) internalNo.value = n;
       } catch (e) { /* the box stays empty until the document is saved */ }
     }
+    docDate.addEventListener('change', refreshInternalNo);
 
     /* --- footer buttons --- */
     const mkBtn = (act, label, cls, kbd) => {
