@@ -703,13 +703,13 @@ app.whenReady().then(async () => {
       header: header >= 0,
       row: !!row,
       value: cell ? cell.innerText.replace(/\\s+/g, ' ').trim() : '',
-      totals: document.querySelector('#drTotals .dr-unit-panel')?.innerText.replace(/\\s+/g, ' ').trim() || ''
+      panels: document.querySelectorAll('#v-reports .dr-unit-panel').length
     };
   })()`);
   check('document report details show pack counts plus remainder',
     quantityReport.header && /كرتون/.test(quantityReport.value) && /كيس/.test(quantityReport.value), quantityReport);
-  check('document report totals list converted quantities by item',
-    /أمبولة منفوخة/.test(quantityReport.totals) && /كيس/.test(quantityReport.totals), quantityReport.totals);
+  check('the aggregate unit panel is gone from the report screen',
+    quantityReport.panels === 0, quantityReport);
   const reportExcel = await step('Excel report carries the unit detail',
     `(() => { const x = SamDocReports.excelSpec(); const r = x.rows.find(row => /أمبولة منفوخة/.test(row.itemName || '')); return { column: x.columns.some(c => /تفصيل الكمية/.test(c.header)), value: r ? r.unitBreakdown : '' }; })()`);
   check('Excel export includes the named unit breakdown',
@@ -796,7 +796,8 @@ app.whenReady().then(async () => {
           }).filter((cell) => cell.scrollWidth > cell.clientWidth + 2).slice(0, 5)
         };
       })(),
-      unitDetails: s.querySelector('.dr-unit-panel') ? s.querySelector('.dr-unit-panel').innerText : ''
+      unitPanels: s.querySelectorAll('.dr-unit-panel').length,
+      rowText: (s.querySelector('table.tbl tbody') || {}).innerText || ''
     };
   })()`);
   check('print preview renders the premium sheet', pv.present === true, pv.present);
@@ -805,8 +806,9 @@ app.whenReady().then(async () => {
     [pv.landscape, pv.tableGeometry]);
   check('print preview uses the enlarged matching paper and table sizes',
     parseFloat(pv.sheetFont) >= 15 && parseFloat(pv.tableFont) >= 14, [pv.sheetFont, pv.tableFont]);
-  check('print preview includes the same unit breakdown as the report',
-    /أمبولة منفوخة/.test(pv.unitDetails) && /كيس/.test(pv.unitDetails), pv.unitDetails);
+  check('print preview has no aggregate unit panel',
+    pv.unitPanels === 0 && /أمبولة منفوخة/.test(pv.rowText) && /كيس/.test(pv.rowText),
+    [pv.unitPanels, pv.rowText.slice(0, 160)]);
   check('centred meta holds the period and the totals', pv.meta && pv.meta.length >= 4, pv.meta);
   check('a report is not signed unless the customer asks', JSON.stringify(pv.signatures) === JSON.stringify([]), pv.signatures);
   const wmAlpha = Number((pv.wmColor.match(/([\d.]+)\)\s*$/) || [0, 1])[1]);

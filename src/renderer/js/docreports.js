@@ -590,46 +590,6 @@
     }).filter(Boolean).join(' · ');
   }
 
-  function quantityTotalsDetails(res) {
-    const totals = new Map();
-    const add = (itemId, data, name, key, amount) => {
-      const item = unitItem(itemId, data);
-      const id = String(itemId);
-      if (!totals.has(id)) totals.set(id, { item, name: name || item.name || 'الصنف', values: {} });
-      const group = totals.get(id);
-      group.values[key] = (group.values[key] || 0) + SamDB.n(amount);
-    };
-    (res.rows || []).forEach((row) => {
-      if (Array.isArray(row.itemQuantities)) {
-        row.itemQuantities.forEach((part) => add(part.itemId, part, part.itemName, 'pieces', part.pieces));
-      } else if (row.itemId) {
-        quantityFields(row).forEach(([key]) => add(row.itemId, row, row.itemName, key, row[key]));
-      }
-    });
-    const lines = [...totals.values()].map((group) => {
-      const cells = QUANTITY_FIELDS.filter(([key]) => group.values[key] != null && group.values[key] !== 0)
-        .map(([key, label]) => ({ label, value: `${SamUnits.describeQuantity(group.item, group.values[key])}` }));
-      return { name: group.name, cells };
-    }).filter((line) => line.cells.length);
-    if (!lines.length) return '';
-    /* A real table, never a wall of writing: the same details, one row per
-       item, one column per quantity kind that actually appears. */
-    const labels = [];
-    lines.forEach((line) => line.cells.forEach((cell) => {
-      if (!labels.includes(cell.label)) labels.push(cell.label);
-    }));
-    const rows = lines.map((line) => `<tr><td class="dr-unit-name">${esc(line.name)}</td>`
-      + labels.map((label) => {
-        const cell = line.cells.find((x) => x.label === label);
-        return `<td class="num">${cell ? esc(cell.value) : '—'}</td>`;
-      }).join('') + '</tr>').join('');
-    return `<div class="dr-unit-panel"><div class="dr-unit-head"><b>تفصيل الوحدات حسب الصنف</b>`
-      + `<span>${SamDB.fmt(lines.length)} صنف</span></div>`
-      + '<div class="dr-unit-scroll"><table class="tbl dr-unit-table">'
-      + `<thead><tr><th>الصنف</th>${labels.map((l) => `<th class="num">${esc(l)}</th>`).join('')}</tr></thead>`
-      + `<tbody>${rows}</tbody></table></div></div>`;
-  }
-
   function cellHtml(row, c, print) {
     const v = row[c.key];
     if ((c.num || c.money || c.fraction) && v == null) {
@@ -792,7 +752,7 @@
           + `<small>سليم ${quantityFmt(u.good)} · تالف ${quantityFmt(u.defect)}</small></div>`;
       }
     });
-    return html + quantityTotalsDetails(state.res || { rows: [] });
+    return html;
   }
 
   function totalsHtml() {
@@ -816,7 +776,7 @@
           + `<small>ما زال بالإنتاج <b>${SamDB.fmt(u.inProduction)}</b></small>`
           + `<span class="unit">مستلم ${SamDB.fmt(u.received)} · صرف ${SamDB.fmt(u.issued)} · تام ${SamDB.fmt(u.producedGood)}</span></div>`;
       });
-      return html + quantityTotalsDetails(state.res || { rows: [] });
+      return html;
     }
     /* a flow report totals what entered and what left; a document report
        totals the money of the papers. Each in the unit of the thing. */
@@ -846,7 +806,7 @@
         + `<b>${SamDB.fmt(SamDB.n(u.pieces))}</b><span class="unit">${esc(u.unit)}</span>`
         + (extra.length ? `<small>${esc(extra.join(' · '))}</small>` : '') + '</div>';
     });
-    return html + quantityTotalsDetails(state.res || { rows: [] });
+    return html;
   }
 
   /* ---------------- painting ---------------- */
@@ -1020,8 +980,7 @@
           <table class="tbl" style="width:100%;table-layout:fixed">
             ${colgroup}<thead>${head}</thead><tbody>${body}</tbody>
           </table>
-          ${customerRawTotalsTable(t)}
-          ${quantityTotalsDetails(res)}`,
+          ${customerRawTotalsTable(t)}`,
         dense: false,
         landscape: reportLandscape(cols),
         paper: state.paper,
@@ -1044,8 +1003,7 @@
           <table class="tbl" style="width:100%;table-layout:fixed">
             ${colgroup}<thead>${head}</thead><tbody>${body}</tbody>
           </table>
-          ${advancedTotalsTable(t)}
-          ${quantityTotalsDetails(res)}`,
+          ${advancedTotalsTable(t)}`,
         dense: false,
         landscape: reportLandscape(cols),
         paper: state.paper,
@@ -1095,8 +1053,7 @@
               : '<th>الوحدة</th><th>الكمية</th><th>كراتين</th><th>أكياس</th>'}</tr></thead>
             <tbody>${unitRows}</tbody>
           </table>
-        </div>
-        ${quantityTotalsDetails(res)}`,
+        </div>`,
       dense: false,
       landscape: reportLandscape(cols),
       paper: state.paper,
