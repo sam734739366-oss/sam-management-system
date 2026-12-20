@@ -378,7 +378,7 @@ app.whenReady().then(async () => {
   })`);
   check('operations shows document tiles only, without the extra summaries',
     launcher.tiles > 0 && !launcher.oldRawCards, launcher);
-  check('operations page opens without the flicker animation', launcher.animation === 'none', launcher.animation);
+  check('operations page emerges with the V12 layer animation', launcher.animation === 'pageEmergeV12', launcher.animation);
   const shortDocs = await step('oversized sale via db returns warnings', `(() => 1)()`);
   void shortDocs;
   const doc = dbMod.saveDocument({

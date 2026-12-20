@@ -137,7 +137,7 @@
     if (yes !== 'yes') return;
     try {
       await SamDB.call('deleteParty', p.id);
-      toast(`تم حذف «${p.name}» نهائياً`, 'bad');
+      toast(`تم حذف «${p.name}» نهائياً`, 'ok');
       SamUI.bus.emit();
       await load();
     } catch (e) { toast(e.message, 'bad', 5200); }

@@ -52,6 +52,23 @@ CREATE TABLE IF NOT EXISTS print_templates (
   updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS ready_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  subtitle TEXT NOT NULL DEFAULT '',
+  landscape INTEGER NOT NULL DEFAULT 0,
+  head_json TEXT NOT NULL DEFAULT '[]',
+  columns_json TEXT NOT NULL DEFAULT '[]',
+  rows_json TEXT NOT NULL DEFAULT '[]',
+  totals_json TEXT NOT NULL DEFAULT '[]',
+  notes TEXT NOT NULL DEFAULT '',
+  signatures_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS fiscal_years (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE,
@@ -863,6 +880,7 @@ function init(userDataDir) {
     db.prepare("INSERT INTO meta(key,value) VALUES('schema_version','1') ON CONFLICT(key) DO UPDATE SET value='1'").run();
   }
   seedDefaults();
+  ensureReadyTemplates();
   ensureCurrentFiscalYear();
   return { path: dbPath };
 }
@@ -1964,6 +1982,355 @@ function printTemplateSave(payload) {
   ).run(...data, id);
   if (!result.changes) throw new Error('القالب غير موجود');
   return id;
+}
+
+/* ------------------------------------------------------------------ *
+ * V11 — ready-made document templates (نسخ قابلة للتعديل لكل مستند)
+ *
+ * They live in their own table, never touch documents, stock or money,
+ * and every box of them is editable. One seeded copy per document kind
+ * at first run; the user can edit, duplicate or delete them freely.
+ * ------------------------------------------------------------------ */
+
+const READY_TEMPLATE_KIND_AR = {
+  purchase: 'مشتريات',
+  sale: 'مبيعات',
+  sale_return: 'مرتجع مبيعات',
+  purchase_return: 'مرتجع مشتريات',
+  transfer: 'نقل بين المخازن',
+  prod_receipt: 'استلام المنتج التام',
+  prod_issue: 'صرف خام إلى الإنتاج',
+  tolling_in: 'استلام خام عميل',
+  gate_in: 'إذن إدخال',
+  gate_out: 'إذن خروج',
+  adjustment: 'تسوية جرد',
+  exit_permit: 'تصريح خروج للبوابة',
+  tolling_permit: 'تصريح دخول خامة عميل',
+  production_report: 'تقرير الإنتاج اليومي',
+  waste_report: 'تقرير الهدر والتالف',
+  customer_raw: 'تقرير متابعة خام العميل'
+};
+
+function readyTemplateDefaults() {
+  const blank = (count, columns) => Array.from({ length: count }, () => columns.map(() => ''));
+  const defs = [
+    {
+      kind: 'purchase', name: 'قالب فاتورة مشتريات', title: 'فاتورة مشتريات',
+      subtitle: 'نموذج مطابق لفاتورة المشتريات — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'المورد', v: '' }, { k: 'الرقم الخارجي', v: '' }, { k: 'الرقم الداخلي', v: '' },
+        { k: 'التاريخ', v: '' }, { k: 'المخزن', v: '' }, { k: 'قيمة الفاتورة', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'السعر', 'الإجمالي', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية', value: '' }, { label: 'إجمالي الفاتورة', value: '' }],
+      notes: 'توقيع المورد وأمين المخزن بعد المراجعة.',
+      signatures: ['المورد', 'أمين المخزن', 'المدير']
+    },
+    {
+      kind: 'sale', name: 'قالب فاتورة مبيعات', title: 'فاتورة مبيعات',
+      subtitle: 'نموذج مطابق لفاتورة المبيعات — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'العميل', v: '' }, { k: 'الرقم الخارجي', v: '' }, { k: 'الرقم الداخلي', v: '' },
+        { k: 'التاريخ', v: '' }, { k: 'دفعة العميل', v: '' }, { k: 'أجور النفخ', v: '' },
+        { k: 'قيمة الفاتورة', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'السعر', 'الإجمالي', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية', value: '' }, { label: 'إجمالي الفاتورة', value: '' }],
+      notes: 'الأسعار بالريال اليمني، والكميات بالوحدة الأساسية.',
+      signatures: ['العميل', 'أمين المخزن', 'المدير']
+    },
+    {
+      kind: 'sale_return', name: 'قالب مرتجع مبيعات', title: 'مرتجع مبيعات',
+      subtitle: 'نموذج مطابق لمرتجع العميل — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'العميل', v: '' }, { k: 'رقم إرجاع العميل', v: '' }, { k: 'الرقم الداخلي', v: '' },
+        { k: 'التاريخ', v: '' }, { k: 'المخزن', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'سبب الإرجاع', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية المرتجعة', value: '' }],
+      notes: 'لا يُقبل المرتجع إلا بعد فحص الصنف وتوقيع أمين المخزن.',
+      signatures: ['العميل', 'أمين المخزن', 'المراجع']
+    },
+    {
+      kind: 'purchase_return', name: 'قالب مرتجع مشتريات', title: 'مرتجع مشتريات',
+      subtitle: 'نموذج مطابق لمرتجع المورد — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'المورد', v: '' }, { k: 'رقم إرجاع المورد', v: '' }, { k: 'الرقم الداخلي', v: '' },
+        { k: 'التاريخ', v: '' }, { k: 'المخزن', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'سبب الإرجاع', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية المرتجعة', value: '' }],
+      notes: 'يُراجع المرتجع مع المورد قبل الخروج من المخزن.',
+      signatures: ['المورد', 'أمين المخزن', 'المدير']
+    },
+    {
+      kind: 'transfer', name: 'قالب نقل بين المخازن', title: 'مستند نقل بين المخازن',
+      subtitle: 'نموذج مطابق لمستند النقل الداخلي — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'من مخزن', v: '' }, { k: 'إلى مخزن', v: '' }, { k: 'الرقم الداخلي', v: '' },
+        { k: 'التاريخ', v: '' }, { k: 'وسيلة النقل', v: '' }, { k: 'اسم السائق', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'من مخزن', 'إلى مخزن', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية المنقولة', value: '' }],
+      notes: 'تصريح انتقال كميات فقط — لا تظهر الأسعار.',
+      signatures: ['أمين المخزن المصدر', 'أمين المخزن الوجهة', 'السائق']
+    },
+    {
+      kind: 'prod_receipt', name: 'قالب استلام المنتج التام', title: 'سند استلام المنتج التام',
+      subtitle: 'نموذج مطابق لسند استلام الإنتاج — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'المخزن', v: '' }, { k: 'دفعة العميل', v: '' }, { k: 'الرقم الداخلي', v: '' },
+        { k: 'التاريخ', v: '' }, { k: 'نوع المستند', v: 'استلام المنتج التام' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية المستلمة', value: '' }],
+      notes: 'بعد الاستلام يُطبع تصريح خروج الإنتاج من المخزن.',
+      signatures: ['أمين المخزن', 'مسؤول الإنتاج', 'المدير']
+    },
+    {
+      kind: 'prod_issue', name: 'قالب صرف خام إلى الإنتاج', title: 'سند صرف خام إلى الإنتاج',
+      subtitle: 'نموذج مطابق لسند الصرف إلى الإنتاج — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'المخزن', v: '' }, { k: 'دفعة العميل', v: '' }, { k: 'الرقم الداخلي', v: '' },
+        { k: 'التاريخ', v: '' }, { k: 'نوع المستند', v: 'صرف خام إلى الإنتاج' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية المصروفة', value: '' }],
+      notes: 'الكميات تخرج من المخزن إلى خط الإنتاج — تصريح التوريد يُطبع بعد الحفظ.',
+      signatures: ['أمين المخزن', 'مسؤول الإنتاج', 'المدير']
+    },
+    {
+      kind: 'tolling_in', name: 'قالب استلام خام عميل', title: 'سند استلام خام عميل',
+      subtitle: 'نموذج مطابق لاستلام خامة العميل — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'العميل', v: '' }, { k: 'الرقم الداخلي', v: '' }, { k: 'التاريخ', v: '' },
+        { k: 'المخزن', v: '' }, { k: 'نوع الخامة', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية المستلمة', value: '' }],
+      notes: 'خامة العميل تُحفظ في مخزنها المميّز ولا تُخلط مع خام المصنع.',
+      signatures: ['العميل', 'أمين المخزن', 'حارس البوابة']
+    },
+    {
+      kind: 'gate_in', name: 'قالب إذن إدخال', title: 'إذن إدخال بضاعة',
+      subtitle: 'نموذج مطابق لإذن الإدخال من البوابة — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'المورد / الجهة', v: '' }, { k: 'رقم إذن الإدخال', v: '' }, { k: 'التاريخ', v: '' },
+        { k: 'المخزن', v: '' }, { k: 'وسيلة النقل', v: '' }, { k: 'رقم اللوحة', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية الداخلة', value: '' }],
+      notes: 'لا يُسمح بإدخال أي بضاعة غير مذكورة في هذا الإذن.',
+      signatures: ['حارس البوابة', 'أمين المخزن', 'المستلم']
+    },
+    {
+      kind: 'gate_out', name: 'قالب إذن خروج', title: 'إذن خروج بضاعة',
+      subtitle: 'نموذج مطابق لإذن الخروج من البوابة — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'الجهة', v: '' }, { k: 'رقم إذن الخروج', v: '' }, { k: 'التاريخ', v: '' },
+        { k: 'المخزن', v: '' }, { k: 'وسيلة النقل', v: '' }, { k: 'اسم السائق', v: '' },
+        { k: 'رقم اللوحة', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية الخارجة', value: '' }],
+      notes: 'لا يُسمح بخروج أي بضاعة غير مذكورة في هذا الإذن، ولا تظهر الأسعار.',
+      signatures: ['حارس البوابة', 'أمين المخزن', 'السائق']
+    },
+    {
+      kind: 'adjustment', name: 'قالب تسوية جرد', title: 'محضر تسوية جرد',
+      subtitle: 'نموذج مطابق لتسوية الجرد — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'رقم محضر الجرد', v: '' }, { k: 'التاريخ', v: '' }, { k: 'المخزن', v: '' },
+        { k: 'المسؤول', v: '' }, { k: 'الفترة', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'المخزن', 'الاتجاه', 'الوحدة', 'الكمية', 'سبب الفرق', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الزيادة', value: '' }, { label: 'إجمالي العجز', value: '' }],
+      notes: 'كل سطر يحدد اتجاهه: زيادة أو عجز، ويُعتمد بعد توقيع لجنة الجرد.',
+      signatures: ['لجنة الجرد', 'أمين المخزن', 'المدير']
+    },
+    {
+      kind: 'exit_permit', name: 'قالب تصريح خروج للبوابة', title: 'تصريح خروج للبوابة',
+      subtitle: 'كميات فقط — بلا أسعار. نموذج مطابق لتصريح الخروج',
+      head: [
+        { k: 'العميل / الجهة', v: '' }, { k: 'رقم التصريح', v: '' }, { k: 'التاريخ', v: '' },
+        { k: 'المخزن', v: '' }, { k: 'نوع المستند', v: '' }, { k: 'وسيلة النقل', v: '' },
+        { k: 'اسم السائق', v: '' }, { k: 'رقم اللوحة', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'ملاحظات'],
+      totals: [{ label: 'إجمالي التصريح', value: '' }],
+      notes: 'صرح بخروج الكميات المذكورة من هذا المخزن فقط، ويمنع الخروج بأي كمية غير مذكورة. لا تظهر الأسعار في التصريح.',
+      signatures: ['حارس البوابة', 'أمين المخزن', 'السائق']
+    },
+    {
+      kind: 'tolling_permit', name: 'قالب تصريح دخول خامة عميل', title: 'تصريح دخول خامة عميل',
+      subtitle: 'خامة العميل — الكميات فقط. نموذج مطابق لتصريح الدخول',
+      head: [
+        { k: 'العميل', v: '' }, { k: 'رقم التصريح', v: '' }, { k: 'التاريخ', v: '' },
+        { k: 'المخزن', v: '' }, { k: 'نوع الخامة', v: '' }, { k: 'وسيلة النقل', v: '' },
+        { k: 'رقم اللوحة', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكراتين', 'الأكياس', 'الكمية', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية الداخلة', value: '' }],
+      notes: 'صرح بدخول الكميات المذكورة إلى المخزن أعلاه، ويمنع إدخال أي بضاعة غير مذكورة.',
+      signatures: ['حارس البوابة', 'أمين المخزن', 'السائق']
+    },
+    {
+      kind: 'production_report', name: 'قالب تقرير إنتاج يومي', title: 'تقرير الإنتاج اليومي',
+      subtitle: 'نموذج مطابق لتقرير الإنتاج — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'الفترة', v: '' }, { k: 'المخزن', v: '' }, { k: 'الوردية', v: '' }, { k: 'المشرف', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الكمية المنتجة', 'الهدر', 'الملاحظات'],
+      totals: [{ label: 'إجمالي الإنتاج', value: '' }, { label: 'إجمالي الهدر', value: '' }],
+      notes: 'تقرير توثيقي للاطلاع والتوقيع.',
+      signatures: ['مسؤول الإنتاج', 'أمين المخزن', 'المدير']
+    },
+    {
+      kind: 'waste_report', name: 'قالب تقرير الهدر والتالف', title: 'تقرير الهدر والتالف',
+      subtitle: 'نموذج مطابق لتقرير الهدر — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'الفترة', v: '' }, { k: 'المخزن', v: '' }, { k: 'المسؤول', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'المخزن', 'الوحدة', 'الكمية', 'السبب', 'ملاحظات'],
+      totals: [{ label: 'إجمالي الكمية التالفة', value: '' }],
+      notes: 'يُوثّق الهدر بعد المراجعة والتوقيع.',
+      signatures: ['مسؤول الإنتاج', 'أمين المخزن', 'المدير']
+    },
+    {
+      kind: 'customer_raw', name: 'قالب تقرير خام العميل', title: 'تقرير متابعة خام العميل',
+      subtitle: 'نموذج مطابق لتقرير خام العميل — للطباعة والتعبئة فقط',
+      head: [
+        { k: 'العميل', v: '' }, { k: 'الفترة', v: '' }, { k: 'المخزن', v: '' }
+      ],
+      columns: ['م', 'اسم الصنف', 'الوحدة', 'الرصيد الافتتاحي', 'المستلم', 'المصروف', 'الرصيد المتبقي', 'ملاحظات'],
+      totals: [{ label: 'إجمالي المتبقي', value: '' }],
+      notes: 'رصيد خامة العميل بعد كل الحركات.',
+      signatures: ['العميل', 'أمين المخزن', 'المدير']
+    }
+  ];
+  return defs.map((d) => ({ ...d, rows: blank(d.kind === 'prod_receipt' || d.kind === 'prod_issue' ? 8 : 8, d.columns) }));
+}
+
+function ensureReadyTemplates() {
+  if (getSetting('ready_templates.seeded.v1', '0') === '1') return false;
+  const insert = db.prepare(`INSERT OR IGNORE INTO ready_templates
+    (kind,name,title,subtitle,landscape,head_json,columns_json,rows_json,totals_json,notes,signatures_json)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  const tx = db.transaction((defs) => {
+    defs.forEach((d) => insert.run(
+      d.kind, d.name, d.title, d.subtitle, d.landscape ? 1 : 0,
+      JSON.stringify(d.head || []), JSON.stringify(d.columns || []),
+      JSON.stringify(d.rows || []), JSON.stringify(d.totals || []),
+      d.notes || '', JSON.stringify(d.signatures || [])
+    ));
+  });
+  tx(readyTemplateDefaults());
+  setSetting('ready_templates.seeded.v1', '1');
+  return true;
+}
+
+function readyTemplateRow(row) {
+  const parse = (raw, fallback) => {
+    try { const v = JSON.parse(raw); return Array.isArray(v) ? v : fallback; } catch (e) { return fallback; }
+  };
+  return {
+    id: row.id,
+    kind: row.kind,
+    kindAr: READY_TEMPLATE_KIND_AR[row.kind] || row.kind,
+    name: row.name,
+    title: row.title,
+    subtitle: row.subtitle,
+    landscape: !!row.landscape,
+    head: parse(row.head_json, []),
+    columns: parse(row.columns_json, []),
+    rows: parse(row.rows_json, []),
+    totals: parse(row.totals_json, []),
+    notes: row.notes,
+    signatures: parse(row.signatures_json, []),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+function readyTemplatesList() {
+  return db.prepare('SELECT * FROM ready_templates ORDER BY id').all().map(readyTemplateRow);
+}
+
+function readyTemplateSave(payload) {
+  const p = payload || {};
+  const clean = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
+  const kind = clean(p.kind, 40) || 'general';
+  const name = clean(p.name, 80);
+  const title = clean(p.title, 120);
+  const subtitle = clean(p.subtitle, 200);
+  if (!name) throw new Error('اسم القالب مطلوب — اكتب اسماً واضحاً للقالب');
+  if (!title) throw new Error('عنوان الورقة مطلوب — هو العنوان الذي يظهر في أعلى ورقة الطباعة');
+  const columns = (Array.isArray(p.columns) ? p.columns : [])
+    .map((column) => clean(column, 60)).filter(Boolean);
+  if (columns.length < 1 || columns.length > 14) throw new Error('أعمدة الجدول يجب أن تكون بين عمود واحد و14 عموداً');
+  const head = (Array.isArray(p.head) ? p.head : [])
+    .map((h) => ({ k: clean(h && h.k, 80), v: clean(h && h.v, 200) }))
+    .filter((h) => h.k);
+  if (head.length > 30) throw new Error('حقول الترويسة كثيرة — الحد 30 حقلاً');
+  const totals = (Array.isArray(p.totals) ? p.totals : [])
+    .map((t) => ({ label: clean(t && t.label, 80), value: clean(t && t.value, 120) }))
+    .filter((t) => t.label);
+  if (totals.length > 10) throw new Error('سطور الإجماليات كثيرة — الحد 10 سطور');
+  const signatures = (Array.isArray(p.signatures) ? p.signatures : [])
+    .map((s) => clean(s, 60)).filter(Boolean).slice(0, 12);
+  const notes = clean(p.notes, 1000);
+  const rows = (Array.isArray(p.rows) ? p.rows : []).slice(0, 80).map((row) => {
+    const cells = Array.isArray(row) ? row : [];
+    return columns.map((_, i) => clean(cells[i], 200));
+  });
+  if (!rows.length) rows.push(columns.map(() => ''));
+  const data = [
+    kind, name, title, subtitle, p.landscape ? 1 : 0,
+    JSON.stringify(head), JSON.stringify(columns), JSON.stringify(rows),
+    JSON.stringify(totals), notes, JSON.stringify(signatures)
+  ];
+  const duplicate = db.prepare('SELECT id FROM ready_templates WHERE name=? AND id<>?')
+    .get(name, Number(p.id) || 0);
+  if (duplicate) throw new Error('يوجد قالب آخر بالاسم نفسه — اختر اسماً مختلفاً');
+  if (p.id == null || p.id === '') {
+    const result = db.prepare(`INSERT INTO ready_templates
+      (kind,name,title,subtitle,landscape,head_json,columns_json,rows_json,totals_json,notes,signatures_json)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(...data);
+    return Number(result.lastInsertRowid);
+  }
+  const id = Number(p.id);
+  if (!Number.isInteger(id) || id < 1) throw new Error('معرّف القالب غير صالح');
+  const result = db.prepare(`UPDATE ready_templates SET kind=?,name=?,title=?,subtitle=?,landscape=?,
+    head_json=?,columns_json=?,rows_json=?,totals_json=?,notes=?,signatures_json=?,
+    updated_at=datetime('now','localtime') WHERE id=?`).run(...data, id);
+  if (!result.changes) throw new Error('القالب غير موجود — ربما حُذف من نافذة أخرى');
+  return id;
+}
+
+function readyTemplateDelete(id) {
+  const n = Number(id);
+  if (!Number.isInteger(n) || n < 1) throw new Error('معرّف القالب غير صالح');
+  const result = db.prepare('DELETE FROM ready_templates WHERE id=?').run(n);
+  if (!result.changes) throw new Error('القالب غير موجود');
+  return true;
+}
+
+function readyTemplateDuplicate(id) {
+  const source = db.prepare('SELECT * FROM ready_templates WHERE id=?').get(Number(id));
+  if (!source) throw new Error('القالب المطلوب غير موجود');
+  let name = `${source.name} — نسخة`;
+  let n = 2;
+  while (db.prepare('SELECT 1 FROM ready_templates WHERE name=?').get(name)) {
+    name = `${source.name} — نسخة ${n++}`;
+  }
+  const result = db.prepare(`INSERT INTO ready_templates
+    (kind,name,title,subtitle,landscape,head_json,columns_json,rows_json,totals_json,notes,signatures_json)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+    source.kind, name, source.title, source.subtitle, source.landscape,
+    source.head_json, source.columns_json, source.rows_json, source.totals_json,
+    source.notes, source.signatures_json
+  );
+  return Number(result.lastInsertRowid);
 }
 
 function validIsoDate(value) {
@@ -5074,6 +5441,10 @@ module.exports = {
   getSetting,
   printTemplatesList,
   printTemplateSave,
+  readyTemplatesList,
+  readyTemplateSave,
+  readyTemplateDelete,
+  readyTemplateDuplicate,
   fiscalYearsList,
   fiscalYearForReports,
   fiscalYearSave,

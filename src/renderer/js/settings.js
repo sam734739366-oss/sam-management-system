@@ -501,7 +501,7 @@
     if (yes !== 'yes') return;
     const res = await sam.users.remove(u.id);
     if (!res.ok) return toast(res.error, 'bad');
-    toast(`تم حذف المستخدم «${u.username}»`, 'bad');
+    toast(`تم حذف المستخدم «${u.username}»`, 'ok');
     loadUsers();
   }
 

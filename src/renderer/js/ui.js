@@ -98,13 +98,60 @@
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
+  /* ---------------- the central error card (V11) ----------------
+     The customer asked that every warning/error stop appearing as a
+     fleeting note at the edge of the screen: it opens a small card in
+     the MIDDLE of the program that says exactly what went wrong, so the
+     user can read it and fix the reason before trying again. Success
+     and information still pass quietly as edge toasts. */
+  let errorPop = null;
+  function alertError(msg, kind) {
+    const k = kind === 'warn' ? 'warn' : 'bad';
+    const title = k === 'warn' ? 'تنبيه — يحتاج انتباهك' : 'تعذّر إتمام العملية';
+    const sub = k === 'warn' ? 'اقرأ سبب التنبيه ثم أعد المحاولة' : 'هذا سبب الخطأ — أصلحه ثم أعد المحاولة';
+    if (errorPop) errorPop.remove();
+    const ov = el('div', 'err-ov');
+    ov.id = 'errPop';
+    const card = el('div', `err-card ${k}`);
+    card.setAttribute('role', 'alertdialog');
+    card.setAttribute('aria-modal', 'true');
+    card.innerHTML = `
+      <div class="err-head">
+        <span class="t3d lg ${k === 'warn' ? 'tone-warn' : 'tone-adjust'}">${icon(k === 'warn' ? 'i-alert' : 'i-warn')}</span>
+        <div class="err-head-txt"><h3>${title}</h3><p>${sub}</p></div>
+        <button type="button" class="err-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="err-body">${esc(msg).replace(/\n/g, '<br>')}</div>
+      <div class="err-foot"><button type="button" class="btn btn-primary err-ok">فهمت — سأصلح السبب</button></div>`;
+    ov.appendChild(card);
+    document.body.appendChild(ov);
+    errorPop = ov;
+    const close = () => {
+      if (!ov.isConnected) return;
+      ov.remove();
+      if (errorPop === ov) errorPop = null;
+      document.removeEventListener('keydown', onKey, true);
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') { event.stopPropagation(); close(); }
+    };
+    card.querySelector('.err-x').addEventListener('click', close);
+    card.querySelector('.err-ok').addEventListener('click', close);
+    ov.addEventListener('mousedown', (event) => { if (event.target === ov) close(); });
+    document.addEventListener('keydown', onKey, true);
+    if (global.SamSound) { try { global.SamSound.error(); } catch (e) { /* optional */ } }
+    setTimeout(() => { const b = card.querySelector('.err-ok'); if (b) b.focus(); }, 30);
+  }
+
   /* ---------------- toasts (no blocking popups) ---------------- */
   const TOAST_ICON = { ok: 'i-check', bad: 'i-warn', warn: 'i-warn', info: 'i-bell' };
   const TOAST_TONE = { ok: 'tone-ok', bad: 'tone-adjust', warn: 'tone-warn', info: 'tone-info' };
   function toast(msg, kind, ms = 3200) {
+    const k = kind || 'info';
+    /* V11 — a warning/error is a card in the middle, not a passing note */
+    if (k === 'bad' || k === 'warn') return alertError(msg, k);
     const host = document.getElementById('toasts');
     if (!host) return;
-    const k = kind || 'info';
     const t = el('div', `toast ${k}`, `${iconTile(TOAST_ICON[k] || 'i-bell', TOAST_TONE[k] || 'tone-info', 'xs')}<span>${esc(msg)}</span>`);
     host.appendChild(t);
     const kill = () => {
@@ -722,6 +769,7 @@
       scroll.appendChild(built);
       ov.append(bar, sigRow, scroll);
       document.body.appendChild(ov);
+      if (global.SamSound) { try { global.SamSound.paper(); } catch (e) { /* optional */ } }
 
       /* A half sheet has a fixed height — if the permit has many lines the
          block shrinks one step, so nothing is ever cut off the paper. */
@@ -1215,7 +1263,7 @@
     CURRENCY,
     today,
     el, icon, esc, iconTile, plate, toneOf,
-    toast, busy, emptyState, toggleEmpty, menu, bindRow, modal, confirmHardDelete, confirmWarning,
+    toast, alertError, busy, emptyState, toggleEmpty, menu, bindRow, modal, confirmHardDelete, confirmWarning,
     form, field, input, textarea, numInput, affixInput,
     parseNum, groupNum, numValue, makeNumInput,
     pushKeys,

@@ -557,7 +557,7 @@
       /* the picture of a deleted item is a file nobody needs any more */
       const a = appApi();
       if (a && item.image) { try { await a.removeImage(item.image); } catch (e) { /* the file may be gone */ } }
-      toast(`تم حذف «${item.name}» نهائياً وعكس أرصدته`, 'bad', 4200);
+      toast(`تم حذف «${item.name}» نهائياً وعكس أرصدته`, 'ok', 4200);
       SamUI.bus.emit();
       await load();
     } catch (e) {

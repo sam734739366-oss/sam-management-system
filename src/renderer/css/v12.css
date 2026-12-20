@@ -1,0 +1,297 @@
+/* =====================================================================
+   V12 — «الجوهرة الحيّة»: the program breathes.
+   A living emerald-jewel atmosphere with drifting light, screens that
+   emerge in layers, gloss that travels across buttons on hover, and a
+   login card that floats. Built on theme.css/app.css/v11.css, so every
+   screen keeps one identity and all existing colors stay readable.
+   ===================================================================== */
+
+:root {
+  --v12-teal: #0d9488;
+  --v12-gold: #f59e0b;
+  --v12-sapphire: #2563eb;
+  --v12-plum: #9d174d;
+}
+
+/* ---------- the air of the program: a slow jewel aurora ---------- */
+.app-body {
+  /* keep the moving orbs in their own layer: above the page background,
+     below every shell and every dialog (body itself is .app-body) */
+  isolation: isolate;
+  background:
+    radial-gradient(68% 52% at 10% -8%, #b7f7e2 0%, rgba(183, 247, 226, 0) 62%),
+    radial-gradient(54% 46% at 96% 2%, #ffe291 0%, rgba(255, 226, 145, 0) 60%),
+    radial-gradient(50% 44% at 88% 104%, #c3dcff 0%, rgba(195, 220, 255, 0) 62%),
+    radial-gradient(42% 38% at 2% 96%, #ffd4de 0%, rgba(255, 212, 222, 0) 60%),
+    conic-gradient(from 205deg at 50% 44%,
+      rgba(16, 185, 129, .07) 0deg,
+      rgba(245, 158, 11, .08) 105deg,
+      rgba(37, 99, 235, .055) 220deg,
+      rgba(16, 185, 129, .07) 360deg),
+    linear-gradient(158deg, #f8fdfb 0%, #e6f5f0 42%, #dbede7 100%);
+  background-size: 168% 168%, 150% 150%, 160% 160%, 150% 150%, 200% 200%, 100% 100%;
+  animation: auroraV12 40s ease-in-out infinite alternate;
+}
+@keyframes auroraV12 {
+  0%   { background-position: 0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 50%, 0 0; }
+  50%  { background-position: 55% 35%, 45% 25%, 50% 65%, 40% 70%, 100% 50%, 0 0; }
+  100% { background-position: 100% 100%, 0% 100%, 0% 0%, 100% 0%, 0% 50%, 0 0; }
+}
+
+/* floating jewel orbs behind everything, glowing through the glass */
+.app-body::before {
+  content: "";
+  position: fixed;
+  inset: -14%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(36% 32% at 27% 30%, rgba(13, 148, 136, .22), rgba(13, 148, 136, 0) 70%),
+    radial-gradient(30% 28% at 75% 24%, rgba(245, 158, 11, .17), rgba(245, 158, 11, 0) 70%),
+    radial-gradient(33% 31% at 63% 78%, rgba(37, 99, 235, .12), rgba(37, 99, 235, 0) 70%),
+    radial-gradient(25% 23% at 15% 82%, rgba(157, 23, 77, .09), rgba(157, 23, 77, 0) 70%);
+  filter: blur(34px) saturate(1.2);
+  animation: orbsV12 26s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes orbsV12 {
+  0%   { transform: translate3d(-1.5%, -1%, 0) scale(1); }
+  50%  { transform: translate3d(1.5%, 1.5%, 0) scale(1.05); }
+  100% { transform: translate3d(2.5%, -1.5%, 0) scale(1.02); }
+}
+/* ---------- titlebar: a travelling light in the gold line ---------- */
+.titlebar::after {
+  background: linear-gradient(90deg,
+    #0f766e 0%, #14b8a6 22%, #fbbf24 45%, #f59e0b 55%, #14b8a6 78%, #0f766e 100%);
+  background-size: 220% 100%;
+  animation: barFlowV12 9s linear infinite;
+  box-shadow: 0 0 18px rgba(20, 184, 166, .45);
+}
+@keyframes barFlowV12 {
+  from { background-position: 0% 0; }
+  to   { background-position: 220% 0; }
+}
+
+/* ---------- headings: emerald ink with a passing gold breath ---------- */
+.view-head h2 {
+  background-size: 220% auto;
+  animation: titleFlowV12 11s linear infinite;
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .8));
+}
+@keyframes titleFlowV12 {
+  0%   { background-position: 0% 50%; }
+  55%  { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+/* ---------- sidebar: an active item that glows like a lit vial ---------- */
+.nav-item.active::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -7px;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #2dd4bf, #f59e0b);
+  box-shadow: 0 0 10px rgba(20, 184, 166, .75);
+  animation: navPulseV12 2.8s ease-in-out infinite;
+}
+@keyframes navPulseV12 {
+  0%, 100% { opacity: .55; transform: scaleY(.85); }
+  50%      { opacity: 1; transform: scaleY(1); }
+}
+.nav-item.active .t3d {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .7),
+    inset 0 -3px 5px rgba(0, 0, 0, .2),
+    0 4px 12px -4px color-mix(in srgb, var(--t) 75%, transparent),
+    0 0 0 3px rgba(20, 184, 166, .16);
+}
+
+/* ---------- pages emerge in layers ---------- */
+@keyframes pageEmergeV12 {
+  from {
+    opacity: 0;
+    transform: perspective(1200px) translateY(26px) rotateX(3.2deg) scale(.985);
+    filter: blur(7px);
+  }
+  62% { filter: blur(0); }
+  to {
+    opacity: 1;
+    transform: perspective(1200px) translateY(0) rotateX(0) scale(1);
+    filter: blur(0);
+  }
+}
+.view.active {
+  animation: pageEmergeV12 .6s cubic-bezier(.16, .86, .27, 1.01) both;
+  transform-origin: 50% 0;
+}
+.view.active > * {
+  animation: riseV12 .56s cubic-bezier(.16, .86, .27, 1.01) both;
+  animation-delay: calc(55ms + var(--i, 0) * 55ms);
+}
+@keyframes riseV12 {
+  from { opacity: 0; transform: translateY(18px) scale(.992); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ---------- cards: a warm corner light on hover ---------- */
+.card { position: relative; }
+.card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    radial-gradient(60% 44% at 100% 0%, rgba(245, 158, 11, .09), rgba(245, 158, 11, 0) 62%),
+    radial-gradient(52% 40% at 0% 100%, rgba(13, 148, 136, .07), rgba(13, 148, 136, 0) 60%);
+  opacity: 0;
+  transition: opacity .28s var(--ease);
+}
+.card:hover::after { opacity: 1; }
+.card > * { position: relative; z-index: 1; }
+
+/* ---------- buttons: a gloss that travels across on hover ---------- */
+.btn {
+  position: relative;
+  overflow: hidden;
+}
+.btn::after {
+  content: "";
+  position: absolute;
+  top: -45%;
+  bottom: -45%;
+  inset-inline-start: -70%;
+  width: 38%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .42), transparent);
+  transform: skewX(-18deg);
+  transition: inset-inline-start .55s var(--ease);
+}
+.btn:hover::after { inset-inline-start: 135%; }
+.btn:active { transform: translateY(1px) scale(.995); }
+
+/* ---------- KPI: a slow inner glow on the leading edge ---------- */
+.kpi::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  border-radius: inherit;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--kt, var(--brand)) 85%, #ffffff),
+    color-mix(in srgb, var(--kt, var(--brand)) 45%, #f59e0b));
+  opacity: .5;
+}
+
+/* ---------- ready templates: a card that lifts like a jewel box ---------- */
+.ready-card {
+  transform-style: preserve-3d;
+}
+.ready-card:hover {
+  transform: translateY(-3px) rotate(-.35deg);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, .95) inset,
+    0 26px 48px -30px rgba(6, 48, 44, .75),
+    0 0 0 1px rgba(20, 184, 166, .08);
+}
+.ready-card:hover .ready-badge {
+  background: linear-gradient(135deg, #0f766e, #14b8a6);
+  border-color: transparent;
+  color: #fff;
+}
+
+/* ---------- the template editor: a breathing emerald header ---------- */
+.tpl-ed-head {
+  background-size: 180% 180%;
+  animation: emeraldFlowV12 14s ease-in-out infinite alternate;
+}
+@keyframes emeraldFlowV12 {
+  from { background-position: 0% 0%; }
+  to   { background-position: 100% 100%; }
+}
+
+/* ---------- modals: a soft materialise ---------- */
+.modal { will-change: transform, opacity; }
+
+/* ---------- login: the bottle floats, the card breathes ---------- */
+.login-body {
+  background-color: #f3faf7;
+  background-image:
+    radial-gradient(60% 48% at 12% -6%, #b9f7e3 0%, rgba(185, 247, 227, 0) 62%),
+    radial-gradient(50% 42% at 96% 4%, #ffe49a 0%, rgba(255, 228, 154, 0) 58%),
+    radial-gradient(46% 42% at 82% 106%, #c9defe 0%, rgba(201, 222, 254, 0) 62%),
+    linear-gradient(160deg, #f7fdfb 0%, #e7f5f0 48%, #e0efe9 100%);
+}
+.lb-glow { animation: glowBreatheV12 13s ease-in-out infinite alternate; }
+.lb-glow.g1 { background: radial-gradient(circle, rgba(20, 184, 166, .2), transparent 66%); }
+.lb-glow.g2 { background: radial-gradient(circle, rgba(245, 158, 11, .18), transparent 68%); }
+@keyframes glowBreatheV12 {
+  from { transform: scale(.94) translate3d(0, 0, 0); opacity: .75; }
+  to   { transform: scale(1.08) translate3d(2%, 1.5%, 0); opacity: 1; }
+}
+.login-card {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(180deg, #ffffff 0%, #fbfefd 100%) padding-box,
+    linear-gradient(135deg, rgba(13, 148, 136, .5), rgba(245, 158, 11, .38) 55%, rgba(13, 148, 136, .22)) border-box;
+  box-shadow:
+    0 30px 70px -34px rgba(6, 78, 59, .55),
+    0 2px 8px rgba(15, 23, 42, .05),
+    0 0 0 1px rgba(255, 255, 255, .6) inset;
+  animation: cardIn 320ms var(--ease), cardGlowV12 7s ease-in-out infinite alternate;
+}
+@keyframes cardGlowV12 {
+  from { box-shadow: 0 30px 70px -34px rgba(6, 78, 59, .5), 0 2px 8px rgba(15, 23, 42, .05), 0 0 0 1px rgba(255, 255, 255, .6) inset; }
+  to   { box-shadow: 0 34px 78px -32px rgba(6, 78, 59, .62), 0 2px 10px rgba(15, 23, 42, .06), 0 0 22px rgba(245, 158, 11, .12), 0 0 0 1px rgba(255, 255, 255, .6) inset; }
+}
+.lc-bottle {
+  animation: bottleFloatV12 5.5s ease-in-out infinite;
+  filter: saturate(1.08) drop-shadow(0 8px 12px rgba(13, 148, 136, .18));
+}
+@keyframes bottleFloatV12 {
+  0%, 100% { transform: translateY(0) rotate(-1deg); }
+  50%      { transform: translateY(-4px) rotate(1.2deg); }
+}
+.lc-rule {
+  background: linear-gradient(90deg, #0f766e, #14b8a6 30%, #f59e0b 65%, transparent);
+  background-size: 200% 100%;
+  animation: barFlowV12 7s linear infinite;
+}
+
+/* ---------- small screens ---------- */
+@media (max-width: 760px) {
+  .app-body::before { filter: blur(42px) saturate(1.15); }
+}
+
+/* ---------- motion / print guards ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .app-body,
+  .app-body::before,
+  .titlebar::after,
+  .view-head h2,
+  .nav-item.active::after,
+  .view.active,
+  .view.active > *,
+  .tpl-ed-head,
+  .login-body,
+  .lb-glow,
+  .login-card,
+  .lc-bottle,
+  .lc-rule,
+  .btn::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@media print {
+  .app-body::before { display: none !important; }
+  .app-body { animation: none; background: #fff !important; }
+  .view.active, .view.active > * { animation: none !important; }
+  .btn::after, .card::after, .kpi::after, .nav-item.active::after { display: none !important; }
+}

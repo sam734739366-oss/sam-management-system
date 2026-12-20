@@ -402,6 +402,8 @@
       kind = await openKindPicker(null);
       if (!kind) return null;
     }
+    /* V11 — every document kind opens with its own voice */
+    if (window.SamSound) window.SamSound.open(kind);
 
     const box = el('div', 'modal editor');
     const ov = el('div', 'overlay');
@@ -1729,7 +1731,7 @@
     if (yes !== 'yes') return;
     try {
       await SamDB.call('deleteDocument', d.id);
-      toast(`تم حذف ${d.kindAr} ${d.doc_no} نهائياً وعكس المخزون`, 'bad', 4600);
+      toast(`تم حذف ${d.kindAr} ${d.doc_no} نهائياً وعكس المخزون`, 'ok', 4600);
       SamUI.bus.emit();
       await load();
     } catch (e) { toast(e.message, 'bad'); }

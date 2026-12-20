@@ -245,7 +245,7 @@
     if (yes !== 'yes') return;
     try {
       await SamDB.call('deleteIssue', i.id);
-      toast('تم حذف الصرف نهائياً وإرجاع الخام للمخزن', 'bad', 4200);
+      toast('تم حذف الصرف نهائياً وإرجاع الخام للمخزن', 'ok', 4200);
       SamUI.bus.emit();
       await load();
     } catch (e) { toast(e.message, 'bad'); }
@@ -641,7 +641,7 @@
     if (yes !== 'yes') return;
     try {
       await SamDB.call('deleteReceipt', r.id);
-      toast(`تم حذف التقرير ${r.doc_no} نهائياً وعكس كل حركاته`, 'bad', 4600);
+      toast(`تم حذف التقرير ${r.doc_no} نهائياً وعكس كل حركاته`, 'ok', 4600);
       SamUI.bus.emit();
       await load();
     } catch (e) { toast(e.message, 'bad'); }
@@ -978,7 +978,7 @@
     }
     try {
       await SamDB.call('deleteTolling', t.id);
-      toast(`تم حذف الدفعة ${t.doc_no} نهائياً`, 'bad', 4400);
+      toast(`تم حذف الدفعة ${t.doc_no} نهائياً`, 'ok', 4400);
       SamUI.bus.emit();
       await load();
     } catch (e) { toast(e.message, 'bad'); }
@@ -1022,7 +1022,7 @@
           if (v !== 'del') return;
           try {
             await SamDB.call('deleteScrap', s.id);
-            toast('تم حذف سجل الهدر وحركته المرتبطة', 'bad');
+            toast('تم حذف سجل الهدر وحركته المرتبطة', 'ok');
             await load();
           } catch (e) { toast(e.message, 'bad'); }
         })

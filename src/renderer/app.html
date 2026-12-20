@@ -22,6 +22,8 @@
   <link rel="stylesheet" href="css/reports.css" />
   <link rel="stylesheet" href="css/docreports.css" />
   <link rel="stylesheet" href="css/smartreports.css" />
+  <link rel="stylesheet" href="css/v11.css" />
+  <link rel="stylesheet" href="css/v12.css" />
   <!-- MUST stay last: it carries the @page rules, and Chromium takes the
        last matching @page rule for the paper size. -->
   <link rel="stylesheet" href="css/print.css" />
@@ -167,8 +169,8 @@
       <div class="side-foot">
         <div class="phase-card">
           <span class="pc-label">إصدار النظام</span>
-          <span class="pc-num">V10</span>
-          <span class="pc-txt">سنوات مالية بترحيل حقيقي · تقارير بأعمدة ثابتة · مظهر زمردي وذهبي · أصوات قابلة للإيقاف</span>
+          <span class="pc-num">V12</span>
+          <span class="pc-txt">جوهرة حيّة: ألوان تتنفس · صفحات تنبثق في طبقات · لمعان يجري على الأزرار · أصوات أغنى لكل مستند</span>
         </div>
         <div class="shortcut-hint"><b>Ctrl+S</b> حفظ · <b>Ctrl+N</b> جديد · <b>Esc</b> إغلاق</div>
         <div class="wm-tag">SAM 775158678</div>
@@ -230,7 +232,7 @@
         </div>
 
         <div class="card" style="margin-top:16px">
-          <div class="card-head"><h3>ما الذي تغيّر في V9</h3><span class="badge">تحديث شامل</span></div>
+          <div class="card-head"><h3>ما الذي تغيّر في V12</h3><span class="badge">تحديث شامل</span></div>
           <div class="card-body"><ol class="roadmap" id="roadmap"></ol></div>
         </div>
       </section>
@@ -777,6 +779,25 @@
             <button type="button" class="btn btn-gold" id="btnTemplateSave"><span class="btn-txt">حفظ القالب</span></button>
           </div>
         </div>
+        <div class="card ready-panel">
+          <div class="card-head">
+            <h3>قوالب جاهزة لكل مستندات البرنامج</h3>
+            <span class="badge accent">نسخة كاملة قابلة للتعديل — بلا أثر</span>
+            <span class="badge" id="readyTplCount">0</span>
+            <button type="button" class="btn btn-sm btn-ghost" id="btnReadyNew" style="margin-inline-start:auto"><span class="btn-txt">+ قالب فارغ</span></button>
+          </div>
+          <div class="card-body">
+            <div class="ready-bar">
+              <div class="ready-filters" id="readyTplFilters"></div>
+              <label class="field ready-search"><span class="hidden">بحث</span><input class="input" id="readyTplSearch" placeholder="ابحث باسم القالب أو نوع المستند…" /></label>
+            </div>
+            <div class="ready-grid" id="readyTplList"></div>
+            <div class="empty" id="readyTplEmpty"></div>
+            <p class="foot-note">كل قالب نسخة من مستند حقيقي في البرنامج: عدّل الترويسة والأعمدة وكل خانة والإجماليات والتوقيعات. الحفظ والطباعة لا ينشئان مستنداً ولا يغيّران المخزون أو الأرقام.</p>
+          </div>
+        </div>
+
+        <div class="tpl-sec-title">قوالب عامة — الأرشيف القديم كما هو</div>
         <div class="grid-2 template-layout">
           <div class="card">
             <div class="card-head"><h3>إعداد النموذج</h3><span class="badge accent">بلا أثر على المخزون</span></div>
@@ -912,6 +933,10 @@
                   <button class="btn btn-ghost" id="btnReplayIntro"><span class="t3d xs tone-ok"><svg class="ic"><use href="#i-play"/></svg></span><span class="btn-txt">إعادة عرض المقدمة</span></button>
                   <button class="btn btn-ghost" id="btnToggleSound">كتم صوت المقدمة</button>
                   <button class="btn btn-ghost" id="btnToggleUiSound">كتم أصوات النقر</button>
+                  <label class="sfx-vol" title="مستوى صوت النقرات وفتح المستندات">
+                    <span>مستوى الأصوات</span>
+                    <input type="range" id="uiSoundVol" min="0" max="100" step="5" />
+                  </label>
                   <button class="btn btn-ghost" id="btnChangeOwnPw">تغيير كلمة مروري</button>
                   <button class="btn btn-ghost" id="btnOpenGuide"><span class="t3d xs tone-info"><svg class="ic"><use href="#i-help"/></svg></span><span class="btn-txt">دليل الاستخدام</span></button>
                 </div>
@@ -1055,7 +1080,7 @@
   <!-- ===================== status bar ===================== -->
   <footer class="statusbar">
     <span class="sb-item"><b>SAM</b> 775158678</span>
-    <span class="sb-item dim" id="sbPhase">V9.1 — كل خيار فعلي: تعدد الاختيار · الملاحظة والقيمة مرة واحدة · تلوين يميّز النوع والرقم على الشاشة والورقة</span>
+    <span class="sb-item dim" id="sbPhase">V12 — الجوهرة الحيّة: ألوان تتنفس · صفحات تنبثق في طبقات · لمعان الأزرار · أصوات أغنى لكل مستند</span>
     <span class="sb-spacer"></span>
     <span class="sb-item dim" id="sbDb">—</span>
     <span class="sb-item dim" id="sbVer">Electron —</span>

@@ -141,7 +141,7 @@
     if (yes !== 'yes') return;
     try {
       await SamDB.call('deleteWarehouse', w.id);
-      toast(`تم حذف «${w.name}» نهائياً`, 'bad');
+      toast(`تم حذف «${w.name}» نهائياً`, 'ok');
       SamUI.bus.emit();
       await load();
     } catch (e) { toast(e.message, 'bad'); }

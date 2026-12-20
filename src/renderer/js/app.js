@@ -8,6 +8,13 @@ const { el, icon, esc, toast, bindRow, modal, confirmHardDelete } = SamUI;
 
 /** what this round changed — shown on the dashboard so the update is self-documenting */
 const CHANGES = [
+  { t: '«الجوهرة الحيّة»: خلفية زمردية تتنفس مع ضوء ذهبي وسماوي يتحرك ببطء، وأوراق وعناوين بلمعة تعبر الشاشة', view: null },
+  { t: 'كل شاشة تنبثق الآن في طبقات: العنوان ثم البطاقات واحدة بعد أخرى بحركة ناعمة ثلاثية الأبعاد بدل الظهور المفاجئ', view: null },
+  { t: 'أصوات أغنى: نقرة أوضح، نغمة وصول لكل شاشة، ولكل مستند طبقة صوتية إضافية (ورق، هواء، معدن) مع صوت نجاح فيه بريق', view: 'settings' },
+  { t: 'قوالب جاهزة نسخة من كل مستندات البرنامج — فواتير ومشتريات ومرتجعات ونقل وإنتاج وتصاريح بوابة وتقارير — وكل خانة فيها قابلة للتعديل والمعاينة والطباعة', view: 'templates' },
+  { t: 'مظهر V11: زمردي أعمق وذهب أدفأ، تدرجات حيّة، وبطاقات وأزرار ولوحات أيقونات بتأثير ثلاثي الأبعاد أخف وأفخم', view: null },
+  { t: 'لكل مستند صوته: صوت نقرة قصير، وصوت افتتاح مختلف وواضح لكل نوع مستند، مع مفتاح كتم ومستوى صوت محفوظ', view: 'settings' },
+  { t: 'أي خطأ أو تنبيه يظهر الآن كبطاقة صغيرة في وسط البرنامج تشرح السبب حتى تصلحه، بدل رسالة عابرة في طرف الشاشة', view: null },
   { t: 'ترقيم المستندات يتبع السنة المالية، والتعديل على مستند سابق يعيد احتساب الرصيد الافتتاحي للسنة التالية', view: 'fiscal' },
   { t: 'إدارة الفترات المالية وترحيل السنة مع احتساب الأرصدة الافتتاحية من سجل الحركة دون تكرار المخزون', view: 'fiscal' },
   { t: 'أرشيف قوالب طباعة قابل للتخصيص — تُحفظ النماذج منفصلة عن المستندات وحركات المخزون', view: 'templates' },
@@ -114,13 +121,20 @@ function go(view) {
     toast(`لا تملك صلاحية الدخول إلى «${VIEW_TITLE[view]}»`, 'bad');
     return false;
   }
+  const previous = currentView;
   currentView = view;
   document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
   const target = document.getElementById(`v-${view}`);
-  if (target) target.classList.add('active');
+  if (target) {
+    /* restart the emergence on every visit and stagger its blocks */
+    void target.offsetWidth;
+    Array.from(target.children).forEach((child, i) => child.style.setProperty('--i', String(i)));
+    target.classList.add('active');
+  }
   document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   document.getElementById('tbTitle').textContent = VIEW_TITLE[view];
   document.getElementById('content').scrollTop = 0;
+  if (previous !== view && window.SamSound) window.SamSound.page(view);
   if (LOADERS[view]) LOADERS[view]();
   return true;
 }
@@ -131,28 +145,188 @@ document.getElementById('nav').addEventListener('click', (e) => {
   go(btn.dataset.view);
 });
 
-/* ---------------- V10 — sound + the working year ---------------- */
-const SAM_SFX = {
-  tick: new Audio('assets/sfx/tick.wav'),
-  ok: new Audio('assets/sfx/success.wav')
-};
-Object.values(SAM_SFX).forEach((a) => { a.preload = 'auto'; a.volume = 0.22; });
+/* ---------------- V11 — the voice of the program ----------------
+   Every click and every document has its own voice. The sounds are made
+   here with Web Audio, so no sound file and no internet is needed, and
+   the installer stays small. Each document kind gets a motif that fits
+   its nature: a purchase rises, a return falls back, a gate permit rings
+   like a metal gate bell, a transfer glides between the warehouses... */
+let soundCtx = null;
+let soundNoiseBuffer = null;
 const soundOn = () => window.localStorage.getItem('sam.ui.sounds') !== '0';
+const soundLevel = () => {
+  const stored = window.localStorage.getItem('sam.ui.sound.level');
+  if (stored == null || stored === '') return 0.6;
+  const raw = Number(stored);
+  return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : 0.6;
+};
+function audio() {
+  if (!soundOn()) return null;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!soundCtx) soundCtx = new AC();
+    if (soundCtx.state === 'suspended') soundCtx.resume().catch(() => {});
+    return soundCtx;
+  } catch (e) { return null; }
+}
+function tone(freq, opts) {
+  const ctx = audio();
+  if (!ctx) return;
+  const o = opts || {};
+  const t0 = ctx.currentTime + (o.at || 0);
+  const dur = Math.max(0.04, o.dur || 0.18);
+  const peak = Math.max(0.0001, (o.gain == null ? 0.09 : o.gain) * soundLevel());
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = o.type || 'sine';
+  osc.frequency.setValueAtTime(Math.max(30, freq), t0);
+  if (o.to) osc.frequency.exponentialRampToValueAtTime(Math.max(30, o.to), t0 + dur);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.025, dur * 0.2));
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(gain);
+  if (o.pan != null && ctx.createStereoPanner) {
+    const pan = ctx.createStereoPanner();
+    pan.pan.setValueAtTime(Math.max(-1, Math.min(1, o.pan)), t0);
+    gain.connect(pan).connect(ctx.destination);
+  } else {
+    gain.connect(ctx.destination);
+  }
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.03);
+}
+function noise(opts) {
+  const ctx = audio();
+  if (!ctx) return;
+  const o = opts || {};
+  const t0 = ctx.currentTime + (o.at || 0);
+  const dur = Math.max(0.05, o.dur || 0.2);
+  if (!soundNoiseBuffer) {
+    soundNoiseBuffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.6), ctx.sampleRate);
+    const data = soundNoiseBuffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = soundNoiseBuffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = o.filter || 'bandpass';
+  filter.frequency.setValueAtTime(Math.max(80, o.freq || 1200), t0);
+  if (o.to) filter.frequency.exponentialRampToValueAtTime(Math.max(80, o.to), t0 + dur);
+  filter.Q.value = o.q == null ? 0.9 : o.q;
+  const gain = ctx.createGain();
+  const peak = Math.max(0.0001, (o.gain == null ? 0.05 : o.gain) * soundLevel());
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.03, dur * 0.25));
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(filter).connect(gain).connect(ctx.destination);
+  src.start(t0);
+  src.stop(t0 + dur + 0.03);
+}
+/* [frequency, start, duration, waveform, gain] — a different motif for
+   every document kind, so the ear knows which document is opening. */
+const DOC_SOUND = {
+  purchase: [[392, 0, .16, 'triangle', .10], [523.25, .09, .18, 'sine', .09], [659.25, .18, .30, 'sine', .08]],
+  sale: [[783.99, 0, .12, 'sine', .09], [659.25, .08, .14, 'sine', .09], [523.25, .16, .28, 'triangle', .08]],
+  sale_return: [[523.25, 0, .13, 'triangle', .08], [493.88, .10, .13, 'triangle', .08], [440, .20, .28, 'sine', .09]],
+  purchase_return: [[329.63, 0, .16, 'triangle', .10], [293.66, .12, .20, 'sine', .09], [246.94, .24, .34, 'sine', .08]],
+  transfer: [[440, 0, .16, 'sine', .07], [554.37, .12, .18, 'sine', .08], [659.25, .24, .26, 'sine', .07]],
+  prod_receipt: [[196, 0, .18, 'sine', .11], [392, .08, .20, 'triangle', .08], [587.33, .20, .34, 'sine', .08]],
+  prod_issue: [[220, 0, .10, 'square', .05], [220, .12, .10, 'square', .05], [329.63, .26, .32, 'triangle', .08]],
+  tolling_in: [[261.63, 0, .30, 'sine', .10], [392, .05, .40, 'sine', .07], [523.25, .10, .48, 'sine', .05]],
+  gate_in: [[880, 0, .22, 'triangle', .08], [1174.66, .04, .34, 'sine', .06], [1318.51, .08, .42, 'sine', .05]],
+  gate_out: [[1046.5, 0, .16, 'square', .05], [783.99, .08, .18, 'triangle', .07], [659.25, .18, .32, 'sine', .08]],
+  adjustment: [[392, 0, .08, 'square', .05], [392, .13, .08, 'square', .05], [523.25, .28, .28, 'sine', .08]],
+  production_report: [[523.25, 0, .14, 'sine', .08], [659.25, .10, .16, 'sine', .07], [783.99, .20, .32, 'sine', .06]],
+  waste_report: [[233.08, 0, .20, 'sawtooth', .04], [207.65, .15, .22, 'sawtooth', .04], [155.56, .32, .42, 'sine', .07]],
+  customer_raw: [[349.23, 0, .18, 'sine', .08], [440, .12, .20, 'sine', .07], [523.25, .24, .32, 'sine', .06]],
+  default: [[392, 0, .15, 'triangle', .08], [523.25, .10, .18, 'sine', .07], [659.25, .22, .32, 'sine', .06]]
+};
+const DOC_SOUND_ALIAS = {
+  exit_permit: 'gate_out',
+  tolling_permit: 'gate_in',
+  general: 'default'
+};
 document.addEventListener('click', (e) => {
   if (!soundOn()) return;
-  const hit = e.target.closest('.btn, .tab, .nav-item, .dr-kind, .dr-chip, .dr-seg button, .kl-tile');
+  const hit = e.target.closest('.btn, .tab, .nav-item, .dr-kind, .dr-chip, .dr-seg button, .kl-tile, .ready-card, .ready-chip');
   if (!hit) return;
-  try { const a = SAM_SFX.tick.cloneNode(); a.volume = 0.18; a.play().catch(() => {}); } catch (err) { /* audio is optional */ }
+  if (hit.id === 'btnToggleUiSound') return;
+  window.SamSound.click();
 }, true);
 window.SamSound = {
-  ok() {
+  click() {
+    const f = 1120 + Math.random() * 260;
+    tone(f, { dur: .028, type: 'triangle', gain: .03, to: f * 0.72, pan: -0.12 });
+    tone(f * 0.62, { dur: .045, type: 'sine', gain: .018, to: f * 0.4, pan: 0.1 });
+    noise({ dur: .022, freq: 3600, gain: .013, q: 1.6 });
+  },
+  /** the sound of a screen arriving — softer than a document, still alive */
+  page(view) {
     if (!soundOn()) return;
-    try { SAM_SFX.ok.currentTime = 0; SAM_SFX.ok.play().catch(() => {}); } catch (e) { /* ignore */ }
+    try {
+      const key = String(view || '');
+      const base = (key === 'settings' || key === 'fiscal') ? 493.88
+        : (key === 'reports' || key === 'daily' || key === 'templates') ? 587.33
+        : (key === 'production' || key === 'transactions') ? 554.37
+        : 523.25;
+      noise({ dur: .28, freq: 640, to: 2600, gain: .009, q: .55 });
+      tone(base, { dur: .3, type: 'sine', gain: .02, at: .02, pan: -0.12 });
+      tone(base * 1.5, { dur: .34, type: 'sine', gain: .012, at: .1, pan: 0.16 });
+      tone(base * 2, { dur: .3, type: 'sine', gain: .005, at: .18, pan: -0.2 });
+    } catch (e) { /* sound is optional */ }
+  },
+  open(kind) {
+    if (!soundOn()) return;
+    try {
+      const key = DOC_SOUND[kind] ? kind : (DOC_SOUND_ALIAS[kind] || 'default');
+      (DOC_SOUND[key] || DOC_SOUND.default).forEach(([f, at, dur, type, gain], i) => {
+        tone(f, { at, dur, type, gain, pan: i % 3 === 0 ? -0.16 : i % 3 === 1 ? 0.14 : 0 });
+      });
+      /* a warm body under the motif, so the sound has weight */
+      tone(key === 'waste_report' ? 98 : 130.81, { dur: .52, type: 'sine', gain: .026, at: .01 });
+      /* the texture of each family: paper, air, or metal */
+      if (/purchase|sale|adjustment/.test(key)) {
+        noise({ dur: .2, freq: 1900, to: 780, gain: .012, q: .6 });
+      }
+      if (/prod_|tolling/.test(key)) {
+        noise({ dur: .26, freq: 2400, to: 700, gain: .009, q: .5 });
+      }
+      if (key === 'transfer') noise({ dur: .34, freq: 480, to: 2600, gain: .032, q: .7 });
+      if (key === 'gate_in' || key === 'gate_out') noise({ dur: .16, freq: 3200, gain: .022, q: 1.3 });
+      if (key === 'production_report') noise({ dur: .2, freq: 1700, to: 900, gain: .018, q: .7 });
+    } catch (e) { /* sound is optional */ }
+  },
+  /** the soft flip of paper when any print preview opens */
+  paper() {
+    if (!soundOn()) return;
+    try {
+      noise({ dur: .24, freq: 2100, to: 640, gain: .014, q: .45 });
+      tone(660, { dur: .05, type: 'triangle', gain: .01, to: 500, pan: .12 });
+    } catch (e) { /* sound is optional */ }
+  },
+  ok() {
+    tone(523.25, { dur: .12, type: 'sine', gain: .08 });
+    tone(783.99, { at: .1, dur: .22, type: 'sine', gain: .08 });
+    tone(1046.5, { at: .2, dur: .3, type: 'sine', gain: .04 });
+    tone(1567.98, { at: .3, dur: .18, type: 'sine', gain: .018, pan: .18 });
+    tone(2093, { at: .38, dur: .22, type: 'sine', gain: .009, pan: -.18 });
+  },
+  error() {
+    noise({ dur: .16, freq: 320, gain: .03, q: .6, filter: 'lowpass' });
+    tone(196, { dur: .18, type: 'sawtooth', gain: .05, to: 146.83 });
+    tone(146.83, { at: .12, dur: .3, type: 'sine', gain: .06 });
   },
   get on() { return soundOn(); },
+  get volume() { return soundLevel(); },
+  set volume(value) {
+    const n = Math.max(0, Math.min(1, Number(value) || 0));
+    window.localStorage.setItem('sam.ui.sound.level', String(n));
+  },
   toggle() {
     const next = !soundOn();
     window.localStorage.setItem('sam.ui.sounds', next ? '1' : '0');
+    if (next) window.SamSound.ok();
     return next;
   }
 };
@@ -411,7 +585,7 @@ async function removeMove(m) {
   if (yes !== 'yes') return;
   try {
     await SamDB.call('deleteMove', m.id);
-    toast('تم حذف الحركة نهائياً وعكس أثرها على المخزون', 'bad', 4200);
+    toast('تم حذف الحركة نهائياً وعكس أثرها على المخزون', 'ok', 4200);
     SamUI.bus.emit();
     loadDashboard();
   } catch (e) { toast(e.message, 'bad'); }
@@ -550,6 +724,16 @@ if (uiSoundBtn) {
     const on = window.SamSound.toggle();
     uiSoundBtn.textContent = on ? 'كتم أصوات النقر' : 'تشغيل أصوات النقر';
     toast(on ? 'أصوات النقر مفعّلة' : 'أصوات النقر مكتومة', 'ok');
+  });
+}
+const uiSoundVol = document.getElementById('uiSoundVol');
+if (uiSoundVol) {
+  uiSoundVol.value = String(Math.round(window.SamSound.volume * 100));
+  uiSoundVol.addEventListener('input', () => {
+    window.SamSound.volume = Number(uiSoundVol.value) / 100;
+  });
+  uiSoundVol.addEventListener('change', () => {
+    if (window.SamSound.on) window.SamSound.ok();
   });
 }
 
