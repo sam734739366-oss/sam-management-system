@@ -107,8 +107,8 @@ app.whenReady().then(async () => {
         selectVisible: sel ? !!(sel.offsetParent) : false,
         text: document.getElementById('drTotals').textContent.replace(/\\s+/g, ' ').trim(),
         smalls: document.querySelectorAll('#drTotals small').length,
-        tblHeads: [...document.querySelectorAll('#drTotalsTbl thead th')].map(x => x.textContent.trim()),
-        tblRows: [...document.querySelectorAll('#drTotalsTbl tbody tr')].map(tr => [...tr.children].map(td => td.textContent.trim())),
+        breakdownHeads: [...document.querySelectorAll('#drTbl thead th')].filter(x => x.textContent.includes('تفصيل')).map(x => x.textContent.trim()),
+        breakdownCells: [...document.querySelectorAll('#drTbl .dr-unit-breakdown')].map(x => x.textContent.trim()),
         heads: [...document.querySelectorAll('#drTbl thead th')].map(x => x.textContent.trim())
       };
     })()`);
@@ -134,10 +134,10 @@ app.whenReady().then(async () => {
         view.kind === kind && view.unitDetail === 'total' && view.selectValue === 'total'
           && view.selectVisible && view.smalls === 0,
         { unitDetail: view.unitDetail, selectValue: view.selectValue, visible: view.selectVisible, smalls: view.smalls, text: view.text });
-      check(`${kind}: no breakdown words by default and the on-screen totals table has one number per unit`,
+      check(`${kind}: no breakdown words and no breakdown column by default`,
         !expectSplit[kind].some((word) => view.text.includes(`${word} `) || view.text.includes(`${word}:`))
-          && view.tblRows.length > 0 && !expectSplit[kind].some((word) => view.tblHeads.some((h) => h.includes(word))),
-        { text: view.text, tblHeads: view.tblHeads, tblRows: view.tblRows });
+          && view.breakdownHeads.length === 0 && view.breakdownCells.length === 0,
+        { text: view.text, heads: view.heads });
 
       const clicked = await setUnitDetail('split');
       await sleep(900);
@@ -146,10 +146,13 @@ app.whenReady().then(async () => {
         clicked && view.unitDetail === 'split' && view.smalls > 0
           && expectSplit[kind].every((word) => view.text.includes(word)),
         { unitDetail: view.unitDetail, smalls: view.smalls, text: view.text });
-      check(`${kind}: the on-screen totals TABLE carries the breakdown columns`,
-        view.tblHeads.length >= 3 && expectSplit[kind].some((word) => view.tblHeads.some((h) => h.includes(word)))
-          && view.tblRows.length > 0,
-        { tblHeads: view.tblHeads, tblRows: view.tblRows });
+      /* the category report has one row per category, not per item — there is
+         no per-item breakdown column to draw; other reports carry it */
+      const perItem = kind !== 'category';
+      check(`${kind}: ${perItem ? 'the MAIN table carries a «تفصيل الكمية بالوحدات» column with values in the rows' : 'totals only (rows are categories, not items)'}`,
+        perItem ? (view.breakdownHeads.length === 1 && view.breakdownCells.length > 0)
+          : (view.breakdownHeads.length === 0 && view.breakdownCells.length === 0),
+        { heads: view.heads, cells: view.breakdownCells.slice(0, 3) });
 
       const preview = await js(`(async () => {
         await SamDocReports.print();
@@ -169,15 +172,19 @@ app.whenReady().then(async () => {
       check(`${kind}: Excel metadata carries the same breakdown`,
         !!excel && excel.meta.some((row) => expectSplit[kind].some((word) => String(row[0]).includes(word))),
         excel && excel.meta);
-      check(`${kind}: rows carry no per-row breakdown column`,
-        !view.heads.some((h) => h.includes('تفصيل')) && !(excel && excel.columns.some((c) => /unitBreakdown/.test(c.key))),
-        view.heads);
+      check(`${kind}: Excel rows carry the same breakdown column`,
+        !!excel && (perItem
+          ? (excel.columns.some((c) => /unitBreakdown/.test(c.key))
+            && excel.rows.some((r) => String(r.unitBreakdown || '').trim().length > 0))
+          : !excel.columns.some((c) => /unitBreakdown/.test(c.key))),
+        excel && { cols: excel.columns.map((c) => c.key), sample: excel.rows.slice(0, 2) });
 
       await setUnitDetail('total');
       await sleep(700);
       view = await readTotals();
-      check(`${kind}: switching back hides the breakdown again`,
-        view.unitDetail === 'total' && view.smalls === 0, { unitDetail: view.unitDetail, smalls: view.smalls });
+      check(`${kind}: switching back hides the breakdown column and cards lines again`,
+        view.unitDetail === 'total' && view.smalls === 0 && view.breakdownHeads.length === 0 && view.breakdownCells.length === 0,
+        { unitDetail: view.unitDetail, smalls: view.smalls, heads: view.heads });
     }
 
     check('renderer console has no errors or warnings', errors.length === 0, errors);

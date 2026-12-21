@@ -64,29 +64,6 @@ table.tbl td .unit-chip {
   align-items: stretch;
 }
 
-/* ---------- 1b. the totals table under the cards (screen + window) ---------- */
-.dr-totals-tbl { margin-top: 10px; }
-.dr-totals-tbl:empty { display: none; }
-.dr-totals-tbl > div,
-.dr-units-table {
-  margin-top: 0 !important;
-  padding: 10px 12px;
-  border: 1.5px solid var(--line);
-  border-radius: 13px;
-  background: var(--surface);
-  box-shadow: var(--shadow-s);
-}
-.dr-totals-tbl > div > b,
-.dr-units-table > b {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--ink);
-}
-.dr-totals-tbl .tbl,
-.dr-units-table .tbl { border-radius: 10px; overflow: hidden; }
-
 /* ---------- 2a. rollover: the two opening choices ---------- */
 .roll-mode {
   border-color: var(--line);

@@ -847,7 +847,6 @@
             : state.mode === 'summary' ? 'مستند' : 'سطر';
     refs.count.textContent = `${SamDB.fmt(res.rows.length)} ${countUnit}`;
     refs.totals.innerHTML = totalsHtml();
-    if (refs.totalsTbl) refs.totalsTbl.innerHTML = totalsTableHtml(state.res.totals);
 
     /* V10 — the screen grid must never squeeze a word into a column of
        letters. Every column keeps the width it asked for, the table grows
@@ -898,10 +897,16 @@
     if (!refs) return;
     try {
       state.res = await SamDB.call('docReport', filters());
-      /* V13 — the unit breakdown belongs to the GRAND TOTAL only, never to
-         every row: the customer asked for one clean line per item and the
-         per-unit split only inside the totals area (on request). */
+      /* V13 — «الإجمالي فقط» is the default: the main grid stays clean and
+         the unit breakdown column appears inside the main table only when
+         the customer chooses «الإجمالي مع التفصيل». */
       state.res.rows = state.res.rows || [];
+      if (state.unitDetail === 'split') {
+        state.res.rows = state.res.rows.map((row) => ({ ...row, unitBreakdown: rowUnitBreakdown(row) }));
+        if (state.res.rows.some((row) => row.unitBreakdown)) {
+          state.res.columns.push({ key: 'unitBreakdown', label: 'تفصيل الكمية بالوحدات' });
+        }
+      }
       state.ran = true;
       paint();
     } catch (e) {
@@ -955,36 +960,6 @@
       + `<table class="tbl" style="width:100%;table-layout:fixed"><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
-  /* V13 — the totals as a real TABLE on the screen too, not only cards and
-     not only on the paper: one row per unit, one number by default and the
-     full breakdown (sound/damaged · in/out · opening) only when the
-     customer chooses «الإجمالي مع التفصيل». */
-  function totalsTableHtml(t) {
-    if (!t) return '';
-    if (isAdvanced()) return advancedTotalsTable(t);
-    if (isCustomerRaw()) return customerRawTotalsTable(t);
-    const split = state.unitDetail === 'split';
-    const units = t.byUnit || [];
-    if (!units.length) return '';
-    const wrap = (heads, rows) => '<div class="dr-units-table"><b>الإجماليات — كل وحدة على حدة</b>'
-      + `<table class="tbl"><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table></div>`;
-    if (state.kind === 'warehouse_flow') {
-      const heads = split
-        ? '<th>الوحدة</th><th>وارد</th><th>صادر</th><th>الصافي</th>'
-        : '<th>الوحدة</th><th>الصافي</th>';
-      const rows = units.map((u) => split
-        ? `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.inQty)}</td><td>${SamDB.fmt(u.outQty)}</td><td>${SamDB.fmt(u.net)}</td></tr>`
-        : `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.net)}</td></tr>`).join('');
-      return wrap(heads, rows);
-    }
-    const heads = '<th>الوحدة</th><th>الكمية</th><th>كراتين</th><th>أكياس</th>'
-      + (split ? '<th>سليم</th><th>تالف</th>' : '');
-    const rows = units.map((u) => `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.pieces)}</td>`
-      + `<td>${SamDB.fmt(u.cartons)}</td><td>${SamDB.fmt(u.bags)}</td>`
-      + (split ? `<td>${SamDB.fmt(u.good || 0)}</td><td>${SamDB.fmt(u.defect || 0)}</td>` : '')
-      + '</tr>').join('');
-    return wrap(heads, rows);
-  }
 
   function advancedSheetHead(t) {
     const per = state.period === 'all' ? 'كل الفترات' : `${state.from} ← ${state.to}`;
@@ -1426,7 +1401,6 @@
       paper: document.getElementById('drPaper'),
       cols: document.getElementById('drCols'),
       totals: document.getElementById('drTotals'),
-      totalsTbl: document.getElementById('drTotalsTbl'),
       title: document.getElementById('drTitle'),
       count: document.getElementById('drCount'),
       tbl: document.getElementById('drTbl'),

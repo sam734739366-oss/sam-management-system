@@ -545,22 +545,6 @@
     host.innerHTML = html;
   }
 
-  /* V13 — the same totals as a real TABLE under the cards: one row per
-     unit. Only «المتبقي» shows by default; ticking «وارد» and/or «صادر»
-     adds those columns (the breakdown) beside it, on screen and on paper. */
-  function unitTotalsTable(layout) {
-    const units = (layout.res.totalsByUnit || []);
-    if (!units.length) return '';
-    const rows = units.map((u) => `<tr><td>${esc(u.unit)}</td>`
-      + layout.movements.map((m) => `<td>${SamDB.fmt(u[m.key])}</td>`).join('')
-      + (state.includeOpening ? `<td>${SamDB.fmt(u.opening)}</td>` : '') + '</tr>').join('');
-    return '<div class="dr-units-table"><b>الإجماليات — كل شيء بوحدته</b>'
-      + '<table class="tbl"><thead><tr><th>الوحدة</th>'
-      + layout.movements.map((m) => `<th>${m.label}</th>`).join('')
-      + (state.includeOpening ? '<th>الافتتاحي</th>' : '') + '</tr></thead>'
-      + `<tbody>${rows}</tbody></table></div>`;
-  }
-
   function initUi() {
     if (!whCombo) {
       whCombo = combo(document.getElementById('dWh'), {
@@ -886,7 +870,6 @@
       sumTbl: document.getElementById('dailySumTbl'),
       foot: document.getElementById('dailyFoot'),
       units: document.getElementById('dUnitTotals'),
-      unitsTbl: document.getElementById('dailyUnitsTbl'),
       empty: document.getElementById('dailyEmpty')
     };
     paintInto(screen, layout);
@@ -926,7 +909,6 @@
         + (layout.packsOn ? '<span class="dim">الكراتين والأكياس: قراءة فقط — الحسبة على الحبة</span>' : '');
     }
     paintUnitTotals(t.units, layout);
-    if (t.unitsTbl) t.unitsTbl.innerHTML = unitTotalsTable(layout);
 
     const hasRows = rows.length > 0;
     emptyState(t.empty, {
@@ -1144,8 +1126,7 @@
     card.innerHTML = `<div class="tbl-wrap tall"><table class="tbl" id="dwTbl"></table></div>
       <div class="empty" id="dwEmpty"></div>
       <div class="report-foot" id="dwFoot"></div>
-      <div class="dr-totals" id="dwUnitTotals" style="margin-top:10px"></div>
-      <div class="dr-totals-tbl" id="dwUnitTotalsTbl"></div>`;
+      <div class="dr-totals" id="dwUnitTotals" style="margin-top:10px"></div>`;
     wrap.appendChild(card);
 
     /* --- the per-warehouse summary --- */
@@ -1160,7 +1141,6 @@
       sumTbl: sum.querySelector('#dwSumTbl'),
       foot: card.querySelector('#dwFoot'),
       units: card.querySelector('#dwUnitTotals'),
-      unitsTbl: card.querySelector('#dwUnitTotalsTbl'),
       empty: card.querySelector('#dwEmpty')
     };
     winNodes = nodes;
