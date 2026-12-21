@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS fiscal_years (
   start_date TEXT NOT NULL,
   end_date TEXT NOT NULL,
   is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0,1)),
+  opening_mode TEXT NOT NULL DEFAULT 'carry',
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   CHECK (start_date <= end_date)
@@ -881,8 +882,26 @@ function init(userDataDir) {
   }
   seedDefaults();
   ensureReadyTemplates();
+  ensureFiscalOpeningMode();
   ensureCurrentFiscalYear();
   return { path: dbPath };
+}
+
+/**
+ * V13 — a year may open in one of two ways:
+ *   carry → the opening balances come from the ledger (the old behaviour);
+ *   zero  → the year starts at zero and the customer enters the stocktake.
+ * An old database gains the column with the safe default.
+ */
+function ensureFiscalOpeningMode() {
+  const cols = db.prepare('PRAGMA table_info(fiscal_years)').all().map((c) => c.name);
+  if (!cols.includes('opening_mode')) {
+    db.exec("ALTER TABLE fiscal_years ADD COLUMN opening_mode TEXT NOT NULL DEFAULT 'carry'");
+  }
+  const rollCols = db.prepare('PRAGMA table_info(fiscal_rollovers)').all().map((c) => c.name);
+  if (!rollCols.includes('opening_mode')) {
+    db.exec("ALTER TABLE fiscal_rollovers ADD COLUMN opening_mode TEXT NOT NULL DEFAULT 'carry'");
+  }
 }
 
 /**
@@ -1245,7 +1264,7 @@ function listParties(search = '', type = '') {
   return db.prepare(
     `SELECT p.*,
             (SELECT COUNT(DISTINCT m.doc_type || '-' || m.doc_id) FROM stock_moves m
-              WHERE m.party_id = p.id AND m.doc_type <> 'opening') AS doc_count
+              WHERE m.party_id = p.id AND m.doc_type NOT IN ('opening','reset','stocktake')) AS doc_count
      FROM parties p
      WHERE (?='' OR p.name LIKE ? OR IFNULL(p.phone,'') LIKE ? OR IFNULL(p.notes,'') LIKE ?)
        AND (?='' OR p.type = ? OR p.type = 'both')
@@ -1274,7 +1293,7 @@ function updateParty(id, p) {
 }
 
 function partyImpact(id) {
-  const docs = db.prepare("SELECT COUNT(*) AS c FROM stock_moves WHERE party_id=? AND doc_type<>'opening'").get(id).c;
+  const docs = db.prepare("SELECT COUNT(*) AS c FROM stock_moves WHERE party_id=? AND doc_type NOT IN ('opening','reset','stocktake')").get(id).c;
   return { party: getParty(id), docs };
 }
 
@@ -1365,6 +1384,8 @@ const DOC_PER_LINE_WH = ['prod_receipt', 'prod_issue', 'gate_in', 'gate_out', 'a
 const DOC_LABELS_ALL = {
   ...Object.fromEntries(Object.entries(DOC_KINDS).map(([k, v]) => [k, v.ar])),
   opening: 'رصيد افتتاحي',
+  reset: 'تصفير بداية سنة',
+  stocktake: 'رصيد جرد',
   issue: 'صرف إنتاج (سجل قديم)',
   receipt: 'استلام إنتاج (سجل قديم)',
   bags: 'أكياس مستخدمة',
@@ -2350,6 +2371,7 @@ function fiscalYearsList() {
     startDate: row.start_date,
     endDate: row.end_date,
     isActive: !!row.is_active,
+    openingMode: row.opening_mode === 'zero' ? 'zero' : 'carry',
     rolledAt: row.rolled_at || null,
     rolloverItems: row.rolloverItems || 0,
     rolloverParties: row.rolloverParties || 0,
@@ -2373,6 +2395,7 @@ function fiscalYearSave(payload) {
   const name = String(p.name || '').trim();
   const startDate = String(p.startDate || '');
   const endDate = String(p.endDate || '');
+  const openingMode = p.openingMode === 'zero' ? 'zero' : 'carry';
   let id = p.id == null || p.id === '' ? null : Number(p.id);
   if (!name || name.length > 60) throw new Error('اسم السنة المالية مطلوب وبحد أقصى 60 حرفاً');
   if (!validIsoDate(startDate) || !validIsoDate(endDate) || startDate > endDate) {
@@ -2395,15 +2418,15 @@ function fiscalYearSave(payload) {
     if (p.isActive) db.prepare('UPDATE fiscal_years SET is_active=0 WHERE is_active=1').run();
     if (id == null) {
       const result = db.prepare(
-        'INSERT INTO fiscal_years(name,start_date,end_date,is_active) VALUES(?,?,?,?)'
-      ).run(name, startDate, endDate, p.isActive ? 1 : 0);
+        'INSERT INTO fiscal_years(name,start_date,end_date,is_active,opening_mode) VALUES(?,?,?,?,?)'
+      ).run(name, startDate, endDate, p.isActive ? 1 : 0, openingMode);
       const newId = Number(result.lastInsertRowid);
       if (p.isActive) setSetting('fiscal.view_year_id', String(newId));
       return newId;
     }
     const result = db.prepare(
-      "UPDATE fiscal_years SET name=?,start_date=?,end_date=?,is_active=?,updated_at=datetime('now','localtime') WHERE id=?"
-    ).run(name, startDate, endDate, p.isActive ? 1 : 0, id);
+      "UPDATE fiscal_years SET name=?,start_date=?,end_date=?,is_active=?,opening_mode=?,updated_at=datetime('now','localtime') WHERE id=?"
+    ).run(name, startDate, endDate, p.isActive ? 1 : 0, openingMode, id);
     if (!result.changes) throw new Error('السنة المالية غير موجودة');
     if (p.isActive) setSetting('fiscal.view_year_id', String(id));
     return id;
@@ -2472,6 +2495,7 @@ async function fiscalYearRollover(payload) {
   const name = String(p.name || '').trim();
   const startDate = String(p.startDate || '');
   const endDate = String(p.endDate || '');
+  const openingMode = p.openingMode === 'zero' ? 'zero' : 'carry';
   const sourceId = p.sourceYearId == null || p.sourceYearId === '' ? null : Number(p.sourceYearId);
   if (!name || name.length > 60) throw new Error('اسم السنة المالية مطلوب وبحد أقصى 60 حرفاً');
   if (!validIsoDate(startDate) || !validIsoDate(endDate) || startDate > endDate) {
@@ -2509,29 +2533,137 @@ async function fiscalYearRollover(payload) {
 
   const tx = db.transaction(() => {
     const inserted = db.prepare(
-      'INSERT INTO fiscal_years(name,start_date,end_date,is_active) VALUES(?,?,?,0)'
-    ).run(name, startDate, endDate);
+      'INSERT INTO fiscal_years(name,start_date,end_date,is_active,opening_mode) VALUES(?,?,?,?,?)'
+    ).run(name, startDate, endDate, 0, openingMode);
     const yearId = Number(inserted.lastInsertRowid);
     db.prepare('UPDATE fiscal_years SET is_active=0 WHERE is_active=1').run();
     db.prepare('UPDATE fiscal_years SET is_active=1 WHERE id=?').run(yearId);
+    /* «بدون أرصدة»: every carried balance is closed to zero on the first
+       day of the new year with one reset row per item/warehouse/bucket.
+       Nothing is deleted and the previous year is untouched; the customer
+       then enters the stocktake on the same day, and the two rows cancel
+       out to exactly the counted quantity. */
+    if (openingMode === 'zero' && opening.length) {
+      const pad = db.prepare(`INSERT INTO stock_moves
+        (item_id,warehouse_id,bucket,piece_delta,carton_qty,bag_qty,doc_type,doc_no,party_id,is_customer,note,move_date)
+        VALUES(?,?,?,?,0,0,'reset',?,?,?,?,?)`);
+      opening.forEach((row) => {
+        if (!Number(row.pieces)) return;
+        pad.run(row.itemId, row.warehouseId, row.bucket, -Number(row.pieces),
+          `RS-${startDate}`, row.isCustomer ? row.partyId : null, row.isCustomer ? 1 : 0,
+          `تصفير بداية السنة — ${name}`, startDate);
+      });
+    }
     db.prepare(`INSERT INTO fiscal_rollovers
-      (year_id,source_year_id,year_name,start_date,item_count,party_count,total_pieces,opening_json)
-      VALUES(?,?,?,?,?,?,?,?)`).run(
+      (year_id,source_year_id,year_name,start_date,item_count,party_count,total_pieces,opening_json,opening_mode)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(
       yearId, source ? source.id : null, name, startDate,
-      items.size, parties.size, totalPieces, JSON.stringify(opening)
+      items.size, parties.size, openingMode === 'zero' ? 0 : totalPieces,
+      JSON.stringify(openingMode === 'zero' ? [] : opening), openingMode
     );
     setSetting('fiscal.view_year_id', String(yearId));
     return yearId;
   });
   const yearId = tx();
   return {
-    yearId, name, startDate, endDate,
+    yearId, name, startDate, endDate, openingMode,
     itemCount: items.size, partyCount: parties.size,
-    rowCount: opening.length, totalPieces,
+    rowCount: openingMode === 'zero' ? 0 : opening.length,
+    totalPieces: openingMode === 'zero' ? 0 : totalPieces,
     sourceYear: source ? source.name : null,
     backupPath: backup ? backup.path : null,
     backupSize: backup ? backup.size : 0
   };
+}
+
+/* =====================================================================
+   V13 — «أرصدة الجرد»: after a zero rollover the customer counts the
+   warehouse and types the result. The counts are written as opening
+   rows on the first day of the year, so they lift the balance from zero
+   to the counted number without ever touching the flows of the period.
+   ===================================================================== */
+function fiscalStocktakeData(yearId) {
+  const yearIdNum = Number(yearId);
+  const year = db.prepare('SELECT id,name,start_date,end_date,opening_mode FROM fiscal_years WHERE id=?').get(yearIdNum);
+  if (!year) throw new Error('السنة المالية غير موجودة');
+  const warehouses = listWarehouses().map((w) => ({ id: w.id, name: w.name }));
+  const items = db.prepare(
+    "SELECT id, code, name, base_unit AS unit, IFNULL(category,'') AS category FROM items WHERE is_active=1 ORDER BY name"
+  ).all();
+  const saved = db.prepare(`SELECT item_id AS itemId, warehouse_id AS warehouseId, bucket, SUM(piece_delta) AS pieces
+    FROM stock_moves WHERE doc_type='stocktake' AND move_date=? GROUP BY item_id,warehouse_id,bucket`).all(year.start_date);
+  const map = {};
+  saved.forEach((r) => {
+    const key = `${r.itemId}:${r.warehouseId}:${r.bucket}`;
+    map[key] = Number(r.pieces);
+  });
+  return {
+    year: { id: year.id, name: year.name, startDate: year.start_date, endDate: year.end_date, openingMode: year.opening_mode || 'carry' },
+    warehouses,
+    items,
+    saved: map
+  };
+}
+
+function fiscalStocktakeSave(payload) {
+  const p = payload || {};
+  const yearId = Number(p.yearId);
+  const year = db.prepare('SELECT id,name,start_date,opening_mode FROM fiscal_years WHERE id=?').get(yearId);
+  if (!year) throw new Error('السنة المالية غير موجودة');
+  const entries = Array.isArray(p.entries) ? p.entries : [];
+  const clean = entries
+    .map((e) => ({
+      itemId: Number(e.itemId), warehouseId: Number(e.warehouseId),
+      bucket: e.bucket === 'defect' ? 'defect' : 'good',
+      pieces: Math.round((Number(e.pieces) || 0) * 10000) / 10000
+    }))
+    .filter((e) => e.itemId > 0 && e.warehouseId > 0 && e.pieces !== 0);
+  const tx = db.transaction(() => {
+    db.prepare("DELETE FROM stock_moves WHERE doc_type='stocktake' AND move_date=? AND note LIKE 'جرد بداية السنة%'")
+      .run(year.start_date);
+    const ins = db.prepare(`INSERT INTO stock_moves
+      (item_id,warehouse_id,bucket,piece_delta,carton_qty,bag_qty,doc_type,doc_no,note,move_date)
+      VALUES(?,?,?,?,0,0,'stocktake',?,?,?)`);
+    clean.forEach((e) => {
+      ins.run(e.itemId, e.warehouseId, e.bucket, e.pieces, `ST-${year.start_date}`,
+        `جرد بداية السنة — ${year.name}`, year.start_date);
+    });
+    return clean.length;
+  });
+  const count = tx();
+  return { yearId, startDate: year.start_date, rows: count };
+}
+
+function fiscalStocktakeClear(payload) {
+  const yearId = Number((payload || {}).yearId);
+  const year = db.prepare('SELECT id,name,start_date FROM fiscal_years WHERE id=?').get(yearId);
+  if (!year) throw new Error('السنة المالية غير موجودة');
+  const n = db.prepare("DELETE FROM stock_moves WHERE doc_type='stocktake' AND move_date=? AND note LIKE 'جرد بداية السنة%'")
+    .run(year.start_date).changes;
+  return { yearId, removed: n };
+}
+
+/** closing balances of a year (every move inside the year included) */
+function fiscalYearBalancesExport(yearId) {
+  const year = db.prepare('SELECT id,name,start_date,end_date FROM fiscal_years WHERE id=?').get(Number(yearId));
+  if (!year) throw new Error('السنة المالية غير موجودة');
+  const rows = db.prepare(`
+    SELECT m.item_id AS itemId, i.code AS itemCode, i.name AS itemName, i.base_unit AS unit,
+           w.name AS warehouseName, m.bucket,
+           CASE WHEN m.is_customer=1 THEN 'مادة عميل' ELSE 'مخزون الشركة' END AS owner,
+           COALESCE(CASE WHEN m.is_customer=1 THEN p.name END,'') AS partyName,
+           SUM(m.piece_delta) AS pieces
+    FROM stock_moves m
+    JOIN items i ON i.id=m.item_id
+    JOIN warehouses w ON w.id=m.warehouse_id
+    LEFT JOIN parties p ON p.id=m.party_id
+    WHERE m.move_date <= ?
+    GROUP BY m.item_id,i.code,i.name,i.base_unit,w.name,m.bucket,m.is_customer,
+             CASE WHEN m.is_customer=1 THEN p.name END
+    HAVING SUM(m.piece_delta)<>0
+    ORDER BY i.name, w.name, m.bucket
+  `).all(year.end_date).map((r) => ({ ...r, pieces: Number(r.pieces) || 0, bucket: r.bucket === 'defect' ? 'تالف' : 'سليم' }));
+  return { year: { id: year.id, name: year.name, startDate: year.start_date, endDate: year.end_date }, rows };
 }
 
 function fiscalRolloverInfo(yearId) {
@@ -2547,6 +2679,7 @@ function fiscalRolloverInfo(yearId) {
     itemCount: row.item_count,
     partyCount: row.party_count,
     totalPieces: row.total_pieces,
+    openingMode: row.opening_mode === 'zero' ? 'zero' : 'carry',
     createdAt: row.created_at,
     opening
   };
@@ -3429,7 +3562,7 @@ function dailyReport(filters = {}) {
      customer asked for it to disappear from the reports unless he asks for
      it. It stays in the BALANCE (that is the true stock) and it is reported
      as a number of its own so the screen can show it in a separate column. */
-  const openWhere = filters.includeOpening === true ? '' : "AND m.doc_type <> 'opening'";
+  const openWhere = filters.includeOpening === true ? '' : "AND m.doc_type NOT IN ('opening','reset','stocktake')";
 
   /* V9 — the daily report takes the same filters as the document reports.
      An empty value means «الكل»: no constraint at all, not a match on ''. */
@@ -4457,9 +4590,12 @@ function docReport(filters = {}) {
   const unitMap = {};
   detail.forEach((r) => {
     const u = r.baseUnit;
-    if (!unitMap[u]) unitMap[u] = { unit: u, pieces: 0, cartons: 0, bags: 0, lines: 0 };
+    if (!unitMap[u]) unitMap[u] = { unit: u, pieces: 0, good: 0, defect: 0, cartons: 0, bags: 0, lines: 0 };
     unitMap[u].pieces += r.pieces; unitMap[u].cartons += r.cartons;
     unitMap[u].bags += r.bags; unitMap[u].lines += 1;
+    /* V13 — the sound/damaged split of every unit is available for the
+       optional «الإجمالي مع التفصيل» view only; the default stays one number. */
+    if (r.bucket === 'defect') unitMap[u].defect += r.pieces; else unitMap[u].good += r.pieces;
   });
 
   const rows = mode === 'summary' ? summary : aggregateRows;
@@ -4765,10 +4901,16 @@ function itemMoveConditions(filters = {}, opening = false) {
   const from = String(filters.dateFrom || '').trim();
   const to = String(filters.dateTo || '').trim();
   if (opening) {
-    where.push(from ? "(m.doc_type='opening' OR m.move_date < ?)" : "m.doc_type='opening'");
-    if (from) params.push(from);
+    /* V13 — «بدون أرصدة» closes the carried balance with reset rows and
+       lifts it with the stocktake, both dated the first day of the year.
+       For any period starting on/after that day they are the OPENING of
+       the period, never an in/out movement. */
+    where.push(from
+      ? "(m.doc_type='opening' OR m.move_date < ? OR (m.doc_type IN ('reset','stocktake') AND m.move_date = ?))"
+      : "m.doc_type='opening'");
+    if (from) params.push(from, from);
   } else {
-    where.push("m.doc_type <> 'opening'");
+    where.push("m.doc_type NOT IN ('opening','reset','stocktake')");
     if (from) { where.push('m.move_date >= ?'); params.push(from); }
     if (to) { where.push('m.move_date <= ?'); params.push(to); }
     const docIds = idList(filters.docIds);
@@ -4946,7 +5088,7 @@ function stockFlowReport(filters = {}) {
   if (to) { where.push('m.move_date <= ?'); params.push(to); }
   /* the opening is not a movement of the period, and the material of the
      customers is not ours — both stay out until they are asked for */
-  if (filters.includeOpening !== true) where.push("m.doc_type <> 'opening'");
+  if (filters.includeOpening !== true) where.push("m.doc_type NOT IN ('opening','reset','stocktake')");
   if (filters.includeCustomer !== true) where.push('m.is_customer = 0');
   const whIds = idList(filters.warehouseId);
   if (whIds.length) { where.push(`m.warehouse_id IN (${holes(whIds)})`); params.push(...whIds); }
@@ -5453,6 +5595,10 @@ module.exports = {
   fiscalOpeningAt,
   fiscalYearRollover,
   fiscalRolloverInfo,
+  fiscalStocktakeData,
+  fiscalStocktakeSave,
+  fiscalStocktakeClear,
+  fiscalYearBalancesExport,
   fiscalViewYear,
   setFiscalViewYear,
   listSettings,

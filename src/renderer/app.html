@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="css/smartreports.css" />
   <link rel="stylesheet" href="css/v11.css" />
   <link rel="stylesheet" href="css/v12.css" />
+<link rel="stylesheet" href="css/v13.css" />
   <!-- MUST stay last: it carries the @page rules, and Chromium takes the
        last matching @page rule for the paper size. -->
   <link rel="stylesheet" href="css/print.css" />
@@ -624,6 +625,7 @@
         </div>
 
         <div class="dr-totals" id="drTotals"></div>
+        <div class="dr-totals-tbl" id="drTotalsTbl"></div>
 
         <div class="card" style="margin-top:14px">
           <div class="card-head">
@@ -735,6 +737,13 @@
                   <label class="field"><span>من تاريخ</span><input class="input" id="fiscalStart" type="date" /></label>
                   <label class="field"><span>إلى تاريخ</span><input class="input" id="fiscalEnd" type="date" /></label>
                 </div>
+                <label class="field" style="margin-top:12px"><span>طريقة فتح السنة الجديدة</span>
+                  <select class="input" id="fiscalOpeningMode">
+                    <option value="carry">بالأرصدة: ترحيل متبقي كل صنف من السنة السابقة كما هو</option>
+                    <option value="zero">بدون أرصدة: السنة الجديدة تبدأ صفراً ثم تُدخل أرصدة الجرد</option>
+                  </select>
+                </label>
+                <p class="foot-note">«بالأرصدة» ينقل متبقي كل صنف تلقائياً. «بدون أرصدة» يبقي الأصناف وأسماء العملاء والموردين ويفتح السنة برصيد صفر، ثم تُدخل الكميات المقروءة بعد الجرد من زر «إدخال أرصدة الجرد» في جدول السنوات المحفوظة. في الحالتين تبقى السنة السابقة كاملة ويمكن تصدير أرصدتها إلى Excel.</p>
                 <label class="check-row" style="margin-top:12px"><input type="checkbox" id="fiscalActive" checked /><span>تفعيل هذه السنة المالية</span></label>
                 <p class="foot-note">عند تفعيل فترة جديدة تُلغى صفة «نشطة» عن السابقة فقط؛ تبقى مستنداتها وحركاتها كما هي. ويُعاد احتساب رصيد البداية تلقائياً إذا عُدّل مستند تاريخي.</p>
               </div>
@@ -875,6 +884,7 @@
 
         <div class="kpi-row" id="dailyKpis" style="margin-top:14px"></div>
         <div class="dr-totals" id="dUnitTotals" style="margin-top:10px"></div>
+        <div class="dr-totals-tbl" id="dailyUnitsTbl"></div>
 
         <div class="card" style="margin-top:14px">
           <div class="card-head">

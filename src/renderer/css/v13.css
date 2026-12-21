@@ -1,0 +1,116 @@
+/* =====================================================================
+   V13 — uniform boxes + fiscal helpers
+   1) Every table in the program, on the report screens and on the paper,
+      reads with the SAME rhythm: same cell padding, same line height,
+      same vertical centring, same header height. A row never comes out
+      fat beside a thin one because a column was wide and its neighbour
+      narrow: tables keep their declared column widths (fixed layout) and
+      numbers/labels stay on one line.
+   2) The two opening-mode cards of the rollover dialog and the stocktake
+      entry grid.
+   ===================================================================== */
+
+/* ---------- 1. one grid for every table ---------- */
+table.tbl {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+table.tbl > thead > tr > th,
+table.tbl > tbody > tr > td,
+table.tbl > tfoot > tr > td {
+  height: 34px;
+  padding: 6px 8px;
+  line-height: 1.4;
+  vertical-align: middle;
+  box-sizing: border-box;
+}
+table.tbl > thead > tr > th {
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: normal;
+}
+table.tbl > tbody > tr > td {
+  font-size: 13px;
+  /* a long word wraps inside its own box instead of widening the column */
+  overflow-wrap: anywhere;
+}
+/* small labels and numbers never wrap onto a second line */
+table.tbl td.num,
+table.tbl th.num,
+table.tbl td.mono,
+table.tbl td .mono,
+table.tbl td.act,
+table.tbl td .unit-chip {
+  white-space: nowrap;
+}
+
+/* On the paper / preview: the same uniform box in millimetres.
+   print.css keeps the font size and colours; this only evens the boxes. */
+.sheet table.tbl > thead > tr > th,
+.sheet table.tbl > tbody > tr > td {
+  height: 8mm;
+  vertical-align: middle;
+}
+.sheet table.tbl td .sub,
+.sheet table.tbl th .sub {
+  display: inline-block;
+  margin-inline-start: 2mm;
+}
+/* a table inside a report totals block sits in the same grid */
+.dr-totals,
+.report-totals {
+  align-items: stretch;
+}
+
+/* ---------- 1b. the totals table under the cards (screen + window) ---------- */
+.dr-totals-tbl { margin-top: 10px; }
+.dr-totals-tbl:empty { display: none; }
+.dr-totals-tbl > div,
+.dr-units-table {
+  margin-top: 0 !important;
+  padding: 10px 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+  box-shadow: var(--shadow-s);
+}
+.dr-totals-tbl > div > b,
+.dr-units-table > b {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.dr-totals-tbl .tbl,
+.dr-units-table .tbl { border-radius: 10px; overflow: hidden; }
+
+/* ---------- 2a. rollover: the two opening choices ---------- */
+.roll-mode {
+  border-color: var(--line);
+  background: var(--card, #fff);
+  transition: border-color .15s ease, background .15s ease;
+}
+.roll-mode:hover { border-color: var(--brand); }
+.roll-mode:has(input:checked) {
+  border-color: var(--brand);
+  background: var(--brand-050, #eef7f4);
+  box-shadow: 0 0 0 2px var(--brand-050, #eef7f4);
+}
+.roll-mode input { accent-color: var(--brand); width: 16px; height: 16px; }
+
+/* ---------- 2b. stocktake entry grid ---------- */
+.stocktake-modal { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.stocktake-modal .st-tools { display: flex; align-items: center; gap: 10px; }
+.stocktake-modal .st-tools .input { flex: 1 1 260px; max-width: 360px; }
+.stocktake-modal .tbl-wrap { max-height: 58vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+.stocktake-modal .st-tbl { table-layout: auto; width: 100%; }
+.stocktake-modal .st-tbl th,
+.stocktake-modal .st-tbl td { padding: 4px 6px; height: 38px; white-space: nowrap; }
+.stocktake-modal .st-tbl .st-name { min-width: 190px; max-width: 280px; white-space: normal; }
+.stocktake-modal .st-tbl .st-name .sub { display: block; font-size: 11px; direction: ltr; text-align: start; }
+.stocktake-modal .st-input { width: 74px; height: 30px; padding: 2px 6px; text-align: center; font-weight: 700; }
+.stocktake-modal .st-tbl tr.st-filled td { background: var(--brand-050, #eef7f4); }
+.stocktake-modal .st-tbl tr.st-hide { display: none; }

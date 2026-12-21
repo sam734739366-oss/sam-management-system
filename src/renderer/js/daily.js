@@ -23,7 +23,7 @@
      same way on every screen — and it is remembered between openings.
      ===================================================================== */
   const PACKS_KEY = 'sam.packs.v1';
-  const OPTIONS_KEY = 'sam.daily.options.v1';
+  const OPTIONS_KEY = 'sam.daily.options.v2';
 
   /** the customer's choice: on (the default) or off */
   function readPacks() {
@@ -39,13 +39,16 @@
 
   /** Display choices only: the backend always receives the complete report. */
   function readDailyOptions() {
-    const fallback = { showIncoming: true, showOutgoing: true, warehouseMode: 'detail' };
+    /* V13 — the default is the GRAND TOTAL ONLY: incoming/outgoing columns
+       (and with them the per-unit breakdown) appear only when the customer
+       ticks them. */
+    const fallback = { showIncoming: false, showOutgoing: false, warehouseMode: 'detail' };
     try {
       const saved = JSON.parse(window.localStorage.getItem(OPTIONS_KEY) || 'null');
       if (!saved || typeof saved !== 'object') return fallback;
       return {
-        showIncoming: saved.showIncoming !== false,
-        showOutgoing: saved.showOutgoing !== false,
+        showIncoming: saved.showIncoming === true,
+        showOutgoing: saved.showOutgoing === true,
         warehouseMode: saved.warehouseMode === 'aggregate' || (!saved.warehouseMode && saved.itemTotalOnly === true)
           ? 'aggregate' : 'detail'
       };
@@ -525,13 +528,10 @@
     const view = layout || reportLayout();
     const units = (view && view.res.totalsByUnit) || [];
     if (!units.length) { host.innerHTML = ''; return; }
-    const card = (label, value, unit, cls) => `<div class="dr-tot ${cls || ''}">`
-      + `<span class="lbl">${esc(label)}</span><b>${SamDB.fmt(SamDB.n(value))}</b><span class="unit">${esc(unit)}</span></div>`;
+    /* V13 — one card per unit, showing ONLY that unit's balance by default.
+       The incoming/outgoing lines appear only when the customer ticks those
+       columns on. No more "كل الوحدات" cards mixing covers with ampoules. */
     let html = '';
-    if (state.showIncoming) html += card('إجمالي الوارد', view.totals.inQty, 'كل الوحدات', 'docs');
-    if (state.showOutgoing) html += card('إجمالي الصادر', view.totals.outQty, 'كل الوحدات', 'lines');
-    html += card('إجمالي المتبقي', view.totals.balance, 'كل الوحدات', 'money');
-    if (state.includeOpening) html += card('الرصيد الافتتاحي', view.totals.opening, 'كل الوحدات', 'unit');
     units.forEach((u) => {
       const parts = [];
       if (state.showIncoming) parts.push(`وارد ${SamDB.fmt(u.inQty)}`);
@@ -543,6 +543,22 @@
         + '</div>';
     });
     host.innerHTML = html;
+  }
+
+  /* V13 — the same totals as a real TABLE under the cards: one row per
+     unit. Only «المتبقي» shows by default; ticking «وارد» and/or «صادر»
+     adds those columns (the breakdown) beside it, on screen and on paper. */
+  function unitTotalsTable(layout) {
+    const units = (layout.res.totalsByUnit || []);
+    if (!units.length) return '';
+    const rows = units.map((u) => `<tr><td>${esc(u.unit)}</td>`
+      + layout.movements.map((m) => `<td>${SamDB.fmt(u[m.key])}</td>`).join('')
+      + (state.includeOpening ? `<td>${SamDB.fmt(u.opening)}</td>` : '') + '</tr>').join('');
+    return '<div class="dr-units-table"><b>الإجماليات — كل شيء بوحدته</b>'
+      + '<table class="tbl"><thead><tr><th>الوحدة</th>'
+      + layout.movements.map((m) => `<th>${m.label}</th>`).join('')
+      + (state.includeOpening ? '<th>الافتتاحي</th>' : '') + '</tr></thead>'
+      + `<tbody>${rows}</tbody></table></div>`;
   }
 
   function initUi() {
@@ -870,6 +886,7 @@
       sumTbl: document.getElementById('dailySumTbl'),
       foot: document.getElementById('dailyFoot'),
       units: document.getElementById('dUnitTotals'),
+      unitsTbl: document.getElementById('dailyUnitsTbl'),
       empty: document.getElementById('dailyEmpty')
     };
     paintInto(screen, layout);
@@ -909,6 +926,7 @@
         + (layout.packsOn ? '<span class="dim">الكراتين والأكياس: قراءة فقط — الحسبة على الحبة</span>' : '');
     }
     paintUnitTotals(t.units, layout);
+    if (t.unitsTbl) t.unitsTbl.innerHTML = unitTotalsTable(layout);
 
     const hasRows = rows.length > 0;
     emptyState(t.empty, {
@@ -1126,7 +1144,8 @@
     card.innerHTML = `<div class="tbl-wrap tall"><table class="tbl" id="dwTbl"></table></div>
       <div class="empty" id="dwEmpty"></div>
       <div class="report-foot" id="dwFoot"></div>
-      <div class="dr-totals" id="dwUnitTotals" style="margin-top:10px"></div>`;
+      <div class="dr-totals" id="dwUnitTotals" style="margin-top:10px"></div>
+      <div class="dr-totals-tbl" id="dwUnitTotalsTbl"></div>`;
     wrap.appendChild(card);
 
     /* --- the per-warehouse summary --- */
@@ -1141,6 +1160,7 @@
       sumTbl: sum.querySelector('#dwSumTbl'),
       foot: card.querySelector('#dwFoot'),
       units: card.querySelector('#dwUnitTotals'),
+      unitsTbl: card.querySelector('#dwUnitTotalsTbl'),
       empty: card.querySelector('#dwEmpty')
     };
     winNodes = nodes;

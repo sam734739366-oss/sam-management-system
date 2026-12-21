@@ -365,10 +365,21 @@ async function run() {
   const windowIds = { tbl: 'dwTbl', sumTbl: 'dwSumTbl', kpis: 'dwKpis', foot: 'dwFoot', units: 'dwUnitTotals', empty: 'dwEmpty', incoming: 'dwIncoming', outgoing: 'dwOutgoing', grand: 'dwGrand', mode: 'dwWarehouseMode' };
 
   let screen = await surface(mainIds);
-  check('daily options default to detail with both movements visible',
-    screen.state.showIncoming === true && screen.state.showOutgoing === true
+  /* V13 — the daily report opens on the GRAND TOTAL ONLY: incoming and
+     outgoing are off until the customer ticks them. */
+  check('daily options default to detail with both movements hidden',
+    screen.state.showIncoming === false && screen.state.showOutgoing === false
       && screen.state.warehouseMode === 'detail' && screen.state.itemTotalOnly === false,
     screen.state);
+  check('default screen shows only remaining balances and no movement breakdown',
+    screen.main.head2.join('|') === 'المتبقي|المتبقي|المتبقي'
+      && screen.main.rows.every((row) => row.length === 5)
+      && !screen.units.includes('وارد') && !screen.units.includes('صادر')
+      && screen.units.includes('متبقي'),
+    { main: screen.main, units: screen.units });
+  await setCheckbox('dIncoming', true);
+  await setCheckbox('dOutgoing', true);
+  screen = await surface(mainIds);
   check('main screen has real independent incoming/outgoing controls',
     screen.controls.incoming === true && screen.controls.outgoing === true, screen.controls);
   check('main segmented control has the approved Arabic labels',
@@ -517,18 +528,22 @@ async function run() {
   check('detached segmented control has the approved labels',
     detached.mode.labels.join('|') === 'تفصيل كل مخزن|إجمالي المخازن' && detached.mode.detail,
     detached.mode);
+  /* innerText joins the item code and the name with or without a space
+     depending on the surface's layout width — compare the words, not that
+     rendering gap. */
+  const loose = (value) => JSON.stringify(value).replace(/\s+/g, '');
   check('detached table, KPIs, footnote and unit totals match the main screen',
-    JSON.stringify(detached.main) === JSON.stringify(screen.main)
-      && JSON.stringify(detached.sum) === JSON.stringify(screen.sum)
-      && JSON.stringify(detached.kpis) === JSON.stringify(screen.kpis)
-      && detached.foot === screen.foot && detached.units === screen.units,
+    loose(detached.main) === loose(screen.main)
+      && loose(detached.sum) === loose(screen.sum)
+      && loose(detached.kpis) === loose(screen.kpis)
+      && loose(detached.foot) === loose(screen.foot) && loose(detached.units) === loose(screen.units),
     { detached: detached.main, screen: screen.main });
   await setCheckbox('dwIncoming', false);
   detached = await surface(windowIds);
   screen = await surface(mainIds);
   check('detached incoming toggle updates main state and both surfaces',
     detached.state.showIncoming === false && screen.controls.incoming === false
-      && JSON.stringify(detached.main) === JSON.stringify(screen.main)
+      && loose(detached.main) === loose(screen.main)
       && !detached.units.includes('وارد'),
     { detached: detached.controls, screen: screen.controls });
   check('detached subtitle removes hidden incoming wording',
@@ -560,9 +575,9 @@ async function run() {
       && sameNumbers(screen.sum.rows[0].slice(1), [160, 30, 1030]),
     screen.sum);
   check('aggregate mode is identical on main and detached surfaces',
-    JSON.stringify(detached.main) === JSON.stringify(screen.main)
-      && JSON.stringify(detached.sum) === JSON.stringify(screen.sum)
-      && JSON.stringify(detached.kpis) === JSON.stringify(screen.kpis),
+    loose(detached.main) === loose(screen.main)
+      && loose(detached.sum) === loose(screen.sum)
+      && loose(detached.kpis) === loose(screen.kpis),
     detached.main);
   excel = await js(`SamDaily.excelSpec()`);
   check('aggregate Excel has only grand movement columns and correct totals',
