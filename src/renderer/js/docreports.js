@@ -103,8 +103,8 @@
         if (Array.isArray(raw.buckets)) state.buckets = raw.buckets;
         if (raw.cols && typeof raw.cols === 'object') state.cols = raw.cols;
         if (raw.modes && typeof raw.modes === 'object') state.modes = raw.modes;
-        if (['goods', 'inout'].includes(raw.unitDetail)) state.unitDetail = raw.unitDetail;
-        else if (raw.unitDetail === 'split') state.unitDetail = 'goods';
+        if (raw.unitDetail === 'split' || raw.unitDetail === 'goods' || raw.unitDetail === 'inout') state.unitDetail = 'split';
+        else state.unitDetail = 'total';
       }
     } catch (e) { /* a blocked storage never breaks the report */ }
     state.mode = defaultMode(state.kind);
@@ -130,23 +130,32 @@
   const isDocKind = () => !isAdvanced() && !isCustomerRaw() && !isFlowKind();
   /* Which optional breakdown this kind of report offers:
      المخزون الكلي → سليم/تالف · تقرير الصنف → وارد/صادر.
-     The main-table quantity cells are written in the item's own packs
-     («50 كيس + 40 علبة») in every mode; the option only adds the extra
-     breakdown columns (سليم/تالف or وارد/صادر) in the same pack form. */
+     Packs stay inside the matching columns: the stock snapshot writes its
+     dedicated كراتين/أكياس/وحدات columns in packs while «الإجمالي» and the
+     rest stay raw numbers as before; document and item reports keep packs
+     in their quantity columns, plus the chosen breakdown columns (in/out). */
   const effectiveMode = () => {
-    if (isStockKind()) return state.unitDetail === 'goods' ? 'goods' : 'total';
-    if (isItemReport()) return state.unitDetail === 'inout' ? 'inout' : 'total';
+    if (state.unitDetail !== 'split') return 'total';
+    if (isStockKind()) return 'goods';
+    if (isItemReport()) return 'inout';
     return 'total';
   };
-  const offersUnitDetail = () => isStockKind() || isItemReport();
+  const offersUnitDetail = () => !isCustomerRaw();
+  /* V15 — the stock snapshot keeps «الإجمالي» numeric as before. One column
+     «الكمية بالوحدة» shows the quantity in the item's chosen unit (custom
+     unit if set, else carton, else bag) plus the base-unit remainder. */
+  const STOCK_PACK_KEY = 'unitPack';
+  function stockPackUnit(item) {
+    const units = SamUnits.unitsOf(item);
+    if (!units.length) return null;
+    return units.find((u) => u.key === 'unit') || units.find((u) => u.key === 'cartons') || units.find((u) => u.key === 'bags') || units[0];
+  }
   /* Does this table column show its quantity in the item's packs?
-     pieces in the document reports, total always in the stock snapshot,
-     balance always in the item report, plus the chosen breakdown columns. */
+     pieces in the document reports, the single pack column in the stock
+     snapshot, balance always in the item report, plus the chosen breakdown. */
   function unitQtyColumn(key) {
     if (key === 'pieces' && isDocKind()) return true;
-    if (isStockKind()) {
-      return key === 'total' || (effectiveMode() === 'goods' && (key === 'good' || key === 'defect'));
-    }
+    if (isStockKind()) return key === STOCK_PACK_KEY;
     if (isItemReport()) {
       return key === 'balance' || (effectiveMode() === 'inout' && (key === 'inQty' || key === 'outQty'));
     }
@@ -254,15 +263,13 @@
     }
     const unitField = document.getElementById('drUnitDetailField');
     if (unitField) {
-      unitField.style.display = offersUnitDetail() ? '' : 'none';
+      unitField.style.display = raw ? 'none' : '';
       const unitSel = document.getElementById('drUnitDetail');
       if (unitSel) {
-        const html = '<option value="total">الإجمالي فقط</option>'
-          + (isStockKind()
-            ? '<option value="goods">تفصيل سليم وتالف</option>'
-            : '<option value="inout">تفصيل وارد وصادر</option>');
+        const html = '<option value="total">الإجمالي فقط (بدون تفصيل)</option>'
+          + '<option value="split">الإجمالي مع التفصيل (سليم/تالف — وارد/صادر)</option>';
         if (unitSel.dataset.opts !== html) { unitSel.innerHTML = html; unitSel.dataset.opts = html; }
-        unitSel.value = effectiveMode();
+        unitSel.value = state.unitDetail === 'split' ? 'split' : 'total';
       }
     }
     [refs.from, refs.to, refs.party].forEach((node) => {
@@ -561,7 +568,8 @@
     producedDefect: 14, returned: 14, warehouseName: 18, note: 20
   };
   const narrowRaw = () => isCustomerRaw() && state.paper === 'a5' && state.orient !== 'landscape';
-  const paperColMM = (c) => (narrowRaw() && RAW_A5_MM[c.key]) || COL_MM[c.key] || 24;
+  const isStockPackCol = (c) => isStockKind() && c.key === STOCK_PACK_KEY;
+  const paperColMM = (c) => (narrowRaw() && RAW_A5_MM[c.key]) || (isStockPackCol(c) ? 28 : COL_MM[c.key]) || 24;
   const reportLandscape = (cols = activeColumns()) => {
     if (state.orient === 'landscape') return true;
     if (state.orient !== 'auto') return false;
@@ -612,10 +620,36 @@
     return item;
   }
 
+  /* V15 — the stock snapshot's dedicated pack column: the same quantity read
+     in ONE pack kind with its base-unit remainder («7 كرتون + 58 أمبول»,
+     «44 كيس + 10 أمبول», «66 حزمة + 10 أمبول»). Raw pieces stay in «الإجمالي». */
+  function stockPackCell(row, c, plain) {
+    const n = Math.round(SamDB.n(row.total));
+    if (!n) return plain ? '0' : '<span class="num" style="opacity:.55;font-weight:800">0</span>';
+    const item = unitItem(row.itemId, row);
+    const base = String(item.base_unit || 'حبة').trim() || 'حبة';
+    const fmt = (v) => Math.round(Math.abs(v)).toLocaleString('en-US');
+    const sign = n < 0 ? '-' : '';
+    const u = stockPackUnit(item);
+    if (!u) {
+      const text = `${sign}${fmt(n)} ${base}`;
+      if (plain) return text;
+      const raw = `${quantityFmt(n)} ${base}`.trim();
+      return `<span class="num dr-unit-qty" title="${esc(raw)}" style="font-weight:800;line-height:1.4;color:${NUM_COLOR[c.key] || 'var(--ink)'};white-space:normal;direction:rtl;unicode-bidi:isolate">${esc(text)}</span>`;
+    }
+    const sp = SamUnits.split(item, u.key, Math.abs(n));
+    const body = SamUnits.describe(item, u.key, sp.count, sp.part) || `0 ${u.short}`;
+    const text = sign + body;
+    if (plain) return text;
+    const raw = `${quantityFmt(n)} ${base}`.trim();
+    return `<span class="num dr-unit-qty" title="${esc(raw)}" style="font-weight:800;line-height:1.4;color:${NUM_COLOR[c.key] || 'var(--ink)'};white-space:normal;direction:rtl;unicode-bidi:isolate">${esc(text)}</span>`;
+  }
+
   /* V14 — the quantity itself is written in the item's own packs inside the
      table's own column: «50 كيس + 40 علبة» instead of the raw pieces count.
      A document summary row lists each item of the document on its own line. */
   function unitQtyCell(row, c) {
+    if (isStockPackCol(c)) return stockPackCell(row, c, false);
     const v = row[c.key];
     if (v == null) return null;
     const n = SamDB.n(v);
@@ -638,7 +672,7 @@
     const text = SamUnits.describeMixed(item, n);
     if (!text) return null;
     const raw = `${quantityFmt(n)} ${item.base_unit || ''}`.trim();
-    return `<span class="num dr-unit-qty" title="${esc(raw)}" style="font-weight:800;line-height:1.4;color:${col};white-space:normal">${esc(text)}</span>`;
+    return `<span class="num dr-unit-qty" title="${esc(raw)}" style="font-weight:800;line-height:1.4;color:${col};white-space:normal;direction:rtl;unicode-bidi:isolate">${esc(text)}</span>`;
   }
 
   /* The same quantity as plain text for Excel (one cell, one truth). */

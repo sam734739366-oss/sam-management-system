@@ -3869,10 +3869,7 @@ function totalStockReport(filters = {}) {
       { key: 'factoryTotal', label: 'رصيد المصنع', num: true, fraction: true },
       { key: 'customerTotal', label: 'رصيد عميل النفخ', num: true, fraction: true },
       { key: 'total', label: 'الإجمالي', num: true, fraction: true },
-      { key: 'cartons', label: 'كراتين', num: true, fraction: true },
-      { key: 'bags', label: 'أكياس', num: true, fraction: true },
-      { key: 'unitCount', label: 'وحدات', num: true, fraction: true },
-      { key: 'unitLabel', label: 'اسم الوحدة' }
+      { key: 'unitPack', label: 'الكمية بالوحدة' }
     ],
     rows,
     totals: { rows: rows.length, byUnit: [...unitMap.values()] }
@@ -4553,7 +4550,7 @@ function docReport(filters = {}) {
            has one, else the document's note ONCE on its first line — the same
            rule as the invoice value, so nothing is repeated down the page. */
         docNote,
-        note: aggregate ? combinedReportNote(r.note, docNote, first) : (r.note || (first ? (r.docNote || '') : ''))
+        note: aggregate ? combinedReportNote(r.note, docNote, first) : combinedReportNote(r.note, docNote, true)
       };
     });
   };
