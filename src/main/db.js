@@ -5011,7 +5011,7 @@ function itemReport(filters = {}) {
     const moves = db.prepare(
       `SELECT m.id AS moveId, m.move_date AS moveDate, m.doc_type AS docType, m.doc_id AS docId,
               m.doc_no AS docNo, d.external_no AS externalNo, m.piece_delta AS delta,
-              m.bucket AS bucket, m.note,
+              m.bucket AS bucket, m.note, d.notes AS docNote,
               i.id AS itemId, i.code AS itemCode, i.name AS itemName, i.base_unit AS baseUnit,
               w.id AS warehouseId, w.name AS warehouseName, p.name AS partyName,
               p.id AS partyId, p.type AS partyType
@@ -5041,7 +5041,7 @@ function itemReport(filters = {}) {
         itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName, baseUnit: r.baseUnit || 'حبة',
         bucket: r.bucket, bucketAr: AR_BUCKET[r.bucket] || r.bucket,
         inQty: r.delta > 0 ? r.delta : 0, outQty: r.delta < 0 ? -r.delta : 0,
-        balance: running.get(key), note: r.note || ''
+        balance: running.get(key), note: combinedReportNote(r.note, r.docNote, first)
       };
     });
     columns = [
