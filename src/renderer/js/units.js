@@ -124,6 +124,26 @@
     return parts.join(' + ');
   }
 
+  /** One quantity read in ONE unit kind, with its base remainder and sign:
+   *  describeOne(item, 'bags', 1066) → «44 كيس + 10 أمبول». */
+  function describeOne(item, key, pieces) {
+    const raw = Math.round(num(pieces));
+    if (!raw) return '';
+    const sign = raw < 0 ? '-' : '';
+    const amount = Math.abs(raw);
+    const base = String((item && item.base_unit) || 'حبة').trim() || 'حبة';
+    const format = (v) => Math.round(v).toLocaleString('en-US');
+    const u = unitsOf(item).find((x) => x.key === key);
+    if (!u) return `${sign}${format(amount)} ${base}`;
+    const count = Math.floor(amount / u.pieces);
+    const part = amount - count * u.pieces;
+    const parts = [
+      count ? `${format(count)} ${u.short}` : '',
+      part ? `${format(part)} ${base}` : ''
+    ].filter(Boolean);
+    return sign + parts.join(sign ? ' - ' : ' + ');
+  }
+
   /** the whole line in one line of text: «12 كيس + 12 حبة» for every unit */
   function describeAll(item, line) {
     const l = line || {};
@@ -143,5 +163,5 @@
     }));
   }
 
-  global.SamUnits = { unitsOf, piecesOf, split, join, describe, describeAll, describeQuantity, describeMixed, fieldsFor };
+  global.SamUnits = { unitsOf, piecesOf, split, join, describe, describeAll, describeQuantity, describeMixed, describeOne, fieldsFor };
 })(window);

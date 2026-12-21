@@ -620,33 +620,26 @@
     return item;
   }
 
-  /* V15 — the stock snapshot's dedicated pack column: the same quantity read
-     in ONE pack kind with its base-unit remainder («7 كرتون + 58 أمبول»,
-     «44 كيس + 10 أمبول», «66 حزمة + 10 أمبول»). Raw pieces stay in «الإجمالي». */
+  /* V15 — one quantity read in the item's chosen unit (custom unit if set,
+     else carton, else bag) with the base-unit remainder, or the base unit
+     alone when no packing is configured: «44 كيس + 10 أمبول», «7,622 كيس». */
+  function packText(item, pieces) {
+    const u = stockPackUnit(item);
+    return SamUnits.describeOne(item, u ? u.key : null, pieces);
+  }
+
   function stockPackCell(row, c, plain) {
     const n = Math.round(SamDB.n(row.total));
     if (!n) return plain ? '0' : '<span class="num" style="opacity:.55;font-weight:800">0</span>';
     const item = unitItem(row.itemId, row);
-    const base = String(item.base_unit || 'حبة').trim() || 'حبة';
-    const fmt = (v) => Math.round(Math.abs(v)).toLocaleString('en-US');
-    const sign = n < 0 ? '-' : '';
-    const u = stockPackUnit(item);
-    if (!u) {
-      const text = `${sign}${fmt(n)} ${base}`;
-      if (plain) return text;
-      const raw = `${quantityFmt(n)} ${base}`.trim();
-      return `<span class="num dr-unit-qty" title="${esc(raw)}" style="font-weight:800;line-height:1.4;color:${NUM_COLOR[c.key] || 'var(--ink)'};white-space:normal;direction:rtl;unicode-bidi:isolate">${esc(text)}</span>`;
-    }
-    const sp = SamUnits.split(item, u.key, Math.abs(n));
-    const body = SamUnits.describe(item, u.key, sp.count, sp.part) || `0 ${u.short}`;
-    const text = sign + body;
+    const text = packText(item, n);
     if (plain) return text;
-    const raw = `${quantityFmt(n)} ${base}`.trim();
+    const raw = `${quantityFmt(n)} ${(item.base_unit || 'حبة').trim()}`.trim();
     return `<span class="num dr-unit-qty" title="${esc(raw)}" style="font-weight:800;line-height:1.4;color:${NUM_COLOR[c.key] || 'var(--ink)'};white-space:normal;direction:rtl;unicode-bidi:isolate">${esc(text)}</span>`;
   }
 
-  /* V14 — the quantity itself is written in the item's own packs inside the
-     table's own column: «50 كيس + 40 علبة» instead of the raw pieces count.
+  /* V14 — every report's quantity column is written the same way: the item's
+     chosen unit plus the base remainder, never a raw pieces number.
      A document summary row lists each item of the document on its own line. */
   function unitQtyCell(row, c) {
     if (isStockPackCol(c)) return stockPackCell(row, c, false);
@@ -660,16 +653,16 @@
     if (Array.isArray(row.itemQuantities)) {
       const lines = row.itemQuantities.map((part) => {
         const it = unitItem(part.itemId, part);
-        const t = SamUnits.describeMixed(it, part.pieces);
+        const t = packText(it, part.pieces);
         return t ? `${part.itemName || it.name || ''}: ${t}` : '';
       }).filter(Boolean);
       if (!lines.length) return '<span class="num" style="opacity:.55;font-weight:800">0</span>';
-      return '<span class="dr-unit-qty" style="display:block;font-weight:700;line-height:1.45;color:var(--ink)">'
+      return '<span class="dr-unit-qty" style="display:block;font-weight:700;line-height:1.45;color:var(--ink);direction:rtl;unicode-bidi:isolate">'
         + lines.map((line) => `<span style="display:block">${esc(line)}</span>`).join('\n') + '</span>';
     }
     if (!row.itemId) return null;
     const item = unitItem(row.itemId, row);
-    const text = SamUnits.describeMixed(item, n);
+    const text = packText(item, n);
     if (!text) return null;
     const raw = `${quantityFmt(n)} ${item.base_unit || ''}`.trim();
     return `<span class="num dr-unit-qty" title="${esc(raw)}" style="font-weight:800;line-height:1.4;color:${col};white-space:normal;direction:rtl;unicode-bidi:isolate">${esc(text)}</span>`;
@@ -684,13 +677,13 @@
     if (Array.isArray(row.itemQuantities)) {
       return row.itemQuantities.map((part) => {
         const it = unitItem(part.itemId, part);
-        const t = SamUnits.describeMixed(it, part.pieces);
+        const t = packText(it, part.pieces);
         return t ? `${part.itemName || it.name || ''}: ${t}` : '';
       }).filter(Boolean).join(' — ');
     }
     if (!row.itemId) return quantityFmt(n);
     const item = unitItem(row.itemId, row);
-    return SamUnits.describeMixed(item, n) || quantityFmt(n);
+    return packText(item, n) || quantityFmt(n);
   }
 
   function cellHtml(row, c, print) {
