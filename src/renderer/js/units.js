@@ -103,6 +103,27 @@
     }).filter(Boolean).join(' · ');
   }
 
+  /** One quantity as a single mixed-unit chain, largest pack first:
+   *  «3 كرتون + 5 كيس + 16 علبة» — the exact count and its base remainder. */
+  function describeMixed(item, pieces) {
+    const raw = Math.round(num(pieces));
+    if (!raw) return '';
+    const sign = raw < 0 ? -1 : 1;
+    let amount = Math.abs(raw);
+    const base = String((item && item.base_unit) || 'حبة').trim();
+    const format = (v) => Math.round(v).toLocaleString('en-US');
+    const units = unitsOf(item).slice().sort((a, b) => b.pieces - a.pieces);
+    const parts = [];
+    units.forEach((u) => {
+      if (amount < u.pieces) return;
+      const count = Math.floor(amount / u.pieces);
+      amount -= count * u.pieces;
+      parts.push(`${sign < 0 ? '-' : ''}${format(count)} ${u.short}`);
+    });
+    if (amount > 0 || !parts.length) parts.push(`${sign < 0 ? '-' : ''}${format(amount)} ${base}`);
+    return parts.join(' + ');
+  }
+
   /** the whole line in one line of text: «12 كيس + 12 حبة» for every unit */
   function describeAll(item, line) {
     const l = line || {};
@@ -122,5 +143,5 @@
     }));
   }
 
-  global.SamUnits = { unitsOf, piecesOf, split, join, describe, describeAll, describeQuantity, fieldsFor };
+  global.SamUnits = { unitsOf, piecesOf, split, join, describe, describeAll, describeQuantity, describeMixed, fieldsFor };
 })(window);

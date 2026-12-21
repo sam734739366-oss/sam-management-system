@@ -78,8 +78,9 @@
     res: null,
     ran: false,
     period: 'all',
-    /* V13 — «الإجمالي فقط» is the default: the totals area shows one
-       number per unit. «split» adds the sound/damaged and in/out lines. */
+    /* V14 — the unit text lives INSIDE the table's own quantity columns.
+       «total» = only the grand total («الإجمالي: 50 كيس + 40 علبة»).
+       «goods» = adds سليم/تالف. «inout» = adds صادر/وارد. */
     unitDetail: 'total'
   };
 
@@ -102,7 +103,8 @@
         if (Array.isArray(raw.buckets)) state.buckets = raw.buckets;
         if (raw.cols && typeof raw.cols === 'object') state.cols = raw.cols;
         if (raw.modes && typeof raw.modes === 'object') state.modes = raw.modes;
-        if (raw.unitDetail === 'split') state.unitDetail = 'split';
+        if (['goods', 'inout'].includes(raw.unitDetail)) state.unitDetail = raw.unitDetail;
+        else if (raw.unitDetail === 'split') state.unitDetail = 'goods';
       }
     } catch (e) { /* a blocked storage never breaks the report */ }
     state.mode = defaultMode(state.kind);
@@ -123,6 +125,33 @@
   const isAdvanced = () => ['category', 'customer_statement', 'supplier_statement', 'item_report', 'total_stock'].includes(state.kind);
   const isStatement = () => state.kind === 'customer_statement' || state.kind === 'supplier_statement';
   const isItemReport = () => state.kind === 'item_report';
+  const isFlowKind = () => state.kind === 'warehouse_flow';
+  const isStockKind = () => state.kind === 'total_stock';
+  const isDocKind = () => !isAdvanced() && !isCustomerRaw() && !isFlowKind();
+  /* Which optional breakdown this kind of report offers:
+     المخزون الكلي → سليم/تالف · تقرير الصنف → وارد/صادر.
+     The main-table quantity cells are written in the item's own packs
+     («50 كيس + 40 علبة») in every mode; the option only adds the extra
+     breakdown columns (سليم/تالف or وارد/صادر) in the same pack form. */
+  const effectiveMode = () => {
+    if (isStockKind()) return state.unitDetail === 'goods' ? 'goods' : 'total';
+    if (isItemReport()) return state.unitDetail === 'inout' ? 'inout' : 'total';
+    return 'total';
+  };
+  const offersUnitDetail = () => isStockKind() || isItemReport();
+  /* Does this table column show its quantity in the item's packs?
+     pieces in the document reports, total always in the stock snapshot,
+     balance always in the item report, plus the chosen breakdown columns. */
+  function unitQtyColumn(key) {
+    if (key === 'pieces' && isDocKind()) return true;
+    if (isStockKind()) {
+      return key === 'total' || (effectiveMode() === 'goods' && (key === 'good' || key === 'defect'));
+    }
+    if (isItemReport()) {
+      return key === 'balance' || (effectiveMode() === 'inout' && (key === 'inQty' || key === 'outQty'));
+    }
+    return false;
+  }
   const WAREHOUSE_MODE_KINDS = new Set([
     'sale', 'purchase', 'prod_receipt', 'prod_issue', 'sale_return', 'purchase_return',
     'tolling_in', 'item_report', 'customer_statement', 'supplier_statement', 'warehouse_flow'
@@ -172,8 +201,8 @@
       unitField.id = 'drUnitDetailField';
       unitField.innerHTML = '<span>تفصيل الكميات بالوحدات</span>'
         + '<select class="input" id="drUnitDetail">'
-        + '<option value="total">الإجمالي فقط (بدون تفصيل)</option>'
-        + '<option value="split">الإجمالي مع التفصيل (سليم/تالف — وارد/صادر)</option>'
+        + '<option value="total">الإجمالي فقط</option>'
+        + '<option value="goods">تفصيل سليم وتالف</option>'
         + '</select>';
       field.insertAdjacentElement('afterend', unitField);
     }
@@ -225,9 +254,16 @@
     }
     const unitField = document.getElementById('drUnitDetailField');
     if (unitField) {
-      unitField.style.display = raw ? 'none' : '';
+      unitField.style.display = offersUnitDetail() ? '' : 'none';
       const unitSel = document.getElementById('drUnitDetail');
-      if (unitSel) unitSel.value = state.unitDetail === 'split' ? 'split' : 'total';
+      if (unitSel) {
+        const html = '<option value="total">الإجمالي فقط</option>'
+          + (isStockKind()
+            ? '<option value="goods">تفصيل سليم وتالف</option>'
+            : '<option value="inout">تفصيل وارد وصادر</option>');
+        if (unitSel.dataset.opts !== html) { unitSel.innerHTML = html; unitSel.dataset.opts = html; }
+        unitSel.value = effectiveMode();
+      }
     }
     [refs.from, refs.to, refs.party].forEach((node) => {
       const field = node && node.closest('.field');
@@ -510,9 +546,9 @@
   const COL_MM = {
     externalNo: 20, docDate: 20, moveDate: 20, docKindAr: 22, docTypeAr: 22, partyName: 28, warehouseName: 22,
     category: 22, unit: 12, documents: 16, lines: 14,
-    itemName: 34, baseUnit: 12, bucketAr: 12, itemCount: 14, moves: 14, pieces: 16,
-    inQty: 15, outQty: 15, delta: 15, net: 15, opening: 16, balance: 18, signedValue: 20, value: 20,
-    cartons: 14, bags: 14, invoiceValue: 22, note: 26, unitBreakdown: 34,
+    itemName: 34, baseUnit: 12, bucketAr: 12, itemCount: 14, moves: 14, pieces: 24,
+    inQty: 24, outQty: 24, delta: 18, net: 16, opening: 18, balance: 24, signedValue: 20, value: 20,
+    cartons: 14, bags: 14, invoiceValue: 22, note: 26,
     batchNo: 18, unitLabel: 25, received: 18, issued: 18, producedGood: 18,
     delivered: 20, inWarehouse: 21, inProduction: 21, rawInWarehouse: 17,
     finishedInWarehouse: 17, producedDefect: 17, returned: 17
@@ -565,16 +601,6 @@
     return SamDB.n(v).toLocaleString('en-US', { maximumFractionDigits: 4 });
   }
 
-  const QUANTITY_FIELDS = [
-    ['pieces', 'الكمية'], ['total', 'الإجمالي'], ['good', 'سليم'], ['defect', 'تالف'],
-    ['factoryTotal', 'رصيد المصنع'], ['customerTotal', 'رصيد العميل'],
-    ['inQty', 'وارد'], ['outQty', 'صادر'], ['balance', 'متبقي'], ['opening', 'افتتاحي'],
-    ['net', 'الصافي'], ['delta', 'الحركة'], ['received', 'مستلم'], ['issued', 'مصروف'],
-    ['producedGood', 'إنتاج سليم'], ['delivered', 'مسلّم'], ['inWarehouse', 'بالمخزن'],
-    ['inProduction', 'بالإنتاج'], ['rawInWarehouse', 'خامة بالمخزن'],
-    ['finishedInWarehouse', 'تام بالمخزن'], ['producedDefect', 'إنتاج تالف'], ['returned', 'مرتجع']
-  ];
-
   function unitItem(itemId, data) {
     const item = Object.assign({}, ref.byId[itemId] || {});
     if (!data) return item;
@@ -586,28 +612,51 @@
     return item;
   }
 
-  function quantityFields(row) {
-    if (row.pieces != null) return QUANTITY_FIELDS.filter((x) => x[0] === 'pieces');
-    if (row.total != null && row.good != null && row.defect != null) {
-      return QUANTITY_FIELDS.filter((x) => ['good', 'defect', 'total'].includes(x[0]));
+  /* V14 — the quantity itself is written in the item's own packs inside the
+     table's own column: «50 كيس + 40 علبة» instead of the raw pieces count.
+     A document summary row lists each item of the document on its own line. */
+  function unitQtyCell(row, c) {
+    const v = row[c.key];
+    if (v == null) return null;
+    const n = SamDB.n(v);
+    if (!n) return '<span class="num" style="opacity:.55;font-weight:800">0</span>';
+    const col = c.signed
+      ? (n > 0 ? 'var(--c-ok)' : 'var(--c-pretn)')
+      : (NUM_COLOR[c.key] || 'var(--ink)');
+    if (Array.isArray(row.itemQuantities)) {
+      const lines = row.itemQuantities.map((part) => {
+        const it = unitItem(part.itemId, part);
+        const t = SamUnits.describeMixed(it, part.pieces);
+        return t ? `${part.itemName || it.name || ''}: ${t}` : '';
+      }).filter(Boolean);
+      if (!lines.length) return '<span class="num" style="opacity:.55;font-weight:800">0</span>';
+      return '<span class="dr-unit-qty" style="display:block;font-weight:700;line-height:1.45;color:var(--ink)">'
+        + lines.map((line) => `<span style="display:block">${esc(line)}</span>`).join('\n') + '</span>';
     }
-    return QUANTITY_FIELDS.filter((x) => row[x[0]] != null && Number.isFinite(Number(row[x[0]])));
+    if (!row.itemId) return null;
+    const item = unitItem(row.itemId, row);
+    const text = SamUnits.describeMixed(item, n);
+    if (!text) return null;
+    const raw = `${quantityFmt(n)} ${item.base_unit || ''}`.trim();
+    return `<span class="num dr-unit-qty" title="${esc(raw)}" style="font-weight:800;line-height:1.4;color:${col};white-space:normal">${esc(text)}</span>`;
   }
 
-  function rowUnitBreakdown(row) {
+  /* The same quantity as plain text for Excel (one cell, one truth). */
+  function unitQtyPlain(row, c) {
+    const v = row[c.key];
+    if (v == null) return '';
+    const n = SamDB.n(v);
+    if (!n) return '0';
     if (Array.isArray(row.itemQuantities)) {
       return row.itemQuantities.map((part) => {
-        const item = unitItem(part.itemId, part);
-        const value = SamUnits.describeQuantity(item, part.pieces);
-        return value ? `${part.itemName || item.name || 'الصنف'}: ${value}` : '';
-      }).filter(Boolean).join(' · ');
+        const it = unitItem(part.itemId, part);
+        const t = SamUnits.describeMixed(it, part.pieces);
+        return t ? `${part.itemName || it.name || ''}: ${t}` : '';
+      }).filter(Boolean).join(' — ');
     }
-    if (!row.itemId) return '';
+    if (!row.itemId) return quantityFmt(n);
     const item = unitItem(row.itemId, row);
-    return quantityFields(row).map(([key, label]) => {
-      const value = SamUnits.describeQuantity(item, row[key]);
-      return value ? `${label}: ${value}` : '';
-    }).filter(Boolean).join(' · ');
+    return SamUnits.describeMixed(item, n) || quantityFmt(n);
   }
 
   function cellHtml(row, c, print) {
@@ -617,8 +666,9 @@
       return `<span title="${esc(why)}" style="opacity:.55;font-weight:800">—</span>`;
     }
     if (c.pic) return itemCell(row, print ? 17 : 14, print);
-    if (c.key === 'unitBreakdown') {
-      return v ? `<span class="dr-unit-breakdown">${esc(String(v))}</span>` : '<span style="opacity:.45">—</span>';
+    if (unitQtyColumn(c.key)) {
+      const unit = unitQtyCell(row, c);
+      if (unit != null) return unit;
     }
     if (c.key === 'batchNo') {
       return `<b style="color:${print ? '#6941c6' : 'var(--c-pretn)'};font-weight:800">${esc(String(v == null ? '—' : v))}</b>`;
@@ -753,24 +803,23 @@
     } else if (isTotalStock()) {
       html = card('عدد الأصناف', t.rows, 'صنف', 'docs');
     }
-    const split = state.unitDetail === 'split';
+    const goodsSplit = isTotalStock() && effectiveMode() === 'goods';
+    const inoutSplit = isItemReport() && effectiveMode() === 'inout';
     (t.byUnit || []).forEach((u) => {
       if (state.kind === 'category') {
         html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
-          + `<b>${SamDB.fmt(SamDB.n(u.net))}</b><span class="unit">${esc(u.unit)} — صافي</span>`
-          + (split ? `<small>وارد ${SamDB.fmt(u.inQty)} · صادر ${SamDB.fmt(u.outQty)}</small>` : '') + '</div>';
+          + `<b>${SamDB.fmt(SamDB.n(u.net))}</b><span class="unit">${esc(u.unit)} — صافي</span></div>`;
       } else if (isStatement()) {
         html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
-          + `<b>${SamDB.fmt(SamDB.n(u.net))}</b><span class="unit">${esc(u.unit)} — صافي</span>`
-          + (split ? `<small>وارد ${SamDB.fmt(u.inQty)} · صادر ${SamDB.fmt(u.outQty)}</small>` : '') + '</div>';
+          + `<b>${SamDB.fmt(SamDB.n(u.net))}</b><span class="unit">${esc(u.unit)} — صافي</span></div>`;
       } else if (isItemReport()) {
         html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
           + `<b>${quantityFmt(u.balance)}</b><span class="unit">${esc(u.unit)} — متبقي</span>`
-          + (split ? `<small>افتتاحي ${quantityFmt(u.opening)} · وارد ${quantityFmt(u.inQty)} · صادر ${quantityFmt(u.outQty)}</small>` : '') + '</div>';
+          + (inoutSplit ? `<small>وارد ${quantityFmt(u.inQty)} · صادر ${quantityFmt(u.outQty)}</small>` : '') + '</div>';
       } else if (isTotalStock()) {
         html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
           + `<b>${quantityFmt(u.total)}</b><span class="unit">${esc(u.unit)} — رصيد إجمالي</span>`
-          + (split ? `<small>سليم ${quantityFmt(u.good)} · تالف ${quantityFmt(u.defect)}</small>` : '') + '</div>';
+          + (goodsSplit ? `<small>سليم ${quantityFmt(u.good)} · تالف ${quantityFmt(u.defect)}</small>` : '') + '</div>';
       }
     });
     return html;
@@ -815,10 +864,8 @@
     html += card('عدد الأسطر', t.rows, 'سطر', 'lines');
     (t.byUnit || []).forEach((u) => {
       if (flow) {
-        const splitFlow = state.unitDetail === 'split';
         html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
-          + `<b>${SamDB.fmt(SamDB.n(u.net))}</b><span class="unit">${esc(u.unit)} — صافي</span>`
-          + (splitFlow ? `<small>وارد ${SamDB.fmt(u.inQty)} · صادر ${SamDB.fmt(u.outQty)}</small>` : '') + '</div>';
+          + `<b>${SamDB.fmt(SamDB.n(u.net))}</b><span class="unit">${esc(u.unit)} — صافي</span></div>`;
         return;
       }
       const extra = [];
@@ -827,8 +874,6 @@
       html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
         + `<b>${SamDB.fmt(SamDB.n(u.pieces))}</b><span class="unit">${esc(u.unit)}</span>`
         + (extra.length ? `<small>${esc(extra.join(' · '))}</small>` : '')
-        + (state.unitDetail === 'split' && (u.good != null || u.defect != null)
-          ? `<small>سليم ${SamDB.fmt(SamDB.n(u.good || 0))} · تالف ${SamDB.fmt(SamDB.n(u.defect || 0))}</small>` : '')
         + '</div>';
     });
     return html;
@@ -897,16 +942,9 @@
     if (!refs) return;
     try {
       state.res = await SamDB.call('docReport', filters());
-      /* V13 — «الإجمالي فقط» is the default: the main grid stays clean and
-         the unit breakdown column appears inside the main table only when
-         the customer chooses «الإجمالي مع التفصيل». */
+      /* V14 — every quantity in the main table is written in the item's own
+         packs; no separate breakdown column is added any more. */
       state.res.rows = state.res.rows || [];
-      if (state.unitDetail === 'split') {
-        state.res.rows = state.res.rows.map((row) => ({ ...row, unitBreakdown: rowUnitBreakdown(row) }));
-        if (state.res.rows.some((row) => row.unitBreakdown)) {
-          state.res.columns.push({ key: 'unitBreakdown', label: 'تفصيل الكمية بالوحدات' });
-        }
-      }
       state.ran = true;
       paint();
     } catch (e) {
@@ -934,28 +972,29 @@
   }
 
   function advancedTotalsTable(t) {
-    const split = state.unitDetail === 'split';
+    const goodsSplit = isTotalStock() && effectiveMode() === 'goods';
+    const inoutSplit = isItemReport() && effectiveMode() === 'inout';
     const rows = (t.byUnit || []).map((u) => {
-      if (state.kind === 'category') return split
-        ? `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.inQty)}</td><td>${SamDB.fmt(u.outQty)}</td><td>${SamDB.fmt(u.net)}</td><td>${SamDB.fmt(u.value)}</td></tr>`
-        : `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.net)}</td><td>${SamDB.fmt(u.value)}</td></tr>`;
-      if (isStatement()) return split
-        ? `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.inQty)}</td><td>${SamDB.fmt(u.outQty)}</td><td>${SamDB.fmt(u.net)}</td></tr>`
-        : `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.net)}</td></tr>`;
-      if (isTotalStock()) return split
+      if (state.kind === 'category') {
+        return `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.net)}</td><td>${SamDB.fmt(u.value)}</td></tr>`;
+      }
+      if (isStatement()) {
+        return `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.net)}</td></tr>`;
+      }
+      if (isTotalStock()) return goodsSplit
         ? `<tr><td>${esc(u.unit)}</td><td>${quantityFmt(u.good)}</td><td>${quantityFmt(u.defect)}</td><td>${quantityFmt(u.total)}</td></tr>`
         : `<tr><td>${esc(u.unit)}</td><td>${quantityFmt(u.total)}</td></tr>`;
-      return split
+      return inoutSplit
         ? `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.opening)}</td><td>${SamDB.fmt(u.inQty)}</td><td>${SamDB.fmt(u.outQty)}</td><td>${SamDB.fmt(u.balance)}</td></tr>`
         : `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.balance)}</td></tr>`;
     }).join('');
     const heads = state.kind === 'category'
-      ? (split ? '<th>الوحدة</th><th>وارد</th><th>صادر</th><th>الصافي</th><th>قيمة الفواتير</th>' : '<th>الوحدة</th><th>الصافي</th><th>قيمة الفواتير</th>')
+      ? '<th>الوحدة</th><th>الصافي</th><th>قيمة الفواتير</th>'
       : isStatement()
-        ? (split ? '<th>الوحدة</th><th>وارد</th><th>صادر</th><th>الصافي</th>' : '<th>الوحدة</th><th>الصافي</th>')
+        ? '<th>الوحدة</th><th>الصافي</th>'
         : isTotalStock()
-          ? (split ? '<th>الوحدة</th><th>سليم</th><th>تالف</th><th>الإجمالي</th>' : '<th>الوحدة</th><th>الإجمالي</th>')
-          : (split ? '<th>الوحدة</th><th>افتتاحي</th><th>وارد</th><th>صادر</th><th>المتبقي</th>' : '<th>الوحدة</th><th>المتبقي</th>');
+          ? (goodsSplit ? '<th>الوحدة</th><th>سليم</th><th>تالف</th><th>الإجمالي</th>' : '<th>الوحدة</th><th>الإجمالي</th>')
+          : (inoutSplit ? '<th>الوحدة</th><th>افتتاحي</th><th>وارد</th><th>صادر</th><th>المتبقي</th>' : '<th>الوحدة</th><th>المتبقي</th>');
     return `<div style="margin-top:4mm"><b>الإجماليات — كل وحدة على حدة</b>`
       + `<table class="tbl" style="width:100%;table-layout:fixed"><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
@@ -1054,16 +1093,10 @@
     }
     const flow = state.kind === 'warehouse_flow';
     const scalarFlow = flow && t.inQty != null;
-    const flowSplit = state.unitDetail === 'split';
     const unitRows = (t.byUnit || []).map((u) => (flow
-      ? (flowSplit
-        ? `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.inQty)}</td><td>${SamDB.fmt(u.outQty)}</td><td>${SamDB.fmt(u.net)}</td></tr>`
-        : `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.net)}</td></tr>`)
+      ? `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.net)}</td></tr>`
       : `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.pieces)}</td>`
-        + `<td>${SamDB.fmt(u.cartons)}</td><td>${SamDB.fmt(u.bags)}</td>`
-        + (state.unitDetail === 'split'
-          ? `<td>${SamDB.fmt(u.good || 0)}</td><td>${SamDB.fmt(u.defect || 0)}</td>` : '')
-        + '</tr>')).join('');
+        + `<td>${SamDB.fmt(u.cartons)}</td><td>${SamDB.fmt(u.bags)}</td></tr>`)).join('');
     return {
       title: `تقرير ${res.title}`,
       subtitle: `${state.mode === 'summary' ? 'ملخّص — سطر لكل مستند' : 'تفصيلي — سطر لكل صنف'} · ${per}`,
@@ -1096,8 +1129,8 @@
         <div style="margin-top:4mm"><b>الإجماليات — كل شيء بوحدته</b>
           <table class="tbl" style="width:100%">
             <thead><tr>${flow
-              ? (flowSplit ? '<th>الوحدة</th><th>وارد</th><th>صادر</th><th>الصافي</th>' : '<th>الوحدة</th><th>الصافي</th>')
-              : `<th>الوحدة</th><th>الكمية</th><th>كراتين</th><th>أكياس</th>${state.unitDetail === 'split' ? '<th>سليم</th><th>تالف</th>' : ''}`}</tr></thead>
+              ? '<th>الوحدة</th><th>الصافي</th>'
+              : '<th>الوحدة</th><th>الكمية</th><th>كراتين</th><th>أكياس</th>'}</tr></thead>
             <tbody>${unitRows}</tbody>
           </table>
         </div>`,
@@ -1133,14 +1166,20 @@
     const res = state.res;
     if (!res) return null;
     const cols = activeColumns();
-    const columns = cols.map((c) => ({
-      header: c.label, key: c.key, bold: c.pic || c.key === 'externalNo' || c.key === 'batchNo',
-      num: !!(c.num || c.money || c.fraction),
-      fmt: c.fmt || (c.fraction ? '#,##0.####' : c.money ? '#,##0.00' : '#,##0')
-    }));
+    const columns = cols.map((c) => {
+      const unit = unitQtyColumn(c.key);
+      return {
+        header: c.label, key: c.key, bold: c.pic || c.key === 'externalNo' || c.key === 'batchNo',
+        num: !unit && !!(c.num || c.money || c.fraction),
+        fmt: unit ? '@' : (c.fmt || (c.fraction ? '#,##0.####' : c.money ? '#,##0.00' : '#,##0'))
+      };
+    });
     const rows = res.rows.map((r) => {
       const o = {};
-      cols.forEach((c) => { o[c.key] = (c.num || c.money || c.fraction) ? (r[c.key] == null ? null : SamDB.n(r[c.key])) : (r[c.key] == null ? '' : String(r[c.key])); });
+      cols.forEach((c) => {
+        if (unitQtyColumn(c.key)) { o[c.key] = unitQtyPlain(r, c); return; }
+        o[c.key] = (c.num || c.money || c.fraction) ? (r[c.key] == null ? null : SamDB.n(r[c.key])) : (r[c.key] == null ? '' : String(r[c.key]));
+      });
       return o;
     });
     if (isCustomerRaw()) {
@@ -1204,29 +1243,21 @@
         meta.push(['عدد الصفوف', SamDB.fmt(t.rows)]);
         meta.push(['عدد الحركات', SamDB.fmt(t.moves)]);
       }
-      const splitExcel = state.unitDetail === 'split';
+      const goodsSplit = isTotalStock() && effectiveMode() === 'goods';
+      const inoutSplit = isItemReport() && effectiveMode() === 'inout';
       (t.byUnit || []).forEach((u) => {
         if (isTotalStock()) {
-          if (splitExcel) {
+          if (goodsSplit) {
             meta.push([`إجمالي سليم ${u.unit}`, quantityFmt(u.good)]);
             meta.push([`إجمالي تالف ${u.unit}`, quantityFmt(u.defect)]);
           }
           meta.push([`إجمالي رصيد ${u.unit}`, quantityFmt(u.total)]);
         } else if (state.kind === 'category') {
-          if (splitExcel) {
-            meta.push([`إجمالي وارد ${u.unit}`, SamDB.fmt(u.inQty)]);
-            meta.push([`إجمالي صادر ${u.unit}`, SamDB.fmt(u.outQty)]);
-            meta.push([`إجمالي صافي ${u.unit}`, SamDB.fmt(u.net)]);
-          }
           meta.push([`إجمالي قيمة ${u.unit}`, `${SamDB.fmt(u.value)} ${CURRENCY}`]);
         } else if (isStatement()) {
-          if (splitExcel) {
-            meta.push([`إجمالي وارد ${u.unit}`, SamDB.fmt(u.inQty)]);
-            meta.push([`إجمالي صادر ${u.unit}`, SamDB.fmt(u.outQty)]);
-          }
           meta.push([`صافي ${u.unit}`, SamDB.fmt(u.net)]);
         } else {
-          if (splitExcel) {
+          if (inoutSplit) {
             meta.push([`افتتاحي ${u.unit}`, SamDB.fmt(u.opening)]);
             meta.push([`وارد ${u.unit}`, SamDB.fmt(u.inQty)]);
             meta.push([`صادر ${u.unit}`, SamDB.fmt(u.outQty)]);
@@ -1245,7 +1276,7 @@
     const flow = state.kind === 'warehouse_flow';
     const scalarFlow = flow && res.totals.inQty != null;
     const totals = [];
-    if (!flow || res.totals.pieces != null) totals.push({ key: 'pieces', value: res.totals.pieces });
+    if ((!flow || res.totals.pieces != null) && !unitQtyColumn('pieces')) totals.push({ key: 'pieces', value: res.totals.pieces });
     if (scalarFlow) {
       totals.push({ key: 'inQty', value: res.totals.inQty });
       totals.push({ key: 'outQty', value: res.totals.outQty });
@@ -1274,16 +1305,8 @@
           : [['قيمة الفواتير', `${SamDB.fmt(res.totals.value)} ${CURRENCY}`]]),
         ...((res.totals.byUnit || []).reduce((list, u) => {
           if (!flow) {
-            if (state.unitDetail === 'split') {
-              list.push([`إجمالي سليم ${u.unit}`, SamDB.fmt(u.good || 0)]);
-              list.push([`إجمالي تالف ${u.unit}`, SamDB.fmt(u.defect || 0)]);
-            }
             list.push([`إجمالي ${u.unit}`, SamDB.fmt(u.pieces)]);
             return list;
-          }
-          if (state.unitDetail === 'split') {
-            list.push([`إجمالي وارد ${u.unit}`, SamDB.fmt(u.inQty)]);
-            list.push([`إجمالي صادر ${u.unit}`, SamDB.fmt(u.outQty)]);
           }
           list.push([`إجمالي ${u.unit} — صافي`, SamDB.fmt(u.net)]);
           return list;
@@ -1339,7 +1362,7 @@
     });
     const unitDetail = document.getElementById('drUnitDetail');
     if (unitDetail) unitDetail.addEventListener('change', () => {
-      state.unitDetail = unitDetail.value === 'split' ? 'split' : 'total';
+      state.unitDetail = ['goods', 'inout'].includes(unitDetail.value) ? unitDetail.value : 'total';
       writeStore(); paintSpecial(); run();
     });
     [...refs.paper.querySelectorAll('button')].forEach((b) => b.addEventListener('click', () => {
