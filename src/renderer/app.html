@@ -107,8 +107,7 @@
     <div class="tb-brand">
       <img src="assets/img/icon.png" alt="" class="tb-logo" />
       <div class="tb-name">
-        <strong>SAM</strong>
-        <span>Management System</span>
+        <strong class="brand-shine shine-ltr">SAM Management System</strong>
       </div>
       <span class="tb-ver" id="tbVer">v0.7.0</span>
       <div class="tb-acts">
@@ -170,8 +169,8 @@
       <div class="side-foot">
         <div class="phase-card">
           <span class="pc-label">إصدار النظام</span>
-          <span class="pc-num">V12</span>
-          <span class="pc-txt">جوهرة حيّة: ألوان تتنفس · صفحات تنبثق في طبقات · لمعان يجري على الأزرار · أصوات أغنى لكل مستند</span>
+          <span class="pc-num">V17</span>
+          <span class="pc-txt">تحديث شامل: تقارير ذكية · كميات بالوحدات وملاحظات كاملة · سنة مالية وجرد · مخزن افتراضي ذكي · لمعان الاسم والعناوين والأيقونة · أصوات أقوى وشريط مستوى</span>
         </div>
         <div class="shortcut-hint"><b>Ctrl+S</b> حفظ · <b>Ctrl+N</b> جديد · <b>Esc</b> إغلاق</div>
         <div class="wm-tag">SAM 775158678</div>
@@ -233,7 +232,7 @@
         </div>
 
         <div class="card" style="margin-top:16px">
-          <div class="card-head"><h3>ما الذي تغيّر في V12</h3><span class="badge">تحديث شامل</span></div>
+          <div class="card-head"><h3>ما الذي تغيّر في V17 — إصدار 0.17.0</h3><span class="badge">تحديث شامل</span></div>
           <div class="card-body"><ol class="roadmap" id="roadmap"></ol></div>
         </div>
       </section>
@@ -941,9 +940,10 @@
                   <button class="btn btn-ghost" id="btnReplayIntro"><span class="t3d xs tone-ok"><svg class="ic"><use href="#i-play"/></svg></span><span class="btn-txt">إعادة عرض المقدمة</span></button>
                   <button class="btn btn-ghost" id="btnToggleSound">كتم صوت المقدمة</button>
                   <button class="btn btn-ghost" id="btnToggleUiSound">كتم أصوات النقر</button>
-                  <label class="sfx-vol" title="مستوى صوت النقرات وفتح المستندات">
-                    <span>مستوى الأصوات</span>
-                    <input type="range" id="uiSoundVol" min="0" max="100" step="5" />
+                  <label class="sfx-vol" title="اسحب الشريط لخفض أو رفع صوت النقرات وفتح المستندات — والتغيير يُسمع فوراً">
+                    <span class="sfx-vol-lbl">مستوى الأصوات</span>
+                    <input type="range" id="uiSoundVol" min="0" max="100" step="5" aria-label="مستوى الأصوات" />
+                    <b class="sfx-vol-val" id="uiSoundVal">100%</b>
                   </label>
                   <button class="btn btn-ghost" id="btnChangeOwnPw">تغيير كلمة مروري</button>
                   <button class="btn btn-ghost" id="btnOpenGuide"><span class="t3d xs tone-info"><svg class="ic"><use href="#i-help"/></svg></span><span class="btn-txt">دليل الاستخدام</span></button>
@@ -1088,7 +1088,7 @@
   <!-- ===================== status bar ===================== -->
   <footer class="statusbar">
     <span class="sb-item"><b>SAM</b> 775158678</span>
-    <span class="sb-item dim" id="sbPhase">V12 — الجوهرة الحيّة: ألوان تتنفس · صفحات تنبثق في طبقات · لمعان الأزرار · أصوات أغنى لكل مستند</span>
+    <span class="sb-item dim" id="sbPhase">V17 — تحديث شامل: تقارير ذكية · كميات بالوحدات وملاحظات كاملة · سنة مالية وجرد · مخزن افتراضي ذكي · لمعان الاسم والعناوين والأيقونة · أصوات أقوى وشريط مستوى</span>
     <span class="sb-spacer"></span>
     <span class="sb-item dim" id="sbDb">—</span>
     <span class="sb-item dim" id="sbVer">Electron —</span>

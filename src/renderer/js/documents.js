@@ -202,6 +202,10 @@
 
   const activeWh = () => state.warehouses.filter((w) => w.is_active);
   const whOptions = () => activeWh().map((w) => ({ id: w.id, label: w.name, code: w.code }));
+  /* V31 — the warehouse rule: ONE active warehouse is picked automatically
+     (it is the only possible answer); TWO or more and the choice is
+     mandatory — nothing is guessed for the user. */
+  const soleActiveWh = () => { const a = activeWh(); return a.length === 1 ? a[0] : null; };
   const itemOptions = () => state.items
     .filter((i) => i.is_active)
     .map((i) => ({ id: i.id, label: i.name, code: i.code, sub: `${SamDB.fmt(i.mainStock.good)} ${i.base_unit}` }));
@@ -467,11 +471,17 @@
       items: whOptions(),
       onChange: (v) => {
         /* a line that has no warehouse of its own follows the document default */
+        whCombo.root.classList.remove('need');
         lines.forEach((l) => { if (l.whCombo && l.whCombo.getValue() == null) l.whCombo.setValue(v, false); });
       }
     });
-    /* nothing is pre-selected — the warehouse is always the user's own choice */
-    whCombo.setValue(doc ? doc.warehouse_id : null, false);
+    const soleWh = soleActiveWh();
+    /* V31 — one active warehouse is the default; with several the boxes
+       start EMPTY and the choice is mandatory (the save refuses without it).
+       A transfer still needs a DIFFERENT destination, so the sole warehouse
+       is never pre-picked there. */
+    whCombo.setValue(doc ? doc.warehouse_id : (soleWh ? soleWh.id : null), false);
+    const soleDest = soleWh && soleWh.id !== whCombo.getValue() ? soleWh.id : null;
 
     const destCombo = combo(destHost, {
       placeholder: 'وجهة الأسطر الجديدة…',
@@ -481,10 +491,15 @@
         /* the editor opens with one empty line, so the destination picked here
            must reach it — otherwise saving a transfer fails with a confusing
            "الوجهة في السطر 1" and the user has to guess why */
+        destCombo.root.classList.remove('need');
         lines.forEach((l) => { if (l.destCombo && l.destCombo.getValue() == null) l.destCombo.setValue(v, false); });
       }
     });
-    destCombo.setValue(doc ? doc.dest_warehouse_id : null, false);
+    destCombo.setValue(doc ? doc.dest_warehouse_id : soleDest, false);
+    /* a note under the warehouse boxes: why it is filled, or why it must be
+       chosen by hand */
+    const whHint = el('em', 'hint-txt');
+    const destHint = el('em', 'hint-txt');
 
     /* --- the batch (دفعة العميل) --------------------------------------
        It sits at the top of the form because it is the thread of the
@@ -538,7 +553,7 @@
       cell('التاريخ', docDate, 'date-cell', 'i-calendar'),
       cell('العميل / المورد', partyHost, 'party-cell', 'i-user'),
       defaultCell('المخزن (للسطور الجديدة)', whHost, 'wh-default', () => whCombo.getValue(), 'المخزن', 'i-warehouse'),
-      defaultCell('الوجهة (للسطور الجديدة)', destHost, 'dest-cell', () => destCombo.getValue(), 'الوجهة', 'i-out'),
+      (() => { const c = defaultCell('الوجهة (للسطور الجديدة)', destHost, 'dest-cell', () => destCombo.getValue(), 'الوجهة', 'i-out'); c.appendChild(destHint); return c; })(),
       cell(`قيمة الفاتورة (${CURRENCY})`, affixInput(invoiceValue, CURRENCY), 'value-cell', 'i-money'),
       cell(`أجور نفخ (${CURRENCY})`, affixInput(blowingFee, CURRENCY), 'fee-cell', 'i-money'),
       cell('ملاحظات', notes, 'full', 'i-clipboard')
@@ -547,6 +562,7 @@
       const dateCell = grid.querySelector('.date-cell');
       if (dateCell) dateCell.appendChild(el('em', 'hint-txt', 'يبقى تاريخ المستند كما هو ما لم تغيّره؛ ويُطبّق تعديل البيانات والمخزون فور الحفظ.'));
     }
+    grid.querySelector('.wh-default').appendChild(whHint);
     /* the internal number is never typed — the box says so */
     if (!doc) {
       internalNo.parentNode.appendChild(el('em', 'hint-txt', 'رقم النظام — يُولَّد تلقائياً ولا يتكرر'));
@@ -561,8 +577,8 @@
        lines really use, and it is rebuilt whenever they change */
     linesTbl.innerHTML = `<thead></thead><tbody></tbody>`;
     const linesBody = linesTbl.querySelector('tbody');
-    /* the table may be wider than the window — it scrolls sideways instead of
-       squeezing the item column, which is the column that matters most */
+    /* V30 — the table fits the popup at every window size: the columns take
+       percentage widths, so every box stays visible with no sideways scroll */
     const linesWrap = el('div', 'lines-wrap');
     linesWrap.appendChild(linesTbl);
     body.appendChild(linesWrap);
@@ -607,21 +623,23 @@
       const head = linesTbl.querySelector('thead');
       if (!head) return;
       const pack = tableUnits.map((u) => `
-        <th class="pack-th" data-pack="${u.key}" style="width:88px">${esc(packLabel(u))}</th>
-        <th class="pack-th" data-pack="${u.key}_part" style="width:72px">${esc(packPartLabel(u))}</th>`).join('');
+        <th class="pack-th pack-count" data-pack="${u.key}">${esc(packLabel(u))}</th>
+        <th class="pack-th pack-part" data-pack="${u.key}_part">${esc(packPartLabel(u))}</th>`).join('');
+      /* V30 — the columns take their widths from the stylesheet (percentages
+         of the table), so the table ALWAYS fits the popup: no fixed minimum
+         width and no sideways scrolling on any screen. The item column takes
+         whatever is left and never falls below a readable share. */
       head.innerHTML = `<tr>
         <th class="item-h">الصنف</th>
-        <th style="width:158px">المخزن</th>
-        <th style="width:158px" class="dest-col">الوجهة</th>
-        <th class="unit-h" style="width:74px">الوحدة</th>
-        <th style="width:132px">الحالة</th>
-        <th class="sign-h" style="width:132px">الاتجاه</th>
-        <th style="width:100px">الكمية</th>
+        <th class="wh-h">المخزن</th>
+        <th class="dest-col dest-h">الوجهة</th>
+        <th class="unit-h">الوحدة</th>
+        <th class="status-h">الحالة</th>
+        <th class="sign-h">الاتجاه</th>
+        <th class="qty-h">الكمية</th>
         ${pack}
-        <th style="width:90px">المتاح</th><th style="width:40px"></th></tr>`;
-      /* the table keeps its shape: every unit takes the room the old
-         «كراتين / أكياس» pair took, so the item column is never crushed */
-      linesTbl.style.minWidth = `${1180 + Math.max(0, tableUnits.length - 1) * 160}px`;
+        <th class="avail-h">المتاح</th><th class="del-h"></th></tr>`;
+      linesTbl.style.minWidth = '';
     }
     /** the union of the units of every line — the table speaks of these */
     function syncPackColumns() {
@@ -920,7 +938,7 @@
         placeholder: 'المخزن…',
         emptyText: 'لا توجد مخازن',
         items: whOptions(),
-        onChange: () => refreshAvail(l)
+        onChange: () => { l.whCombo.root.classList.remove('need'); refreshAvail(l); }
       });
       /* the warehouse is never guessed: it comes from the document default
          only when the user has actually picked one there */
@@ -930,7 +948,8 @@
       l.destCombo = combo(destLineHost, {
         placeholder: 'الوجهة…',
         emptyText: 'لا توجد مخازن',
-        items: whOptions()
+        items: whOptions(),
+        onChange: () => { l.destCombo.root.classList.remove('need'); }
       });
       l.destCombo.setValue(data ? data.dest_warehouse_id : (destCombo.getValue() || null), false);
 
@@ -963,11 +982,11 @@
         el('td', 'wh-c').appendChild(whLineHost).parentNode,
         el('td', 'dest-col').appendChild(destLineHost).parentNode,
         el('td', 'unit-c').appendChild(unitBox).parentNode,
-        el('td').appendChild(bucketBox).parentNode,
+        el('td', 'status-c').appendChild(bucketBox).parentNode,
         el('td', 'sign-c').appendChild(signBox).parentNode,
         piecesCell,
         availCell,
-        el('td').appendChild(del).parentNode);
+        el('td', 'del-c').appendChild(del).parentNode);
       linesBody.appendChild(tr);
       lines.push(l);
       /* the packs this line already carries (an existing document) */
@@ -1061,9 +1080,17 @@
       batchHint.textContent = batchHintText(batchById(batchCombo.getValue()), kind);
       /* the destination only exists on a transfer */
       grid.querySelector('.dest-cell').style.display = isTransfer ? '' : 'none';
-      /* the movement documents have NO default warehouse — every line must
-         name its own, so the default box is hidden to avoid a second choice */
+      /* the movement documents have NO default warehouse box — every line
+         must name its own, so the default box is hidden to avoid a second choice */
       grid.querySelector('.wh-default').style.display = perLineWh ? 'none' : '';
+      /* V31 — say out loud which rule applies to the warehouse */
+      const activeN = activeWh().length;
+      const sole = activeWh()[0];
+      whHint.textContent = activeN === 1
+        ? `المخزن النشط الوحيد «${sole.name}» — مُختار تلقائياً لكل سطر.`
+        : activeN > 1 ? 'أكثر من مخزن نشط: اختيار المخزن إلزامي لكل سطر.' : 'لا يوجد مخزن نشط — فعّل مخزناً من شاشة المخازن.';
+      destHint.textContent = isTransfer && activeN < 2
+        ? 'النقل يحتاج مخزنين نشطين على الأقل — أضف مخزناً أو فعّل مخزناً آخر.' : '';
       /* the destination column of the lines table exists only for transfers,
          and the direction column only for a stock adjustment — the CLASS on
          the table decides it, so a row the user adds LATER is hidden exactly
@@ -1146,8 +1173,10 @@
     }
 
     /* --- missing fields the user must fill before saving --- */
+    let missingCombos = [];
     function missingFields() {
       const miss = [];
+      missingCombos = [];
       if (isExternal(kind)) {
         /* the internal number is the system's business — only the number of
            the other system has to be typed */
@@ -1160,10 +1189,13 @@
       lines.forEach((l, i) => {
         const at = i + 1;
         if (!l.itemCombo.getValue()) miss.push(`الصنف في السطر ${at}`);
-        if (!l.whCombo || !l.whCombo.getValue()) miss.push(`المخزن في السطر ${at}`);
+        if (!l.whCombo || !l.whCombo.getValue()) {
+          miss.push(`المخزن في السطر ${at}`);
+          if (l.whCombo) missingCombos.push(l.whCombo);
+        }
         if (kind === 'transfer') {
           const dst = l.destCombo ? l.destCombo.getValue() : null;
-          if (!dst) miss.push(`الوجهة في السطر ${at}`);
+          if (!dst) { miss.push(`الوجهة في السطر ${at}`); if (l.destCombo) missingCombos.push(l.destCombo); }
           else if (dst === l.whCombo.getValue()) miss.push(`الوجهة في السطر ${at} (نفس المخزن)`);
         }
         if (isAdjustment(kind) && l.sign !== 1 && l.sign !== -1) miss.push(`اتجاه السطر ${at} (زيادة أو عجز)`);
@@ -1181,8 +1213,12 @@
         errBar.innerHTML = `${SamUI.iconTile('i-warn', 'tone-adjust', 'xs')}<span>أضف سطراً واحداً على الأقل</span>`;
         return;
       }
+      box.querySelectorAll('.combo.need').forEach((c) => c.classList.remove('need'));
       const miss = missingFields();
       if (miss.length) {
+        /* V31 — the boxes the user still has to answer glow red, so the
+           mandatory warehouse choice is impossible to miss */
+        missingCombos.forEach((c) => c.root.classList.add('need'));
         errBar.innerHTML = `${SamUI.iconTile('i-warn', 'tone-adjust', 'xs')}<span>أكمل الحقول التالية: ${esc(miss.join(' · '))}</span>`;
         return;
       }
@@ -1278,10 +1314,13 @@
       const st = KIND_STYLE[kind] || KIND_STYLE.purchase;
       box.className = 'modal editor';
       box.classList.add(`tone-${st.tone}`);
+      /* V31 — the full document name, long enough to read at a glance, and
+         the light sweeps across every letter of it from first to last */
+      const fullTitle = `${doc ? 'تعديل' : 'إنشاء'} مستند ${st.ar}`;
       titleRow.innerHTML = `
         <span class="ed-badge t3d">${SamUI.icon(st.icon)}</span>
         <div class="ed-txt">
-          <h3>${doc ? 'تعديل ' : 'إنشاء '}<span class="ed-name-shine">${esc(st.ar)}</span></h3>
+          <h3 class="ed-doc-title"><span class="ed-name-shine doc-shine">${esc(fullTitle)}</span></h3>
           <span class="ed-sub">${doc ? `${esc(doc.doc_no)} — ${esc(doc.doc_date)}` : esc(st.hint)}</span>
         </div>`;
       /* the kind can be changed without leaving the page — the popup
@@ -1467,10 +1506,11 @@
     const nextDoc = (at >= 0 && at < list.length - 1) ? list[at + 1] : null;
     const v = await modal({
       title: `${d.kindAr} — ${d.doc_no}`,
-      width: 'min(900px, 95vw)',
+      titleShine: true,
+      width: 'min(900px, calc(100vw - 24px))',
       body: `<div class="doc-view-head tone-${st.tone}">
           <span class="ed-badge t3d">${SamUI.icon(st.icon)}</span>
-          <div><b>${esc(d.kindAr)}</b><span class="ed-sub">${esc(st.hint)}</span></div>
+          <div><b><span class="ed-name-shine doc-shine">مستند ${esc(d.kindAr)}</span></b><span class="ed-sub">${esc(st.hint)}</span></div>
         </div>
         <dl class="info">
           <dt>الرقم الداخلي</dt><dd class="mono">${esc(d.doc_no)}</dd>

@@ -70,7 +70,7 @@
           <img class="io-bottle" id="ioBottle" src="assets/img/bottle.png" alt="" draggable="false" />
         </div>
         <div class="io-brand" id="ioBrand">
-          <div class="io-name">SAM</div>
+          <div class="io-name brand-shine shine-ltr">SAM</div>
           <div class="io-sub">نظام إدارة الأصناف والمخازن والإنتاج</div>
           <div class="io-ok" id="ioOk">
             <svg class="ic" viewBox="0 0 24 24"><path d="M4 12.5 9.5 18 20 6.5"/></svg>

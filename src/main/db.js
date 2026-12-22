@@ -4544,6 +4544,7 @@ function docReport(filters = {}) {
         perCarton: r.perCarton, perBag: r.perBag, unitLabel: r.unitLabel, perUnit: r.perUnit,
         bucket: r.bucket, bucketAr: AR_BUCKET[r.bucket] || r.bucket,
         pieces: r.pieces, cartons: r.cartons, bags: r.bags, unitCount: r.unitCount,
+        totalQty: r.pieces,
         invoiceValue: first ? moneyNum(r.invoiceValue) : null,
         /* V9 — the customer writes his note on the DOCUMENT («محمد الفقيه /
            كيس بقي 50 علبة»), not on the line. Show the line's own note when it
@@ -4581,7 +4582,7 @@ function docReport(filters = {}) {
     }
     g.itemQuantities[r.itemId].pieces += r.pieces;
   });
-  const summary = [...byDoc.values()].map((r) => ({ ...r, itemQuantities: Object.values(r.itemQuantities) }));
+  const summary = [...byDoc.values()].map((r) => ({ ...r, totalQty: r.pieces, itemQuantities: Object.values(r.itemQuantities) }));
 
   /* a total for every unit that appears, in the words the user typed */
   const unitMap = {};
@@ -4605,6 +4606,7 @@ function docReport(filters = {}) {
       { key: 'warehouseName', label: 'المخزن' },
       { key: 'itemCount', label: 'عدد الأسطر', num: true },
       { key: 'pieces', label: 'الكمية', num: true },
+      { key: 'totalQty', label: 'الإجمالي', num: true },
       { key: 'cartons', label: 'كراتين', num: true },
       { key: 'bags', label: 'أكياس', num: true },
       { key: 'invoiceValue', label: 'قيمة الفاتورة', num: true, money: true },
@@ -4618,6 +4620,7 @@ function docReport(filters = {}) {
       { key: 'baseUnit', label: 'الوحدة' },
       { key: 'bucketAr', label: 'الحالة' },
       { key: 'pieces', label: 'الكمية', num: true },
+      { key: 'totalQty', label: 'الإجمالي', num: true },
       { key: 'cartons', label: 'كراتين', num: true },
       { key: 'bags', label: 'أكياس', num: true },
       ...(aggregateDetail ? [{ key: 'unitCount', label: 'وحدات', num: true }] : []),
@@ -4734,7 +4737,6 @@ function categoryReport(filters = {}) {
       { key: 'lines', label: 'عدد الأسطر', num: true },
       { key: 'inQty', label: 'وارد', num: true },
       { key: 'outQty', label: 'صادر', num: true },
-      { key: 'net', label: 'الصافي', num: true, signed: true },
       { key: 'value', label: 'قيمة الفواتير', money: true }
     ],
     rows,
@@ -4832,9 +4834,10 @@ function partyStatementReport(filters = {}, type = filters.kind === 'supplier_st
       itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName,
       baseUnit: unit, warehouseName: r.warehouseName || '—',
       inQty: sign > 0 ? int(r.pieces) : 0, outQty: sign < 0 ? int(r.pieces) : 0,
+      totalQty: Math.abs(int(r.pieces)),
       invoiceValue: first ? value : null, signedValue: first ? signed : null,
       balance: first ? balances.get(r.partyId) : null,
-      note: r.note || (first ? (r.docNote || '') : '')
+      note: combinedReportNote(r.note, r.docNote, true)
     };
   });
   const statementKey = (r) => JSON.stringify([r.docId, r.itemId, r.baseUnit]);
@@ -4880,8 +4883,8 @@ function partyStatementReport(filters = {}, type = filters.kind === 'supplier_st
       { key: 'warehouseName', label: 'المخزن' },
       { key: 'inQty', label: 'وارد', num: true },
       { key: 'outQty', label: 'صادر', num: true },
+      { key: 'totalQty', label: 'الإجمالي', num: true },
       { key: 'invoiceValue', label: 'قيمة المستند', money: true },
-      { key: 'signedValue', label: 'حركة القيمة', money: true },
       { key: 'balance', label: 'الرصيد الجاري', num: true, signed: true },
       { key: 'note', label: 'ملاحظة' }
     ],
@@ -4981,6 +4984,7 @@ function itemReport(filters = {}) {
     });
     summary.sort((a, b) => String(a.itemCode).localeCompare(String(b.itemCode))
       || String(a.warehouseName).localeCompare(String(b.warehouseName)));
+    summary.forEach((r) => { r.totalQty = r.balance; });
   }
   const summaryRows = mode === 'summary' && warehouseAggregationEnabled(filters)
     ? sumReportRows(summary, (r) => JSON.stringify([r.itemId, r.baseUnit]),
@@ -5005,7 +5009,8 @@ function itemReport(filters = {}) {
     { key: 'opening', label: 'افتتاحي', num: true },
     { key: 'inQty', label: 'وارد', num: true },
     { key: 'outQty', label: 'صادر', num: true },
-    { key: 'balance', label: 'المتبقي', num: true, signed: true }
+    { key: 'balance', label: 'المتبقي', num: true, signed: true },
+    { key: 'totalQty', label: 'الإجمالي', num: true }
   ];
   if (mode === 'detail') {
     const moves = db.prepare(
@@ -5041,7 +5046,8 @@ function itemReport(filters = {}) {
         itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName, baseUnit: r.baseUnit || 'حبة',
         bucket: r.bucket, bucketAr: AR_BUCKET[r.bucket] || r.bucket,
         inQty: r.delta > 0 ? r.delta : 0, outQty: r.delta < 0 ? -r.delta : 0,
-        balance: running.get(key), note: combinedReportNote(r.note, r.docNote, first)
+        totalQty: Math.abs(int(r.delta)),
+        balance: running.get(key), note: combinedReportNote(r.note, r.docNote, true)
       };
     });
     columns = [
@@ -5055,6 +5061,7 @@ function itemReport(filters = {}) {
       { key: 'inQty', label: 'وارد', num: true },
       { key: 'outQty', label: 'صادر', num: true },
       { key: 'balance', label: 'الرصيد الجاري', num: true, signed: true },
+      { key: 'totalQty', label: 'الإجمالي', num: true },
       { key: 'note', label: 'ملاحظة' }
     ];
   }
@@ -5103,7 +5110,7 @@ function stockFlowReport(filters = {}) {
     `SELECT m.id AS moveId, m.move_date AS moveDate, m.doc_type AS docType, m.doc_id AS docId,
             m.doc_no AS docNo, d.external_no AS externalNo,
             m.piece_delta AS delta, m.carton_qty AS cartons, m.bag_qty AS bags,
-            m.bucket AS bucket, m.note AS note,
+            m.bucket AS bucket, m.note AS note, d.notes AS docNote,
             i.id AS itemId, i.code AS itemCode, i.name AS itemName, i.base_unit AS baseUnit,
             w.id AS warehouseId, w.name AS warehouseName, p.name AS partyName,
             p.id AS partyId, p.type AS partyType
@@ -5131,9 +5138,9 @@ function stockFlowReport(filters = {}) {
       itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName,
       baseUnit: r.baseUnit || 'حبة',
       bucket: r.bucket, bucketAr: AR_BUCKET[r.bucket] || r.bucket,
-      inQty: d > 0 ? d : 0, outQty: d < 0 ? -d : 0, delta: d,
+      inQty: d > 0 ? d : 0, outQty: d < 0 ? -d : 0, delta: d, totalQty: Math.abs(d),
       cartons: Number(r.cartons) || 0, bags: Number(r.bags) || 0,
-      note: r.note || ''
+      note: combinedReportNote(r.note, r.docNote, true)
     };
   });
 
@@ -5205,8 +5212,7 @@ function stockFlowReport(filters = {}) {
       { key: 'itemCount', label: 'عدد الأصناف', num: true },
       { key: 'moves', label: 'عدد الحركات', num: true },
       { key: 'inQty', label: 'وارد', num: true },
-      { key: 'outQty', label: 'صادر', num: true },
-      { key: 'net', label: 'الصافي', num: true, signed: true }
+      { key: 'outQty', label: 'صادر', num: true }
     ]
     : [
       { key: 'moveDate', label: 'التاريخ' },
@@ -5219,7 +5225,7 @@ function stockFlowReport(filters = {}) {
       { key: 'bucketAr', label: 'الحالة' },
       { key: 'inQty', label: 'وارد', num: true },
       { key: 'outQty', label: 'صادر', num: true },
-      { key: 'delta', label: 'الصافي', num: true, signed: true },
+      { key: 'totalQty', label: 'الإجمالي', num: true },
       { key: 'note', label: 'ملاحظة' }
     ];
 

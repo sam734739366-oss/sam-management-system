@@ -169,7 +169,7 @@
             ${thumbHtml(it, 30)}
             <div style="min-width:0">
               <div>${esc(it.name)}${it.category ? ` <span class="chip sub">${esc(it.category)}</span>` : ''}${it.is_active ? '' : ' <span class="chip off">موقوف</span>'}</div>
-              ${packs ? `<span class="sub">التغليف: ${esc(packs)}</span>` : ''}
+              ${packs ? `<span class="sub" style="color:#b45309;font-weight:700">التغليف: ${esc(packs)}</span>` : ''}
             </div>
           </div>
         </td>

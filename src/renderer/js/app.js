@@ -8,6 +8,22 @@ const { el, icon, esc, toast, bindRow, modal, confirmHardDelete } = SamUI;
 
 /** what this round changed — shown on the dashboard so the update is self-documenting */
 const CHANGES = [
+  /* V17 — إصدار 0.17.0: كل ما هو جديد في هذا التحديث */
+  { t: 'التقارير الذكية: خمسة أقسام تحليلية — مطابقة الإنتاج والتكاليف · العملاء والمبيعات · الأكثر والأقل مبيعاً · الخطط المستقبلية (٣٠/٩٠/٣٦٥ يوماً) · المنتجات الجاهزة — مع قوالب للمنتج والحجم وأدوار الأصناف والأسعار وأهداف التالف، وتصدير PDF وExcel', view: 'reports' },
+  { t: 'عمود «الكمية» في كل التقارير يكتب الكمية بوحدة الصنف المدخلة مع الباقي بالوحدة الأساسية (مثل «44 كيس + 10 أمبول»)، وتحته سطر تفصيلي أصغر بكل الوحدات، ويبقى عمود «الإجمالي» رقماً بوحدة الأساس', view: 'reports' },
+  { t: 'ملاحظات المستند تظهر الآن في كل التقارير وعلى كل سطر تفصيلي — تقارير المستندات وكشوف الحسابات وحركة المخازن وتقرير الصنف — على الشاشة وفي المعاينة والطباعة وExcel', view: 'reports' },
+  { t: 'حُذفت الأعمدة المكررة «الصافي» و«حركة القيمة» من التقارير، وبقيت الكميات الواردة والصادرة والرصيد وقيمة الفواتير واضحة بلا تكرار', view: 'reports' },
+  { t: 'تعبئة الصنف تظهر بجانب اسمه في الجداول والتقارير والطباعة (مثل «كيس 150 علبة · كرتون 5500 غطاء»)، وتنسيق موحّد لارتفاعات الصفوف والخطوط وعرض الأعمدة في الشاشة والمعاينة والطباعة', view: 'reports' },
+  { t: 'خيارات جديدة في التقارير: «تفصيل كل مخزن» أو «إجمالي المخازن» في تقارير المستندات، و«الإجمالي فقط» أو «الإجمالي مع التفصيل (سليم/تالف — وارد/صادر)» في متبقي المخزون وتقرير الصنف — والاختيار محفوظ', view: 'reports' },
+  { t: 'الطباعة: تذييل التقرير لم يعد يغطي آخر سطر، والتصريح الطويل يتحول تلقائياً إلى ورقة A4 كاملة بينما القصير يبقى نصف ورقة', view: 'reports' },
+  { t: 'السنة المالية الجديدة تُفتح بخيارين: «بالأرصدة» (ترحيل متبقي كل صنف كما هو) أو «بدون أرصدة» (بداية صفر مع بقاء الأصناف والعملاء والموردين) — والسنة السابقة لا تُمسّ', view: 'fiscal' },
+  { t: 'إدخال أرصدة الجرد: جدول الأصناف × المخازن (سليم/تالف) للسنة المفتوحة بدون أرصدة، يُحفظ كرصيد افتتاحي، مع تصدير Excel لأرصدة السنة وزر «مسح الجرد المحفوظ» ونسخة احتياطية تلقائية قبل الترحيل', view: 'fiscal' },
+  { t: 'المخزن الافتراضي: مخزن نشط واحد = يُملأ تلقائياً في كل المستندات والإنتاج؛ أكثر من مخزن نشط = الاختيار إلزامي لكل سطر ولا يُحفظ المستند قبل اكتماله مع تنبيه الخانة الناقصة بالأحمر', view: 'transactions' },
+  { t: 'ألوان المستندات أوضح: ترويسة المحرر وبطاقات اختيار النوع وقائمة العمليات ونافذة عرض المستند ترتدي لون نوع المستند، وكل النوافذ المنبثقة تناسب كل أحجام الشاشات بلا تمرير أفقي', view: 'transactions' },
+  { t: 'لمعان اسم البرنامج «SAM Management System» في شريط العنوان وشاشة الدخول ومقدمة الدخول، ولمعان عنوان المستند طوال بقائه مفتوحاً، ولمعان أيقونة الصفحة المفتوحة في القائمة الجانبية ينتقل معك عند التنقل', view: null },
+  { t: 'أصوات نقر أغنى وأقوى مع محرك يمنع التشويش، وشريط «مستوى الأصوات» في الإعدادات بنسبة مئوية وصوت تجريبي أثناء السحب وزر كتم', view: 'settings' },
+  { t: 'نظام ألوان موحّد بتباين أعلى في كل الشاشات: نصوص الأزرار والحقول والتلميحات وحدود الحقول وخطوط الجداول أوضح، مع إطار تركيز واضح على الحقول وأزرار التنقل', view: null },
+  /* V12 — إصدار 0.15.0 */
   { t: '«الجوهرة الحيّة»: خلفية زمردية تتنفس مع ضوء ذهبي وسماوي يتحرك ببطء، وأوراق وعناوين بلمعة تعبر الشاشة', view: null },
   { t: 'كل شاشة تنبثق الآن في طبقات: العنوان ثم البطاقات واحدة بعد أخرى بحركة ناعمة ثلاثية الأبعاد بدل الظهور المفاجئ', view: null },
   { t: 'أصوات أغنى: نقرة أوضح، نغمة وصول لكل شاشة، ولكل مستند طبقة صوتية إضافية (ورق، هواء، معدن) مع صوت نجاح فيه بريق', view: 'settings' },
@@ -153,13 +169,21 @@ document.getElementById('nav').addEventListener('click', (e) => {
    like a metal gate bell, a transfer glides between the warehouses... */
 let soundCtx = null;
 let soundNoiseBuffer = null;
+let soundBus = null;
 const soundOn = () => window.localStorage.getItem('sam.ui.sounds') !== '0';
+/* V31 — the sounds open at full strength; the slider in Settings lowers
+   them (or brings them back up) whenever the user wants. */
+const SOUND_DEFAULT = 1;
 const soundLevel = () => {
   const stored = window.localStorage.getItem('sam.ui.sound.level');
-  if (stored == null || stored === '') return 0.6;
+  if (stored == null || stored === '') return SOUND_DEFAULT;
   const raw = Number(stored);
-  return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : 0.6;
+  return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : SOUND_DEFAULT;
 };
+/* V31 — every voice feeds ONE master bus: a gain stage into a soft
+   compressor/limiter. The voices can therefore be much louder and richer
+   without ever clipping or crackling, and the volume slider scales them all. */
+const SFX_GAIN = 2.6;
 function audio() {
   if (!soundOn()) return null;
   try {
@@ -170,31 +194,51 @@ function audio() {
     return soundCtx;
   } catch (e) { return null; }
 }
+function bus(ctx) {
+  if (soundBus && soundBus.ctx === ctx) return soundBus.in;
+  const input = ctx.createGain();
+  input.gain.value = 1;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -9;
+  comp.knee.value = 8;
+  comp.ratio.value = 6;
+  comp.attack.value = 0.002;
+  comp.release.value = 0.16;
+  const makeup = ctx.createGain();
+  makeup.gain.value = 1.15;
+  input.connect(comp).connect(makeup).connect(ctx.destination);
+  soundBus = { ctx, in: input };
+  return input;
+}
+function connectOut(ctx, node, pan) {
+  const out = bus(ctx);
+  if (pan != null && ctx.createStereoPanner) {
+    const p = ctx.createStereoPanner();
+    p.pan.value = Math.max(-1, Math.min(1, pan));
+    node.connect(p).connect(out);
+  } else {
+    node.connect(out);
+  }
+}
 function tone(freq, opts) {
   const ctx = audio();
   if (!ctx) return;
   const o = opts || {};
   const t0 = ctx.currentTime + (o.at || 0);
   const dur = Math.max(0.04, o.dur || 0.18);
-  const peak = Math.max(0.0001, (o.gain == null ? 0.09 : o.gain) * soundLevel());
+  const peak = Math.max(0.0001, (o.gain == null ? 0.09 : o.gain) * SFX_GAIN * soundLevel());
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = o.type || 'sine';
   osc.frequency.setValueAtTime(Math.max(30, freq), t0);
   if (o.to) osc.frequency.exponentialRampToValueAtTime(Math.max(30, o.to), t0 + dur);
   gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.025, dur * 0.2));
+  gain.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(o.attack || 0.018, dur * 0.3));
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   osc.connect(gain);
-  if (o.pan != null && ctx.createStereoPanner) {
-    const pan = ctx.createStereoPanner();
-    pan.pan.setValueAtTime(Math.max(-1, Math.min(1, o.pan)), t0);
-    gain.connect(pan).connect(ctx.destination);
-  } else {
-    gain.connect(ctx.destination);
-  }
+  connectOut(ctx, gain, o.pan);
   osc.start(t0);
-  osc.stop(t0 + dur + 0.03);
+  osc.stop(t0 + dur + 0.04);
 }
 function noise(opts) {
   const ctx = audio();
@@ -215,13 +259,14 @@ function noise(opts) {
   if (o.to) filter.frequency.exponentialRampToValueAtTime(Math.max(80, o.to), t0 + dur);
   filter.Q.value = o.q == null ? 0.9 : o.q;
   const gain = ctx.createGain();
-  const peak = Math.max(0.0001, (o.gain == null ? 0.05 : o.gain) * soundLevel());
+  const peak = Math.max(0.0001, (o.gain == null ? 0.05 : o.gain) * SFX_GAIN * soundLevel());
   gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.03, dur * 0.25));
+  gain.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.02, dur * 0.25));
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  src.connect(filter).connect(gain).connect(ctx.destination);
+  src.connect(filter).connect(gain);
+  connectOut(ctx, gain, o.pan);
   src.start(t0);
-  src.stop(t0 + dur + 0.03);
+  src.stop(t0 + dur + 0.04);
 }
 /* [frequency, start, duration, waveform, gain] — a different motif for
    every document kind, so the ear knows which document is opening. */
@@ -255,11 +300,22 @@ document.addEventListener('click', (e) => {
   window.SamSound.click();
 }, true);
 window.SamSound = {
+  /* V31 — the click: a polished glass-and-wood "tock". Five short layers
+     (glass tink, airy sparkle, warm body, rounded thump, mechanical tick)
+     land within 20ms of each other, so it reads as one crisp, expensive
+     click — and with the master bus it is loud without being harsh. */
   click() {
-    const f = 1120 + Math.random() * 260;
-    tone(f, { dur: .028, type: 'triangle', gain: .03, to: f * 0.72, pan: -0.12 });
-    tone(f * 0.62, { dur: .045, type: 'sine', gain: .018, to: f * 0.4, pan: 0.1 });
-    noise({ dur: .022, freq: 3600, gain: .013, q: 1.6 });
+    if (!soundOn()) return;
+    try {
+      const j = 0.94 + Math.random() * 0.12;      /* tiny pitch variation: never robotic */
+      const pan = (Math.random() - 0.5) * 0.18;
+      tone(1760 * j, { dur: .055, type: 'sine', gain: .17, to: 1160 * j, attack: .003, pan });
+      tone(3520 * j, { dur: .034, type: 'sine', gain: .06, to: 2340 * j, attack: .002, pan: pan * -1 });
+      tone(520 * j, { dur: .075, type: 'triangle', gain: .15, to: 310 * j, attack: .003, pan: pan * .5 });
+      tone(168, { dur: .09, type: 'sine', gain: .095, to: 96, attack: .004 });
+      noise({ dur: .05, freq: 5200, gain: .05, q: 2.4, pan: pan * -1 });
+      noise({ dur: .05, freq: 1400, to: 520, gain: .024, q: .8 });
+    } catch (e) { /* sound is optional */ }
   },
   /** the sound of a screen arriving — softer than a document, still alive */
   page(view) {
@@ -270,10 +326,10 @@ window.SamSound = {
         : (key === 'reports' || key === 'daily' || key === 'templates') ? 587.33
         : (key === 'production' || key === 'transactions') ? 554.37
         : 523.25;
-      noise({ dur: .28, freq: 640, to: 2600, gain: .009, q: .55 });
-      tone(base, { dur: .3, type: 'sine', gain: .02, at: .02, pan: -0.12 });
-      tone(base * 1.5, { dur: .34, type: 'sine', gain: .012, at: .1, pan: 0.16 });
-      tone(base * 2, { dur: .3, type: 'sine', gain: .005, at: .18, pan: -0.2 });
+      noise({ dur: .28, freq: 640, to: 2600, gain: .014, q: .55 });
+      tone(base, { dur: .32, type: 'sine', gain: .045, at: .02, pan: -0.12 });
+      tone(base * 1.5, { dur: .36, type: 'sine', gain: .03, at: .1, pan: 0.16 });
+      tone(base * 2, { dur: .32, type: 'sine', gain: .014, at: .18, pan: -0.2 });
     } catch (e) { /* sound is optional */ }
   },
   open(kind) {
@@ -301,16 +357,16 @@ window.SamSound = {
   paper() {
     if (!soundOn()) return;
     try {
-      noise({ dur: .24, freq: 2100, to: 640, gain: .014, q: .45 });
-      tone(660, { dur: .05, type: 'triangle', gain: .01, to: 500, pan: .12 });
+      noise({ dur: .24, freq: 2100, to: 640, gain: .024, q: .45 });
+      tone(660, { dur: .06, type: 'triangle', gain: .018, to: 500, pan: .12 });
     } catch (e) { /* sound is optional */ }
   },
   ok() {
-    tone(523.25, { dur: .12, type: 'sine', gain: .08 });
-    tone(783.99, { at: .1, dur: .22, type: 'sine', gain: .08 });
-    tone(1046.5, { at: .2, dur: .3, type: 'sine', gain: .04 });
-    tone(1567.98, { at: .3, dur: .18, type: 'sine', gain: .018, pan: .18 });
-    tone(2093, { at: .38, dur: .22, type: 'sine', gain: .009, pan: -.18 });
+    tone(523.25, { dur: .12, type: 'sine', gain: .09 });
+    tone(783.99, { at: .1, dur: .22, type: 'sine', gain: .09 });
+    tone(1046.5, { at: .2, dur: .3, type: 'sine', gain: .055 });
+    tone(1567.98, { at: .3, dur: .18, type: 'sine', gain: .03, pan: .18 });
+    tone(2093, { at: .38, dur: .22, type: 'sine', gain: .018, pan: -.18 });
   },
   error() {
     noise({ dur: .16, freq: 320, gain: .03, q: .6, filter: 'lowpass' });
@@ -549,7 +605,7 @@ function bucketAr(b) {
 function viewMove(m) {
   modal({
     title: `حركة المخزون #${m.id}`,
-    width: 'min(600px, 94vw)',
+    width: 'min(600px, calc(100vw - 24px))',
     body: `<dl class="info">
       <dt>الصنف</dt><dd>${esc(m.itemCode)} — ${esc(m.itemName)}</dd>
       <dt>المخزن</dt><dd>${esc(m.warehouseName)}</dd>
@@ -727,10 +783,26 @@ if (uiSoundBtn) {
   });
 }
 const uiSoundVol = document.getElementById('uiSoundVol');
+const uiSoundVal = document.getElementById('uiSoundVal');
 if (uiSoundVol) {
+  let lastPreview = 0;
+  const paintVol = () => {
+    const pct = Math.round(Number(uiSoundVol.value) || 0);
+    uiSoundVol.style.setProperty('--vol', pct + '%');
+    if (uiSoundVal) uiSoundVal.textContent = pct + '%';
+  };
   uiSoundVol.value = String(Math.round(window.SamSound.volume * 100));
+  paintVol();
   uiSoundVol.addEventListener('input', () => {
     window.SamSound.volume = Number(uiSoundVol.value) / 100;
+    paintVol();
+    /* a live preview of the new level while dragging — throttled so a fast
+       drag plays one clean click instead of a machine-gun burst */
+    const now = Date.now();
+    if (window.SamSound.on && now - lastPreview > 110) {
+      lastPreview = now;
+      window.SamSound.click();
+    }
   });
   uiSoundVol.addEventListener('change', () => {
     if (window.SamSound.on) window.SamSound.ok();

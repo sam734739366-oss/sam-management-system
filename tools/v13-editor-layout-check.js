@@ -101,7 +101,8 @@ app.whenReady().then(async () => {
         visible:rows.map(r=>[...r.children].filter(c=>getComputedStyle(c).display!=='none').length),
         headVisible:heads.filter(c=>getComputedStyle(c).display!=='none').length,
         widths:rows.map(r=>[...r.children].map(c=>Math.round(c.getBoundingClientRect().width))),
-        bucketWidths:rows.map(r=>{const b=r.querySelector('.bucket-seg');return b?Math.round(b.getBoundingClientRect().width):-1;})
+        bucketWidths:rows.map(r=>{const b=r.querySelector('.bucket-seg');return b?Math.round(b.getBoundingClientRect().width):-1;}),
+        bucketFit:rows.every(r=>[...r.querySelectorAll('.bucket-seg .b-btn')].every(b=>b.scrollWidth<=b.clientWidth+1))
       };
     })()`;
 
@@ -112,12 +113,13 @@ app.whenReady().then(async () => {
         { docOver: m && m.docOver, contentOver: m && m.contentOver, modalOver: m && m.modalOver });
       check(`${label}: جسم المحرر لا يمرر أفقياً`, m && m.bodyOver <= 1 && m.bodyOverflowX === 'hidden',
         { bodyOver: m && m.bodyOver, bodyOverflowX: m && m.bodyOverflowX });
-      check(`${label}: جدول الأسطر وحده يملك التمرير الداخلي`, m && (m.wrapOverflowX === 'auto' || m.wrapOverflowX === 'scroll'),
+      check(`${label}: جدول الأسطر لا يحتاج تمريراً أفقياً`, m && m.wrapOver <= 1 && m.wrapOverflowX === 'auto',
         { wrapOverflowX: m && m.wrapOverflowX, wrapOver: m && m.wrapOver });
       check(`${label}: عمود الصنف ثابت أثناء تمرير الجدول`, m && m.sticky === 'sticky', m && m.sticky);
       check(`${label}: كل الصفوف الجديدة مطابقة للترويسة`, m && m.rows === 8 && m.visible.every((n) => n === m.headVisible)
         && JSON.stringify(m.widths[0]) === JSON.stringify(m.widths[m.widths.length - 1]), m && { rows: m.rows, visible: m.visible, head: m.headVisible });
-      check(`${label}: أزرار الحالة متساوية وغير مضغوطة`, m && m.bucketWidths.every((w) => w === m.bucketWidths[0] && w > 100), m && m.bucketWidths);
+      check(`${label}: أزرار الحالة متساوية والنص ظاهر بالكامل`, m && m.bucketWidths.every((w) => w === m.bucketWidths[0] && w >= 72) && m.bucketFit,
+        m && { widths: m.bucketWidths, fit: m.bucketFit });
       check(`${label}: العناوين والشبكة بلا تداخل أفقي`, m && m.titleOver <= 1 && m.gridOver <= 1,
         { titleOver: m && m.titleOver, gridOver: m && m.gridOver });
       const fixed = await js(`(() => {

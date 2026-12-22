@@ -155,6 +155,13 @@
     }));
   }
 
+  /* V17 — the item name wears its packing badge in a different colour */
+  function itemNameWithPack(itemId, name) {
+    const item = ref.items.find((x) => Number(x.id) === Number(itemId));
+    const pack = item && window.SamUnits && SamUnits.packBadge ? SamUnits.packBadge(item) : '';
+    return `<b>${esc(name)}</b>${pack}`;
+  }
+
   function itemQuantityBreakdown(itemId, quantities, values) {
     const item = ref.items.find((candidate) => Number(candidate.id) === Number(itemId));
     if (!item || !SamUnits.unitsOf(item).length) return '';
@@ -919,7 +926,7 @@
   /* SamUI.modal owns the overlay and Escape/outside-click lifecycle. The
      async save button lives in its footer so validation/API failures keep
      the form open and show their Arabic message inline. */
-  async function modalWithAsyncSave({ title, body, saveLabel, onSave, width = 'min(960px, 94vw)' }) {
+  async function modalWithAsyncSave({ title, body, saveLabel, onSave, width = 'min(960px, calc(100vw - 24px))' }) {
     const error = el('div', 'sr-form-error');
     error.setAttribute('role', 'alert');
     body.appendChild(error);
@@ -1751,7 +1758,7 @@
       <h5 class="sr-unit-title">${esc(unit)}</h5>${htmlTable({
         columns: [
           { key: 'rank', label: 'الترتيب', align: 'end' },
-          { key: 'name', label: 'الصنف', render: (row) => `<b>${esc(row.name)}</b>` },
+          { key: 'name', label: 'الصنف', render: (row) => itemNameWithPack(row.itemId, row.name) },
           { key: 'netQty', label: 'صافي الكمية', align: 'end' },
           ...(group.some((row) => row.unitBreakdown)
             ? [{ key: 'unitBreakdown', label: 'تفصيل الكمية بالوحدات' }]
@@ -1799,7 +1806,7 @@
   function renderReady(result) {
     const rows = array(result.rows);
     const columns = [
-      { key: 'itemName', label: 'الصنف', render: (row) => `<b>${esc(row.itemName)}</b>` },
+      { key: 'itemName', label: 'الصنف', render: (row) => itemNameWithPack(row.itemId, row.itemName) },
       { key: 'unit', label: 'الوحدة' },
       { key: 'netQty', label: 'صافي الكمية', align: 'end' },
       ...(rows.some((row) => row.unitBreakdown)
@@ -1836,7 +1843,7 @@
     const rows = array(result.rows);
     const columns = [
       { key: 'horizonDays', label: 'الأفق (يوم)', align: 'end' },
-      { key: 'itemName', label: 'الصنف', render: (row) => `<b>${esc(row.itemName)}</b>` },
+      { key: 'itemName', label: 'الصنف', render: (row) => itemNameWithPack(row.itemId, row.itemName) },
       { key: 'unit', label: 'الوحدة' },
       { key: 'historyDays', label: 'أيام التاريخ', align: 'end' },
       { key: 'meanDaily', label: 'المتوسط اليومي', align: 'end' },

@@ -156,9 +156,8 @@
   function unitQtyColumn(key) {
     if (key === 'pieces' && isDocKind()) return true;
     if (isStockKind()) return key === STOCK_PACK_KEY;
-    if (isItemReport()) {
-      return key === 'balance' || (effectiveMode() === 'inout' && (key === 'inQty' || key === 'outQty'));
-    }
+    if (isItemReport()) return key === 'balance' || key === 'inQty' || key === 'outQty';
+    if (isFlowKind() || isStatement()) return key === 'inQty' || key === 'outQty';
     return false;
   }
   const WAREHOUSE_MODE_KINDS = new Set([
@@ -338,8 +337,9 @@
     const it = ref.byId[row.itemId];
     const p = it ? thumbHtml(it, size, print) : '';
     const ink = print ? '#101828' : 'var(--ink)';
-    return `<span class="sam-item" style="display:inline-flex;align-items:center;gap:6px">${p}`
-      + `<span class="sam-item-name" style="font-weight:800;color:${ink}">${esc(row.itemName || '')}</span></span>`;
+    const pack = window.SamUnits && SamUnits.packBadge ? SamUnits.packBadge(unitItem(row.itemId, row), print) : '';
+    return `<span class="sam-item" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">${p}`
+      + `<span class="sam-item-name" style="font-weight:800;color:${ink}">${esc(row.itemName || '')}</span>${pack}</span>`;
   }
 
   /* ---------------- the reference lists ---------------- */
@@ -554,7 +554,7 @@
     externalNo: 20, docDate: 20, moveDate: 20, docKindAr: 22, docTypeAr: 22, partyName: 28, warehouseName: 22,
     category: 22, unit: 12, documents: 16, lines: 14,
     itemName: 34, baseUnit: 12, bucketAr: 12, itemCount: 14, moves: 14, pieces: 24,
-    inQty: 24, outQty: 24, delta: 18, net: 16, opening: 18, balance: 24, signedValue: 20, value: 20,
+    inQty: 24, outQty: 24, delta: 18, net: 16, totalQty: 16, opening: 18, balance: 24, signedValue: 20, value: 20,
     cartons: 14, bags: 14, invoiceValue: 22, note: 26,
     batchNo: 18, unitLabel: 25, received: 18, issued: 18, producedGood: 18,
     delivered: 20, inWarehouse: 21, inProduction: 21, rawInWarehouse: 17,
@@ -628,14 +628,31 @@
     return SamUnits.describeOne(item, u ? u.key : null, pieces);
   }
 
+  /* V16 — every quantity shows BOTH shapes together: the chosen-unit pack
+     («7 كرتون + 2 كيس + 10 أمبول») and, on a second line, the full unit
+     breakdown as it was before («7 كرتون + 2 كيس + 10 أمبول» / «241 كيس + 5 أمبول»).
+     When the two texts are identical the second line is not repeated. */
+  function packBoth(item, pieces) {
+    const one = packText(item, pieces);
+    const all = SamUnits.describeMixed(item, pieces);
+    return { one, all: all && all !== one ? all : '' };
+  }
+  function packBothHtml(item, pieces, color) {
+    const b = packBoth(item, pieces);
+    const main = `<span class="num dr-unit-qty" style="font-weight:800;line-height:1.4;color:${color};white-space:normal;direction:rtl;unicode-bidi:isolate">${esc(b.one)}</span>`;
+    if (!b.all) return main;
+    const sub = `<span class="num dr-unit-all" style="display:block;font-size:.84em;font-weight:700;line-height:1.35;opacity:.72;color:${color};white-space:normal;direction:rtl;unicode-bidi:isolate">${esc(b.all)}</span>`;
+    return `<span class="dr-unit-both" style="display:block">${main}${sub}</span>`;
+  }
+
   function stockPackCell(row, c, plain) {
     const n = Math.round(SamDB.n(row.total));
     if (!n) return plain ? '0' : '<span class="num" style="opacity:.55;font-weight:800">0</span>';
     const item = unitItem(row.itemId, row);
-    const text = packText(item, n);
-    if (plain) return text;
+    const b = packBoth(item, n);
+    if (plain) return b.all ? `${b.one} — ${b.all}` : b.one;
     const raw = `${quantityFmt(n)} ${(item.base_unit || 'حبة').trim()}`.trim();
-    return `<span class="num dr-unit-qty" title="${esc(raw)}" style="font-weight:800;line-height:1.4;color:${NUM_COLOR[c.key] || 'var(--ink)'};white-space:normal;direction:rtl;unicode-bidi:isolate">${esc(text)}</span>`;
+    return `<span class="dr-unit-both" title="${esc(raw)}" style="display:block">${packBothHtml(item, n, NUM_COLOR[c.key] || 'var(--ink)')}</span>`;
   }
 
   /* V14 — every report's quantity column is written the same way: the item's
@@ -653,8 +670,9 @@
     if (Array.isArray(row.itemQuantities)) {
       const lines = row.itemQuantities.map((part) => {
         const it = unitItem(part.itemId, part);
-        const t = packText(it, part.pieces);
-        return t ? `${part.itemName || it.name || ''}: ${t}` : '';
+        const b = packBoth(it, part.pieces);
+        if (!b.one) return '';
+        return `${part.itemName || it.name || ''}: ${b.all ? `${b.one} (${b.all})` : b.one}`;
       }).filter(Boolean);
       if (!lines.length) return '<span class="num" style="opacity:.55;font-weight:800">0</span>';
       return '<span class="dr-unit-qty" style="display:block;font-weight:700;line-height:1.45;color:var(--ink);direction:rtl;unicode-bidi:isolate">'
@@ -662,10 +680,10 @@
     }
     if (!row.itemId) return null;
     const item = unitItem(row.itemId, row);
-    const text = packText(item, n);
-    if (!text) return null;
+    const b = packBoth(item, n);
+    if (!b.one) return null;
     const raw = `${quantityFmt(n)} ${item.base_unit || ''}`.trim();
-    return `<span class="num dr-unit-qty" title="${esc(raw)}" style="font-weight:800;line-height:1.4;color:${col};white-space:normal;direction:rtl;unicode-bidi:isolate">${esc(text)}</span>`;
+    return `<span class="dr-unit-both" title="${esc(raw)}" style="display:block">${packBothHtml(item, n, col)}</span>`;
   }
 
   /* The same quantity as plain text for Excel (one cell, one truth). */
@@ -677,13 +695,16 @@
     if (Array.isArray(row.itemQuantities)) {
       return row.itemQuantities.map((part) => {
         const it = unitItem(part.itemId, part);
-        const t = packText(it, part.pieces);
-        return t ? `${part.itemName || it.name || ''}: ${t}` : '';
+        const b = packBoth(it, part.pieces);
+        if (!b.one) return '';
+        return `${part.itemName || it.name || ''}: ${b.all ? `${b.one} (${b.all})` : b.one}`;
       }).filter(Boolean).join(' — ');
     }
     if (!row.itemId) return quantityFmt(n);
     const item = unitItem(row.itemId, row);
-    return packText(item, n) || quantityFmt(n);
+    const b = packBoth(item, n);
+    if (!b.one) return quantityFmt(n);
+    return b.all ? `${b.one} — ${b.all}` : b.one;
   }
 
   function cellHtml(row, c, print) {
@@ -833,12 +854,8 @@
     const goodsSplit = isTotalStock() && effectiveMode() === 'goods';
     const inoutSplit = isItemReport() && effectiveMode() === 'inout';
     (t.byUnit || []).forEach((u) => {
-      if (state.kind === 'category') {
-        html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
-          + `<b>${SamDB.fmt(SamDB.n(u.net))}</b><span class="unit">${esc(u.unit)} — صافي</span></div>`;
-      } else if (isStatement()) {
-        html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
-          + `<b>${SamDB.fmt(SamDB.n(u.net))}</b><span class="unit">${esc(u.unit)} — صافي</span></div>`;
+      if (state.kind === 'category' || isStatement()) {
+        return;
       } else if (isItemReport()) {
         html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
           + `<b>${quantityFmt(u.balance)}</b><span class="unit">${esc(u.unit)} — متبقي</span>`
@@ -883,7 +900,6 @@
       ? (scalarFlow
         ? card('إجمالي الوارد', t.inQty, 'كل الوحدات', 'docs')
           + card('إجمالي الصادر', t.outQty, 'كل الوحدات', 'lines')
-          + card('الصافي', t.net, 'وارد − صادر', 'money')
         : '<div class="dr-tot unit"><span class="lbl">الإجماليات</span><b>كل وحدة على حدة</b>'
           + '<span class="unit">لا تُجمع أمبول مع علبة</span></div>')
       : card('قيمة الفواتير', t.value, CURRENCY, 'money');
@@ -892,7 +908,8 @@
     (t.byUnit || []).forEach((u) => {
       if (flow) {
         html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
-          + `<b>${SamDB.fmt(SamDB.n(u.net))}</b><span class="unit">${esc(u.unit)} — صافي</span></div>`;
+          + `<small>وارد <b>${SamDB.fmt(SamDB.n(u.inQty))}</b></small>`
+          + `<small>صادر <b>${SamDB.fmt(SamDB.n(u.outQty))}</b></small></div>`;
         return;
       }
       const extra = [];
@@ -1001,12 +1018,10 @@
   function advancedTotalsTable(t) {
     const goodsSplit = isTotalStock() && effectiveMode() === 'goods';
     const inoutSplit = isItemReport() && effectiveMode() === 'inout';
+    if (isStatement()) return '';
     const rows = (t.byUnit || []).map((u) => {
       if (state.kind === 'category') {
-        return `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.net)}</td><td>${SamDB.fmt(u.value)}</td></tr>`;
-      }
-      if (isStatement()) {
-        return `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.net)}</td></tr>`;
+        return `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.value)}</td></tr>`;
       }
       if (isTotalStock()) return goodsSplit
         ? `<tr><td>${esc(u.unit)}</td><td>${quantityFmt(u.good)}</td><td>${quantityFmt(u.defect)}</td><td>${quantityFmt(u.total)}</td></tr>`
@@ -1016,10 +1031,8 @@
         : `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.balance)}</td></tr>`;
     }).join('');
     const heads = state.kind === 'category'
-      ? '<th>الوحدة</th><th>الصافي</th><th>قيمة الفواتير</th>'
-      : isStatement()
-        ? '<th>الوحدة</th><th>الصافي</th>'
-        : isTotalStock()
+      ? '<th>الوحدة</th><th>قيمة الفواتير</th>'
+      : isTotalStock()
           ? (goodsSplit ? '<th>الوحدة</th><th>سليم</th><th>تالف</th><th>الإجمالي</th>' : '<th>الوحدة</th><th>الإجمالي</th>')
           : (inoutSplit ? '<th>الوحدة</th><th>افتتاحي</th><th>وارد</th><th>صادر</th><th>المتبقي</th>' : '<th>الوحدة</th><th>المتبقي</th>');
     return `<div style="margin-top:4mm"><b>الإجماليات — كل وحدة على حدة</b>`
@@ -1121,7 +1134,7 @@
     const flow = state.kind === 'warehouse_flow';
     const scalarFlow = flow && t.inQty != null;
     const unitRows = (t.byUnit || []).map((u) => (flow
-      ? `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.net)}</td></tr>`
+      ? `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.inQty)}</td><td>${SamDB.fmt(u.outQty)}</td></tr>`
       : `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.pieces)}</td>`
         + `<td>${SamDB.fmt(u.cartons)}</td><td>${SamDB.fmt(u.bags)}</td></tr>`)).join('');
     return {
@@ -1136,8 +1149,7 @@
             ...(scalarFlow
               ? [
                 { k: 'إجمالي الوارد', v: SamDB.fmt(t.inQty) },
-                { k: 'إجمالي الصادر', v: SamDB.fmt(t.outQty) },
-                { k: 'الصافي', v: SamDB.fmt(t.net) }
+                { k: 'إجمالي الصادر', v: SamDB.fmt(t.outQty) }
               ]
               : [{ k: 'الإجماليات', v: 'كل وحدة على حدة' }])
           ]
@@ -1156,7 +1168,7 @@
         <div style="margin-top:4mm"><b>الإجماليات — كل شيء بوحدته</b>
           <table class="tbl" style="width:100%">
             <thead><tr>${flow
-              ? '<th>الوحدة</th><th>الصافي</th>'
+              ? '<th>الوحدة</th><th>وارد</th><th>صادر</th>'
               : '<th>الوحدة</th><th>الكمية</th><th>كراتين</th><th>أكياس</th>'}</tr></thead>
             <tbody>${unitRows}</tbody>
           </table>
@@ -1282,7 +1294,7 @@
         } else if (state.kind === 'category') {
           meta.push([`إجمالي قيمة ${u.unit}`, `${SamDB.fmt(u.value)} ${CURRENCY}`]);
         } else if (isStatement()) {
-          meta.push([`صافي ${u.unit}`, SamDB.fmt(u.net)]);
+          /* no per-unit quantity totals — the statement is money only */
         } else {
           if (inoutSplit) {
             meta.push([`افتتاحي ${u.unit}`, SamDB.fmt(u.opening)]);
@@ -1304,11 +1316,10 @@
     const scalarFlow = flow && res.totals.inQty != null;
     const totals = [];
     if ((!flow || res.totals.pieces != null) && !unitQtyColumn('pieces')) totals.push({ key: 'pieces', value: res.totals.pieces });
+    if (!flow && !isAdvanced() && res.totals.pieces != null) totals.push({ key: 'totalQty', value: res.totals.pieces });
     if (scalarFlow) {
       totals.push({ key: 'inQty', value: res.totals.inQty });
       totals.push({ key: 'outQty', value: res.totals.outQty });
-      totals.push({ key: 'net', value: res.totals.net });
-      totals.push({ key: 'delta', value: res.totals.net });
     }
     if (cols.some((c) => c.key === 'cartons')) totals.push({ key: 'cartons', value: res.totals.cartons });
     if (cols.some((c) => c.key === 'bags')) totals.push({ key: 'bags', value: res.totals.bags });
@@ -1326,8 +1337,7 @@
         ...(flow
           ? (scalarFlow
             ? [['إجمالي الوارد', SamDB.fmt(res.totals.inQty)],
-              ['إجمالي الصادر', SamDB.fmt(res.totals.outQty)],
-              ['الصافي', SamDB.fmt(res.totals.net)]]
+              ['إجمالي الصادر', SamDB.fmt(res.totals.outQty)]]
             : [['الإجماليات', 'كل وحدة على حدة']])
           : [['قيمة الفواتير', `${SamDB.fmt(res.totals.value)} ${CURRENCY}`]]),
         ...((res.totals.byUnit || []).reduce((list, u) => {
@@ -1335,7 +1345,8 @@
             list.push([`إجمالي ${u.unit}`, SamDB.fmt(u.pieces)]);
             return list;
           }
-          list.push([`إجمالي ${u.unit} — صافي`, SamDB.fmt(u.net)]);
+          list.push([`إجمالي ${u.unit} — وارد`, SamDB.fmt(u.inQty)]);
+          list.push([`إجمالي ${u.unit} — صادر`, SamDB.fmt(u.outQty)]);
           return list;
         }, []))
       ],

@@ -315,7 +315,7 @@
     wrap.innerHTML = `<p class="sub" style="margin:0 0 8px">أدخل الكميات المقروءة بعد الجرد لكل صنف ومخزن. الحفظ يسجّلها كأرصدة افتتاحية في أول يوم من السنة «${esc(data.year.name)}» (${esc(data.year.startDate)}) ولا يمسّ السنة السابقة. الخانة الفارغة تعني صفراً.</p>
       <div class="st-tools"><input class="input" id="stSearch" placeholder="بحث بالصنف أو الكود…" /><span class="sub" id="stShown"></span></div>
       <div class="tbl-wrap tall"><table class="tbl st-tbl">
-        <thead><tr><th rowspan="2">الصنف</th><th rowspan="2">الوحدة</th>${head}</tr><tr>${sub}</tr></thead>
+        <thead><tr><th rowspan="2" style="width:26%">الصنف</th><th rowspan="2" style="width:7%">الوحدة</th>${head}</tr><tr>${sub}</tr></thead>
         <tbody>${rows}</tbody>
       </table></div>`;
     return wrap;
@@ -358,7 +358,7 @@
     const action = await modal({
       title: `إدخال أرصدة الجرد — ${data.year.name}`,
       body,
-      width: 'min(1150px, 96vw)',
+      width: 'min(1150px, calc(100vw - 24px))',
       actions: [
         { label: 'حفظ أرصدة الجرد', value: 'save', kind: 'btn-primary', icon: 'i-check' },
         { label: 'مسح الجرد المحفوظ', value: 'clear', kind: 'btn-ghost' },

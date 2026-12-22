@@ -308,8 +308,8 @@
 /* the editor of one ready template */
 .tpl-ed-ov { z-index: 8600; }
 .tpl-editor {
-  width: min(1060px, 96vw);
-  max-height: 93vh;
+  width: min(1060px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
   border-top: 0;
   border: 1px solid rgba(13, 148, 136, .3);
   border-radius: 18px;
@@ -455,24 +455,61 @@
   text-align: center;
 }
 
-/* ---------- the sound level control ---------- */
+/* ---------- the sound level control (V31 — bigger, clearer, live %) ---------- */
 .sfx-vol {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   min-height: var(--ctl-h);
-  padding: 4px 11px;
-  border: 1px solid rgba(13, 148, 136, .2);
-  border-radius: 9px;
-  background: linear-gradient(180deg, #ffffff, #f2faf7);
+  padding: 4px 12px;
+  border: 1.5px solid rgba(13, 148, 136, .3);
+  border-radius: 10px;
+  background: linear-gradient(180deg, #ffffff, #eef9f6);
   color: var(--ink-soft);
   font-size: var(--fs-sm);
-  font-weight: 700;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgba(13, 148, 136, .08);
+  cursor: pointer;
 }
+.sfx-vol-lbl { white-space: nowrap; }
 .sfx-vol input[type="range"] {
-  width: 110px;
+  --vol: 100%;
+  width: 160px;
+  height: 20px;
   accent-color: var(--brand);
   cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+}
+.sfx-vol input[type="range"]::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(to left, var(--brand) 0%, var(--brand) var(--vol), #d7e6e2 var(--vol), #d7e6e2 100%);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, .12);
+}
+.sfx-vol input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 20px; height: 20px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #f0fdfa 45%, #5eead4 100%);
+  border: 2.5px solid var(--brand);
+  box-shadow: 0 2px 6px rgba(13, 148, 136, .4);
+  transition: transform .12s ease;
+}
+.sfx-vol input[type="range"]:hover::-webkit-slider-thumb,
+.sfx-vol input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.12); }
+.sfx-vol-val {
+  min-width: 44px;
+  text-align: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-size: var(--fs-xs);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 /* =====================================================================

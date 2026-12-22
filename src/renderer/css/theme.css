@@ -58,18 +58,20 @@
   /* V5 — the tone palette. One source of truth for the whole program:
      the 3D plates, the document chips and the tinted surfaces all read
      these, so a colour can never drift between two places. */
+  /* V31 — brighter, more vivid tones so every document kind is recognised
+     from across the room; each colour still has plenty of contrast on white */
   --c-plain: #475569;
-  --c-buy: #0f766e;
-  --c-sell: #b45309;
-  --c-sreturn: #7c3aed;
-  --c-pretn: #be123c;
-  --c-move: #4338ca;
-  --c-produce: #047857;
-  --c-gin: #0e7490;
-  --c-gout: #0369a1;
-  --c-issue: #c2410c;
-  --c-adjust: #b91c1c;
-  --c-ok: #15803d;
+  --c-buy: #0d9488;
+  --c-sell: #d97706;
+  --c-sreturn: #8b5cf6;
+  --c-pretn: #e11d48;
+  --c-move: #4f46e5;
+  --c-produce: #059669;
+  --c-gin: #0891b2;
+  --c-gout: #2563eb;
+  --c-issue: #ea580c;
+  --c-adjust: #dc2626;
+  --c-ok: #16a34a;
   --c-ok-dark: #14532d;
   --c-warn: #a16207;
   --c-info: #0e7490;
@@ -439,9 +441,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
   animation: fade 160ms var(--ease);
 }
 @keyframes fade { from { opacity: 0; } }
+/* V30 — every popup keeps a margin from the window edge on any screen:
+   the width and height are capped by the viewport, and the body scrolls
+   vertically when the content is taller than the screen. */
 .modal {
-  width: min(520px, 94vw);
-  max-height: 90vh;
+  width: min(520px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: min(90vh, calc(100vh - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -716,6 +722,75 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .t3d.tone-ok     { --t: var(--c-ok); }
 .t3d.tone-warn   { --t: var(--c-warn); }
 .t3d.tone-info   { --t: var(--c-info); }
+
+/* ---------- V31/V32 — لمعان الاسم: a living beam of light on the name ----------
+   The document titles and the program name wear the same light: the letters
+   are painted with a base colour and a bright beam sweeps across them from
+   the first letter to the last and starts over with no pause, for as long as
+   the screen is open. The gradient itself paints the glyphs
+   (background-clip: text), so the beam is real light on the letters.
+   Arabic titles run right to left; add .shine-ltr to a Latin name
+   («SAM Management System») so the beam runs left to right. */
+.doc-shine,
+.ed-name-shine,
+.brand-shine {
+  --shine-base: #0f172a;
+  display: inline-block;
+  padding-inline: 1px 4px;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background-image: linear-gradient(100deg,
+    var(--shine-base) 0%,
+    var(--shine-base) 39%,
+    color-mix(in srgb, var(--shine-base) 42%, #ffffff) 46.5%,
+    #ffffff 50%,
+    color-mix(in srgb, var(--shine-base) 42%, #ffffff) 53.5%,
+    var(--shine-base) 61%,
+    var(--shine-base) 100%);
+  background-size: 250% 100%;
+  background-repeat: no-repeat;
+  background-position: 0% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: docNameShine 2.4s linear infinite;
+  will-change: background-position;
+}
+.shine-ltr { animation-direction: reverse; }
+@keyframes docNameShine {
+  from { background-position: 0% 0; }
+  to { background-position: 100% 0; }
+}
+
+/* V32 — the icon of the page you are on wears the same light. The active
+   sidebar item (العمليات، التقارير، الإعدادات...) gets one bright beam that
+   sweeps across its coloured 3D plate from the first edge to the last edge,
+   left to right, non-stop — the very same 100deg gradient shape, the very
+   same 2.4s linear rhythm and the very same docNameShine keyframes as the
+   titles, so the program name, the document titles and the current page's
+   icon all share one living shine. The beam is white light laid over the
+   plate (42% at the shoulders, full white in the core), matching how the
+   title gradient mixes its base colour with white; the glyph/icon stays
+   visible underneath. Switching pages moves the light to the new icon. */
+.nav-item.active .t3d::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: linear-gradient(100deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0) 39%,
+    rgba(255, 255, 255, .42) 46.5%,
+    #ffffff 50%,
+    rgba(255, 255, 255, .42) 53.5%,
+    rgba(255, 255, 255, 0) 61%,
+    rgba(255, 255, 255, 0) 100%);
+  background-size: 250% 100%;
+  background-repeat: no-repeat;
+  background-position: 0% 0;
+  animation: docNameShine 2.4s linear infinite reverse;
+  will-change: background-position;
+}
 
 /* Respect the operating-system preference: decorative motion becomes
    effectively instant while colours, focus and layout remain unchanged. */

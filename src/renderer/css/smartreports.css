@@ -526,7 +526,7 @@
 
 /* Profile/price/target forms live in SamUI.modal, outside the workspace. */
 .sr-modal {
-  max-width: 960px;
+  max-width: calc(100vw - 24px);
   color: var(--sr-navy);
 }
 

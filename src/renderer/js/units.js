@@ -151,6 +151,29 @@
     return parts.join(' · ');
   }
 
+  /** V17 — the packing of an item in words, for beside the item name:
+   *  «كيس 150 علبة · كرتون 5500 غطاء». Empty when no packing is set. */
+  function packLabel(item) {
+    const it = item || {};
+    const base = String(it.base_unit || 'حبة').trim() || 'حبة';
+    const format = (v) => Math.round(num(v)).toLocaleString('en-US');
+    const parts = [];
+    if (num(it.pieces_per_bag) > 0) parts.push(`كيس ${format(it.pieces_per_bag)} ${base}`);
+    if (num(it.pieces_per_carton) > 0) parts.push(`كرتون ${format(it.pieces_per_carton)} ${base}`);
+    const label = String(it.unit_label || '').trim();
+    if (label && num(it.unit_pieces) > 0) parts.push(`${label} ${format(it.unit_pieces)} ${base}`);
+    return parts.join(' · ');
+  }
+
+  /** The same packing as a coloured badge (amber, different from the dark
+   *  item name) — safe HTML, used beside the item name everywhere. */
+  function packBadge(item, print) {
+    const text = packLabel(item);
+    if (!text) return '';
+    const safe = String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return `<span class="sam-item-pack" style="display:inline-block;margin-inline-start:5px;color:${print ? '#b45309' : 'var(--c-pack, #b45309)'};font-weight:700;font-size:${print ? '8pt' : '.8em'};line-height:1.3;white-space:normal;direction:rtl;unicode-bidi:isolate">${safe}</span>`;
+  }
+
   /** the fields of a line, ready for a form */
   function fieldsFor(item) {
     return unitsOf(item).map((u) => ({
@@ -163,5 +186,5 @@
     }));
   }
 
-  global.SamUnits = { unitsOf, piecesOf, split, join, describe, describeAll, describeQuantity, describeMixed, describeOne, fieldsFor };
+  global.SamUnits = { unitsOf, piecesOf, split, join, describe, describeAll, describeQuantity, describeMixed, describeOne, packLabel, packBadge, fieldsFor };
 })(window);

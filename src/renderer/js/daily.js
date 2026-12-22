@@ -215,9 +215,10 @@
       ? `<span class="sam-item-code" style="font-size:${print ? '8pt' : '11px'};color:${print ? '#475467' : '#94a3b8'};font-weight:600;white-space:nowrap">${esc(row.itemCode)}</span>`
       : '';
     const ink = print ? '#101828' : 'var(--ink)';
-    return `<span class="sam-item" style="display:inline-flex;align-items:center;gap:6px">`
+    const pack = window.SamUnits && SamUnits.packBadge ? SamUnits.packBadge(it || row, print) : '';
+    return `<span class="sam-item" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">`
       + code + pic
-      + `<span class="sam-item-name" style="font-weight:800;color:${ink}">${esc(row.itemName || '')}</span>`
+      + `<span class="sam-item-name" style="font-weight:800;color:${ink}">${esc(row.itemName || '')}</span>${pack}`
       + `</span>`;
   }
 

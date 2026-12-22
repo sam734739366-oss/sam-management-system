@@ -13,8 +13,9 @@
   overflow: auto;
 }
 .rw-window {
-  width: min(1320px, 97vw);
-  max-height: 94vh;
+  width: min(1320px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
   display: flex; flex-direction: column;
   background: var(--card-grad);
   border-radius: var(--radius-l);

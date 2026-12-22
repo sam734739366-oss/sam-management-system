@@ -220,7 +220,7 @@ app.whenReady().then(async () => {
     check('أصوات النقر والمستندات تعمل بلا استثناء', !sound.error && sound.hasOpen, sound);
     check('لكل شاشة نغمة وصول', sound.hasPage === true, sound);
     check('مستوى الصوت ومفتاح الكتم متاحان', typeof sound.volume === 'number' && typeof sound.on === 'boolean', sound);
-    check('مستوى الصوت الافتراضي مسموع (60%)', Math.abs(sound.volume - 0.6) < 0.001, sound.volume);
+    check('مستوى الصوت الافتراضي في أقصى ارتفاع (100%)', Math.abs(sound.volume - 1) < 0.001, sound.volume);
 
     const shot = await win.webContents.capturePage();
     fs.mkdirSync(OUT, { recursive: true });

@@ -83,11 +83,13 @@ table.tbl td .unit-chip {
 .stocktake-modal .st-tools { display: flex; align-items: center; gap: 10px; }
 .stocktake-modal .st-tools .input { flex: 1 1 260px; max-width: 360px; }
 .stocktake-modal .tbl-wrap { max-height: 58vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
-.stocktake-modal .st-tbl { table-layout: auto; width: 100%; }
+/* V30 — the grid takes shares of the popup width (no fixed input width and
+   no nowrap), so every warehouse column stays visible on any screen. */
+.stocktake-modal .st-tbl { table-layout: fixed; width: 100%; }
 .stocktake-modal .st-tbl th,
-.stocktake-modal .st-tbl td { padding: 4px 6px; height: 38px; white-space: nowrap; }
-.stocktake-modal .st-tbl .st-name { min-width: 190px; max-width: 280px; white-space: normal; }
+.stocktake-modal .st-tbl td { padding: 4px 4px; height: 38px; white-space: normal; overflow-wrap: anywhere; }
+.stocktake-modal .st-tbl .st-name { min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; }
 .stocktake-modal .st-tbl .st-name .sub { display: block; font-size: 11px; direction: ltr; text-align: start; }
-.stocktake-modal .st-input { width: 74px; height: 30px; padding: 2px 6px; text-align: center; font-weight: 700; }
+.stocktake-modal .st-input { width: 100%; min-width: 0; height: 30px; padding: 2px 3px; text-align: center; font-weight: 700; }
 .stocktake-modal .st-tbl tr.st-filled td { background: var(--brand-050, #eef7f4); }
 .stocktake-modal .st-tbl tr.st-hide { display: none; }

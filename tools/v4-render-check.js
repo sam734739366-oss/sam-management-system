@@ -348,9 +348,9 @@ app.whenReady().then(async () => {
     const tbl = ed.querySelector('.lines-tbl');
     const wrap = ed.querySelector('.lines-wrap');
     const prev = ed.style.width;
-    /* squeeze the window: the item column must NOT be crushed, the table
-       has to scroll sideways instead */
-    ed.style.width = '760px';
+    /* squeeze the popup to the narrowest window the program allows
+       (1120px): the table must still fit with no sideways scroll */
+    ed.style.width = '1120px';
     const item = Math.round(th.getBoundingClientRect().width);
     const scroll = wrap.scrollWidth;
     const client = wrap.clientWidth;
@@ -363,11 +363,11 @@ app.whenReady().then(async () => {
       wrap: wrap ? Math.round(wrap.getBoundingClientRect().width) : 0
     };
   })()`);
-  check('the item column is wide enough', widths && widths.item >= 260, widths);
-  check('the item column never shrinks below 260px on a narrow window',
-    widths && widths.item >= 260, widths);
-  check('the table scrolls sideways instead of crushing the item column',
-    widths && widths.scroll > widths.client, widths);
+  check('the item column is wide enough', widths && widths.item >= 180, widths);
+  check('the item column never shrinks below a readable width on a narrow popup',
+    widths && widths.item >= 180, widths);
+  check('the table fits the narrow popup with no sideways scroll',
+    widths && widths.scroll <= widths.client + 1, widths);
 
   /* ================= 6. the caret opens the list without typing ================= */
   await js(`(() => {

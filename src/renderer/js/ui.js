@@ -367,7 +367,9 @@
       const ov = el('div', 'overlay');
       const box = el('div', `modal ${danger ? 'danger' : ''} ${info ? 'info' : ''}`);
       if (width) box.style.width = width;
-      box.appendChild(el('h3', '', esc(title)));
+      box.appendChild(el('h3', '', opts.titleShine
+        ? `<span class="ed-name-shine doc-shine">${esc(title)}</span>`
+        : esc(title)));
       const b = el('div', 'modal-body');
       if (typeof body === 'string') b.innerHTML = body;
       else b.appendChild(body);
@@ -1117,7 +1119,9 @@
   function form(opts) {
     const ov = el('div', 'overlay');
     const box = el('div', `modal ${opts.wide ? 'wide' : ''}`);
-    box.appendChild(el('h3', '', esc(opts.title || '')));
+    box.appendChild(el('h3', '', opts.shine
+      ? `<span class="ed-name-shine doc-shine">${esc(opts.title || '')}</span>`
+      : esc(opts.title || '')));
     const bodyWrap = el('div', 'modal-body');
     bodyWrap.appendChild(opts.body);
     const errBar = el('div', 'form-err');

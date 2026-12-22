@@ -41,9 +41,11 @@
 
 .tb-brand { display: flex; align-items: center; gap: 8px; }
 .tb-logo { width: 26px; height: 26px; border-radius: 8px; }
-.tb-name { display: flex; flex-direction: column; line-height: 1.05; }
-.tb-name strong { font-family: var(--font-display); font-size: 13.5px; letter-spacing: .12em; color: var(--brand); }
-.tb-name span { font-size: 11px; color: var(--muted-fg); letter-spacing: .06em; }
+.tb-name { display: flex; flex-direction: column; line-height: 1.2; }
+/* V32 — the program name in the title bar is one shining title: a beam of
+   light sweeps across «SAM Management System» from the first letter to the
+   last, left to right, and starts over with no pause (see theme.css). */
+.tb-name strong { font-family: var(--font-display); font-size: 14.5px; letter-spacing: .03em; color: var(--brand); white-space: nowrap; }
 .tb-ver { font-size: 11px; color: var(--brand-700); background: var(--brand-050); padding: 1px 7px; border-radius: 999px; font-weight: 700; }
 
 .tb-title {
@@ -354,7 +356,7 @@
 .bal-grid .wh-name { font-size: var(--fs-md); font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 6px; min-width: 0; height: var(--ctl-h); }
 .bal-grid .wh-name span { overflow-wrap: anywhere; }
 .bal-grid input { text-align: center; font-variant-numeric: tabular-nums; height: var(--ctl-h); }
-.modal.wide { width: min(720px, 94vw); }
+.modal.wide { width: min(720px, calc(100vw - 24px)); }
 
 .radio-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .radio {
@@ -437,50 +439,48 @@
    Each kind owns a colour. The tone class redefines these variables, so
    the card, the chip, the badge and the editor frame all follow the chosen
    kind — the header never stays grey and never lies about the document. */
-.tone-buy     { --tone: var(--c-buy);     --tone-bg: #e8f1ff; --tone-bd: #8db4f5; --tone-soft: #d4e5ff; }
-.tone-sell    { --tone: var(--c-sell);    --tone-bg: #fff4d6; --tone-bd: #e7b84f; --tone-soft: #ffe7a8; }
-.tone-sreturn { --tone: var(--c-sreturn); --tone-bg: #f1eaff; --tone-bd: #b69bea; --tone-soft: #e5d8ff; }
-.tone-pretn   { --tone: var(--c-pretn);   --tone-bg: #ffe9ed; --tone-bd: #e99aaa; --tone-soft: #ffd3dc; }
-.tone-move    { --tone: var(--c-move);    --tone-bg: #e9ebff; --tone-bd: #a3a9ed; --tone-soft: #d8dcff; }
-.tone-produce { --tone: var(--c-produce); --tone-bg: #e1f8f2; --tone-bd: #74caba; --tone-soft: #c5f0e5; }
-.tone-gin     { --tone: var(--c-gin);     --tone-bg: #ddf7fb; --tone-bd: #70cad8; --tone-soft: #c5f0f6; }
-.tone-gout    { --tone: var(--c-gout);    --tone-bg: #e5f2ff; --tone-bd: #77afe8; --tone-soft: #cfe7ff; }
-.tone-issue   { --tone: var(--c-issue);   --tone-bg: #fff0df; --tone-bd: #e9a365; --tone-soft: #ffe0bd; }
-.tone-adjust  { --tone: var(--c-adjust);  --tone-bg: #ffe8e7; --tone-bd: #e58b88; --tone-soft: #ffd2cf; }
-.tone-plain   { --tone: var(--c-plain);   --tone-bg: #f1f5f9; --tone-bd: #cbd5e1; --tone-soft: #e2e8f0; }
-.tone-ok      { --tone: var(--c-ok);      --tone-bg: #e8f8ed; --tone-bd: #84cea0; --tone-soft: #d1f1dc; }
-.tone-warn    { --tone: var(--c-warn);    --tone-bg: #fff4d8; --tone-bd: #e7c263; --tone-soft: #ffebba; }
-.tone-info    { --tone: var(--c-info);    --tone-bg: #e7f4ff; --tone-bd: #80b8e3; --tone-soft: #d2eaff; }
+/* V31 — clearer, richer tints: the surface behind each document kind now
+   says WHICH document it is before a single word is read */
+.tone-buy     { --tone: var(--c-buy);     --tone-bg: #d5f5ef; --tone-bd: #62d0c0; --tone-soft: #b3ece3; }
+.tone-sell    { --tone: var(--c-sell);    --tone-bg: #fff0c9; --tone-bd: #f0b53a; --tone-soft: #ffe29c; }
+.tone-sreturn { --tone: var(--c-sreturn); --tone-bg: #ece5ff; --tone-bd: #b59cf7; --tone-soft: #dccfff; }
+.tone-pretn   { --tone: var(--c-pretn);   --tone-bg: #ffe1e9; --tone-bd: #f5829d; --tone-soft: #ffc8d7; }
+.tone-move    { --tone: var(--c-move);    --tone-bg: #e2e5ff; --tone-bd: #909bf3; --tone-soft: #ccd2ff; }
+.tone-produce { --tone: var(--c-produce); --tone-bg: #d6f8e5; --tone-bd: #5fd69b; --tone-soft: #b2efcc; }
+.tone-gin     { --tone: var(--c-gin);     --tone-bg: #d3f4fb; --tone-bd: #58c7de; --tone-soft: #b1e9f5; }
+.tone-gout    { --tone: var(--c-gout);    --tone-bg: #dbe9ff; --tone-bd: #6fa8f6; --tone-soft: #bad5ff; }
+.tone-issue   { --tone: var(--c-issue);   --tone-bg: #ffe7d2; --tone-bd: #f59f5b; --tone-soft: #ffd0ab; }
+.tone-adjust  { --tone: var(--c-adjust);  --tone-bg: #ffe1e1; --tone-bd: #f28484; --tone-soft: #ffc5c5; }
+.tone-plain   { --tone: var(--c-plain);   --tone-bg: #eef3f9; --tone-bd: #b8c6d8; --tone-soft: #dbe4ef; }
+.tone-ok      { --tone: var(--c-ok);      --tone-bg: #dbf8e5; --tone-bd: #6fd694; --tone-soft: #bcefcd; }
+.tone-warn    { --tone: var(--c-warn);    --tone-bg: #fff3d1; --tone-bd: #eebd45; --tone-soft: #ffe8a8; }
+.tone-info    { --tone: var(--c-info);    --tone-bg: #d8f1fb; --tone-bd: #6dbde0; --tone-soft: #b8e4f6; }
 
-.ed-head { position: relative; border-bottom: 1px solid var(--tone-bd, var(--line)); border-top: 4px solid var(--tone, var(--brand)); background: linear-gradient(115deg, color-mix(in srgb, var(--tone, var(--brand)) 19%, #ffffff), var(--tone-bg, var(--surface-2)) 58%, #fff); }
+.ed-head {
+  position: relative;
+  border-bottom: 1.5px solid var(--tone-bd, var(--line));
+  border-top: 5px solid var(--tone, var(--brand));
+  background:
+    radial-gradient(460px 170px at 88% -35%, color-mix(in srgb, var(--tone, var(--brand)) 34%, transparent) 0%, transparent 72%),
+    linear-gradient(115deg, color-mix(in srgb, var(--tone, var(--brand)) 24%, #ffffff) 0%, var(--tone-bg, var(--surface-2)) 56%, #ffffff 100%);
+}
 .ed-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .ed-badge { flex: none; --t: var(--tone, var(--brand)); }
-.ed-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ed-txt h3 { margin: 0; font-size: 19px; color: var(--ink); overflow-wrap: anywhere; }
-.ed-name-shine {
-  position: relative;
-  display: inline-block;
-  color: var(--tone, var(--brand));
-  text-shadow: 0 1px 0 rgba(255,255,255,.82);
+.ed-head .ed-badge {
+  width: 44px; height: 44px; border-radius: 14px;
+  box-shadow: 0 6px 14px color-mix(in srgb, var(--tone, var(--brand)) 36%, transparent);
 }
-.ed-name-shine::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(108deg, transparent 34%, rgba(255,255,255,.88) 48%, transparent 62%);
-  background-size: 240% 100%;
-  background-position: 140% 0;
-  background-clip: text;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  pointer-events: none;
-  animation: docNameShine 3.8s ease-in-out infinite;
-}
-@keyframes docNameShine {
-  0%, 58% { background-position: 140% 0; }
-  100% { background-position: -40% 0; }
-}
-.ed-sub { font-size: var(--fs-xs); font-weight: 600; color: var(--muted-fg); overflow-wrap: anywhere; }
+.ed-head .ed-badge .ic { width: 23px; height: 23px; stroke-width: 2.1; }
+.ed-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ed-txt h3 { margin: 0; font-size: 21px; font-weight: 900; color: var(--ink); overflow-wrap: anywhere; line-height: 1.35; }
+/* V31/V32 — the document name wears the same beam of light as the program
+   name: the shared gradient, text clipping and the non-stop docNameShine
+   animation live in theme.css (.doc-shine / .brand-shine). Here the title
+   only takes its base colour from the colour of its document kind. */
+.ed-head .doc-shine,
+.ed-head .ed-name-shine,
+.doc-view-head .doc-shine { --shine-base: var(--tone, var(--brand)); }
+.ed-sub { font-size: var(--fs-xs); font-weight: 700; color: color-mix(in srgb, var(--tone, #334155) 45%, #334155); overflow-wrap: anywhere; }
 /* the «تغيير النوع» button opens the chooser again — the page recolours itself */
 .ed-swap { margin-inline-start: auto; font-weight: 700; }
 .ed-title .kind-chip { margin-inline-start: 8px; }
@@ -493,14 +493,14 @@
   padding: 8px 10px; border-radius: var(--radius);
   /* every kind card wears the colour of its own document kind */
   --kt: var(--tone, var(--brand));
-  border: 1.5px solid color-mix(in srgb, var(--kt) 38%, var(--line));
+  border: 1.5px solid color-mix(in srgb, var(--kt) 52%, var(--line));
   background:
-    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--kt) 21%, #ffffff) 0%, rgba(255, 255, 255, 0) 66%),
-    var(--card-grad);
+    radial-gradient(125% 150% at 100% 0%, color-mix(in srgb, var(--kt) 32%, #ffffff) 0%, rgba(255, 255, 255, 0) 68%),
+    var(--tone-bg, var(--card-grad));
   font-family: var(--font-body); cursor: pointer;
   transition: border-color var(--dur), background var(--dur), transform var(--dur), box-shadow var(--dur);
 }
-.kind-card:hover { border-color: var(--tone); background: var(--tone-bg); transform: translateY(-2px); box-shadow: 0 8px 18px color-mix(in srgb, var(--tone) 17%, transparent); }
+.kind-card:hover { border-color: var(--tone); background: var(--tone-soft); transform: translateY(-2px); box-shadow: 0 8px 18px color-mix(in srgb, var(--tone) 24%, transparent); }
 /* the kind icon is a small 3D plate in the colour of that document kind */
 .kc-ic { flex: none; --t: var(--tone, var(--brand)); }
 .kc-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
@@ -518,14 +518,14 @@
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 5px;
   padding: 12px 8px 10px; border-radius: var(--radius); text-align: center;
   --kt: var(--tone, var(--brand));
-  border: 1.5px solid color-mix(in srgb, var(--kt) 42%, var(--line));
+  border: 1.5px solid color-mix(in srgb, var(--kt) 56%, var(--line));
   background:
-    radial-gradient(130% 120% at 50% 0%, color-mix(in srgb, var(--kt) 23%, #ffffff) 0%, rgba(255, 255, 255, 0) 74%),
-    var(--card-grad);
+    radial-gradient(135% 130% at 50% 0%, color-mix(in srgb, var(--kt) 34%, #ffffff) 0%, rgba(255, 255, 255, 0) 76%),
+    var(--tone-bg, var(--card-grad));
   font-family: var(--font-body); cursor: pointer;
   transition: transform var(--dur), border-color var(--dur), box-shadow var(--dur), background var(--dur);
 }
-.kl-tile:hover { transform: translateY(-3px); border-color: var(--tone); box-shadow: 0 10px 20px color-mix(in srgb, var(--tone) 20%, transparent); }
+.kl-tile:hover { transform: translateY(-3px); border-color: var(--tone); background: var(--tone-soft); box-shadow: 0 10px 20px color-mix(in srgb, var(--tone) 26%, transparent); }
 .kl-tile:hover .kl-name { color: var(--tone); }
 .kl-tile .kc-ic { --t: var(--tone, var(--brand)); }
 .kl-name { font-size: 14px; font-weight: 800; color: var(--ink); line-height: 1.35; }
@@ -539,7 +539,7 @@
 /* ---------- the chooser: a popup of coloured cards ----------
    It stands on its own so the editor below wears the colour of the
    chosen kind with no trace of the other nine. */
-.modal.picker { width: min(1000px, 96vw); max-height: 92vh; border-top-color: var(--brand); }
+.modal.picker { width: min(1000px, calc(100vw - 24px)); max-height: calc(100vh - 24px); border-top-color: var(--brand); }
 .pk-head {
   display: flex; align-items: center; gap: 11px; flex: none;
   padding: 12px 18px 10px; border-bottom: 1px solid var(--line);
@@ -552,8 +552,8 @@
 
 /* ---------- the document page wears the colour of its own kind ---------- */
 .modal.editor {
-  width: min(1320px, 98vw);
-  max-height: 94vh;
+  width: min(1320px, calc(100vw - 24px));
+  max-height: calc(100vh - 16px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -565,7 +565,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ed-name-shine::after { animation: none; }
+  .doc-shine,
+  .ed-name-shine,
+  .brand-shine {
+    animation: none;
+    background-position: 100% 0;
+  }
 }
 
 /* the direction of an adjustment line (زيادة / عجز) */
@@ -581,34 +586,78 @@
 
 /* the header of the read-only document window */
 .doc-view-head {
-  display: flex; align-items: center; gap: 10px; margin-bottom: 11px;
-  padding: 9px 12px; border-radius: var(--radius);
-  background: var(--tone-bg); border: 1px solid var(--tone-bd);
+  display: flex; align-items: center; gap: 12px; margin-bottom: 12px;
+  padding: 12px 14px; border-radius: var(--radius);
+  border: 1.5px solid var(--tone-bd, var(--line));
+  border-inline-start: 5px solid var(--tone, var(--brand));
+  background:
+    radial-gradient(420px 150px at 90% -30%, color-mix(in srgb, var(--tone, var(--brand)) 32%, transparent) 0%, transparent 72%),
+    linear-gradient(115deg, color-mix(in srgb, var(--tone, var(--brand)) 22%, #ffffff) 0%, var(--tone-bg, var(--surface-2)) 58%, #ffffff 100%);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--tone, var(--brand)) 14%, transparent);
 }
-.doc-view-head .ed-badge { background: var(--tone); color: #fff; border-color: transparent; }
-.doc-view-head b { display: block; font-size: 13.5px; color: var(--tone); }
+.doc-view-head .ed-badge {
+  width: 40px; height: 40px; border-radius: 13px;
+  background: var(--tone); color: #fff; border-color: transparent;
+  box-shadow: 0 5px 12px color-mix(in srgb, var(--tone, var(--brand)) 36%, transparent);
+}
+.doc-view-head .ed-badge .ic { width: 21px; height: 21px; }
+.doc-view-head b { display: block; font-size: 18px; font-weight: 900; line-height: 1.4; color: var(--tone); }
 
-/* ---------- the document line grid ----------
-   The customer complained that the item column was squeezed while the
-   narrow columns kept their fixed width. With `table-layout: fixed` the
-   FIRST column takes whatever space is left, so the item column now has a
-   real minimum and the table scrolls sideways instead of crushing it.
-   The min-width is the sum of every fixed column plus a 260px item
-   column — with the widest set of columns (transfer + adjustment) the
-   item still keeps more than 400px. */
-.lines-wrap { width: 100%; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.lines-tbl { table-layout: fixed; width: 100%; min-width: 1180px; }
+/* V31 — a missing mandatory box glows red until it is answered */
+.combo.need .combo-input {
+  border-color: var(--bad) !important;
+  background: var(--bad-bg, #fff1f2) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent);
+  animation: needPulse 1s ease-in-out infinite;
+}
+@keyframes needPulse {
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 30%, transparent); }
+}
+
+/* ---------------- the lines table of a document ----------------
+   V30 — the table fits the popup at EVERY window size.
+   The customer wrote: «المستندات المنبثقة كلها تكون بحجم مناسب لكل
+   الشاشات بحيث لا تتحرك يمين وشمال لرؤية المربعات المخفية» and «كل
+   المربعات مرئية بتنسيق مناسب لكل أحجام الشاشات».
+   So the fixed pixel widths and the forced min-width are gone: every
+   column takes a PERCENTAGE of the table itself, the item column takes
+   whatever is left, and the pack columns exist only for the units the
+   lines really use. Every box stays inside the window at 1120px and
+   above — nothing hides behind a sideways scroll. */
+.lines-wrap { width: 100%; max-width: 100%; overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.lines-tbl { table-layout: fixed; width: 100%; min-width: 0; }
+.lines-tbl thead th { padding: 6px 3px; font-size: 12.5px; line-height: 1.3; }
+.lines-tbl tbody td { padding: 6px 4px; }
 .lines-tbl td { vertical-align: middle; }
 .lines-tbl th.item-h, .lines-tbl td.item-c {
   position: sticky; inset-inline-start: 0; z-index: 2;
-  width: auto; min-width: 240px;
+  width: auto; min-width: 0;
   background: var(--surface);
   box-shadow: -1px 0 0 var(--line);
 }
 .lines-tbl th.item-h { z-index: 4; background: var(--surface-2); box-shadow: -1px 0 0 var(--line), 0 1px 0 var(--line); }
+.lines-tbl td.item-c { padding-inline: 5px; }
 .lines-tbl .combo, .lines-tbl .combo-input { width: 100%; min-width: 0; }
-.lines-tbl .combo-input { font-size: 12.5px; padding: 6px 10px; }
-.lines-tbl th.unit-h, .lines-tbl td.unit-c { width: 68px; text-align: center; }
+.lines-tbl .combo-input { font-size: 12px; padding: 6px 7px; padding-inline-end: 28px; }
+/* the fixed columns: shares of the table, so they breathe together */
+.lines-tbl th.wh-h, .lines-tbl td.wh-c { width: 10.5%; }
+.lines-tbl th.dest-h, .lines-tbl td.dest-col { width: 10.5%; }
+.lines-tbl th.unit-h, .lines-tbl td.unit-c { width: 5%; text-align: center; }
+.lines-tbl th.status-h, .lines-tbl td.status-c { width: 10%; }
+.lines-tbl th.sign-h, .lines-tbl td.sign-c { width: 10.5%; }
+.lines-tbl th.qty-h, .lines-tbl td.qty-c { width: 8%; }
+.lines-tbl th.pack-th.pack-count { width: 5.5%; }
+.lines-tbl th.pack-th.pack-part { width: 4.7%; }
+.lines-tbl th.avail-h, .lines-tbl td.avail-c { width: 6%; }
+.lines-tbl th.del-h, .lines-tbl td.del-c { width: 3.5%; }
+/* the boxes inside the cells never spill over their neighbour */
+.lines-tbl .num-in { padding: 6px 3px !important; font-size: 12px; }
+.lines-tbl .pack-c .num-in { font-size: 11.5px; }
+.lines-tbl .pack-read { font-size: 9.5px !important; line-height: 1.2; overflow-wrap: anywhere; }
+.lines-tbl .unit-chip { display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; padding: 2px 4px; font-size: 11px; line-height: 1.25; }
+.lines-tbl .bucket-seg, .lines-tbl .sign-seg { width: 100%; }
+.lines-tbl .b-btn, .lines-tbl .s-btn { flex: 1 1 0; min-width: 0; padding: 5px 2px; font-size: 11.5px; white-space: nowrap; }
+.lines-tbl .row-del { width: 22px; height: 22px; font-size: 14px; }
 .unit-chip {
   display: inline-block; padding: 2px 8px; border-radius: 999px;
   background: var(--accent-050); color: var(--accent-600);
@@ -955,7 +1004,7 @@
 .intro-ov .io-brand { text-align: center; opacity: 0; }
 .intro-ov .io-brand.show { animation: ioBrand 620ms var(--ease) forwards; }
 @keyframes ioBrand { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-.intro-ov .io-name { font-family: var(--font-display); font-size: 38px; font-weight: 800; letter-spacing: .2em; color: var(--brand); line-height: 1.1; }
+.intro-ov .io-name { font-family: var(--font-display); font-size: 38px; font-weight: 800; letter-spacing: .2em; color: var(--brand); line-height: 1.1; --shine-base: var(--brand); }
 .intro-ov .io-sub { font-size: 14px; color: var(--ink-soft); font-weight: 600; margin-top: 4px; }
 .intro-ov .io-ok {
   display: inline-flex; align-items: center; gap: 9px; margin-top: 12px;
@@ -992,8 +1041,8 @@
    ===================================================================== */
 .guide-overlay { z-index: 8200; }
 .guide-window {
-  width: min(980px, 95vw);
-  height: min(760px, 90vh);
+  width: min(980px, calc(100vw - 24px));
+  height: min(760px, calc(100vh - 24px));
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--card-grad);
   border-radius: var(--radius-l);
@@ -1077,8 +1126,9 @@
    ===================================================================== */
 .updwin-overlay { z-index: 8200; }
 .updwin-window {
-  width: min(640px, 94vw);
-  max-height: 90vh;
+  width: min(640px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--card-grad);
   border-radius: var(--radius-l);
@@ -1155,7 +1205,23 @@
   .grid-2 { grid-template-columns: 1fr; }
   .kpi-row { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
   .bal-grid { grid-template-columns: minmax(100px, 1fr) repeat(2, 78px); }
-  .modal.editor { width: min(1180px, 98vw); }
+  .modal.editor { width: min(1180px, calc(100vw - 24px)); }
+  /* V30 — on a narrow window the narrow columns give the item column more
+     room, so even a transfer with three pack units keeps a readable item
+     box and every other box stays visible beside it */
+  .lines-tbl thead th { padding: 6px 2px; font-size: 11.5px; }
+  .lines-tbl tbody td { padding: 6px 3px; }
+  .lines-tbl th.wh-h, .lines-tbl td.wh-c { width: 9.5%; }
+  .lines-tbl th.dest-h, .lines-tbl td.dest-col { width: 9.5%; }
+  .lines-tbl th.unit-h, .lines-tbl td.unit-c { width: 4.8%; }
+  .lines-tbl th.status-h, .lines-tbl td.status-c { width: 9.2%; }
+  .lines-tbl th.sign-h, .lines-tbl td.sign-c { width: 9.2%; }
+  .lines-tbl th.qty-h, .lines-tbl td.qty-c { width: 7.2%; }
+  .lines-tbl th.pack-th.pack-count { width: 5.2%; }
+  .lines-tbl th.pack-th.pack-part { width: 4.4%; }
+  .lines-tbl th.avail-h, .lines-tbl td.avail-c { width: 5.6%; }
+  .lines-tbl th.del-h, .lines-tbl td.del-c { width: 3%; }
+  .lines-tbl .b-btn, .lines-tbl .s-btn { padding: 5px 1px; font-size: 11px; }
 }
 
 /* --- step 3: the sidebar folds to its icons --- */
@@ -1515,11 +1581,7 @@
   background: linear-gradient(90deg, #0f766e 0%, #14b8a6 34%, #fbbf24 62%, #f59e0b 78%, rgba(245,158,11,0) 100%);
   box-shadow: 0 2px 8px rgba(20,184,166,.35);
 }
-.tb-name strong {
-  background: linear-gradient(120deg, #0f766e, #0d9488 55%, #b45309);
-  -webkit-background-clip: text; background-clip: text; color: transparent;
-  font-weight: 900;
-}
+.tb-name strong.brand-shine { --shine-base: #0f766e; font-weight: 900; }
 .tb-ver { background: linear-gradient(135deg, #ecfdf5, #fef3c7); border: 1px solid #cdeee6; }
 .tb-year {
   display: flex; align-items: center; gap: 6px;

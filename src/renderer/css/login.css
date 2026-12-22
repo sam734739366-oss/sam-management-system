@@ -75,6 +75,15 @@
   color: var(--brand);
 }
 .lc-word p { font-size: 12.5px; font-weight: 700; letter-spacing: .18em; color: var(--muted-fg); margin-top: 5px; }
+/* V32 — the program name on the login screen wears the same living beam of
+   light as the document titles: it sweeps across «SAM» and «Management
+   System» from the first letter to the last (left to right), non-stop.
+   The shared gradient and animation live in theme.css (.brand-shine). */
+.lc-word h1.brand-shine { --shine-base: #0f766e; }
+.lc-word p.brand-shine { --shine-base: #334155; }
+@media (prefers-reduced-motion: reduce) {
+  .brand-shine { animation: none !important; background-position: 100% 0; }
+}
 
 .lc-rule { height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--brand), var(--accent) 60%, transparent); }
 

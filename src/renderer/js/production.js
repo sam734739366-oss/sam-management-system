@@ -34,8 +34,20 @@
 
   const itemById = (id) => state.items.find((i) => i.id === Number(id)) || null;
   const whName = (id) => (state.warehouses.find((w) => w.id === Number(id)) || {}).name || 'غير محدد';
-  const whOptions = () => state.warehouses.filter((w) => w.is_active)
+  const activeWh = () => state.warehouses.filter((w) => w.is_active);
+  const whOptions = () => activeWh()
     .map((w) => ({ id: w.id, label: w.name, code: w.code }));
+  /* V31 — same rule as every document: the only active warehouse is the
+     default; with more than one the choice is mandatory and nothing is
+     picked for the user. */
+  const soleWhId = () => { const a = activeWh(); return a.length === 1 ? a[0].id : null; };
+  /* V31 — the same sentence the document editor shows under its warehouse box */
+  const whRuleHint = () => {
+    const a = activeWh();
+    return a.length === 1 ? `المخزن النشط الوحيد «${a[0].name}» — مُختار تلقائياً`
+      : a.length > 1 ? 'أكثر من مخزن نشط: اختيار المخزن إلزامي'
+        : 'لا يوجد مخزن نشط — فعّل مخزناً من شاشة المخازن';
+  };
   const itemOptions = (onlyRaw) => state.items
     .filter((i) => i.is_active)
     .filter((i) => !onlyRaw || (i.pieces_per_carton > 0))
@@ -117,9 +129,9 @@
     const itemHost = el('div');
     const whHost = el('div');
     const itemCombo = combo(itemHost, { placeholder: 'اكتب جزءاً من اسم المادة الخام…', emptyText: 'لا يوجد صنف مطابق', items: itemOptions(true) });
-    const whCombo = combo(whHost, { placeholder: 'مخزن المصدر…', items: whOptions() });
+    const whCombo = combo(whHost, { placeholder: 'مخزن المصدر…', items: whOptions(), onChange: () => whCombo.root.classList.remove('need') });
     itemCombo.setValue(editing ? row.item_id : null, false);
-    whCombo.setValue(editing ? row.warehouse_id : (state.warehouses[0] || {}).id || null, false);
+    whCombo.setValue(editing ? row.warehouse_id : soleWhId(), false);
 
     const hint = el('p', 'foot-note');
     const syncPieces = () => {
@@ -141,7 +153,7 @@
       field('رقم الصرف', docNo, '', 'i-hash'),
       field('التاريخ', docDate, editing ? dateHint(row.doc_date) : '', 'i-calendar'),
       field('المادة الخام', itemHost, '', 'i-box'),
-      field('مخزن المصدر', whHost, '', 'i-warehouse'),
+      field('مخزن المصدر', whHost, whRuleHint(), 'i-warehouse'),
       field('عدد الكراتين', cartons, 'معلوماتي', 'i-archive-box'),
       field('الكمية بالوحدة الأساسية', pieces, '', 'i-sigma'),
       noteField
@@ -150,7 +162,8 @@
     body.appendChild(hint);
 
     form({
-      title: editing ? `تعديل صرف ${row.doc_no}` : 'صرف مواد خام للمنتج',
+      title: editing ? `تعديل مستند صرف مواد خام ${row.doc_no}` : 'إنشاء مستند صرف مواد خام للمنتج',
+      shine: true,
       body,
       submitLabel: 'حفظ الصرف',
       async onSubmit() {
@@ -165,6 +178,7 @@
           note: note.value
         };
         if (!payload.item_id) throw new Error('اختر صنف المادة الخام');
+        if (!payload.warehouse_id) { whCombo.root.classList.add('need'); throw new Error('اختر مخزن المصدر — المخزن إلزامي'); }
         const avail = await SamDB.call('availablePieces', payload.item_id, 'good', payload.id);
         if (payload.pieces > avail) {
           const it = itemById(payload.item_id) || {};
@@ -221,6 +235,7 @@
   function viewIssue(i) {
     modal({
       title: `صرف مواد خام — ${i.doc_no}`,
+      titleShine: true,
       body: `<dl class="info">
         <dt>التاريخ</dt><dd>${esc(i.doc_date)}</dd>
         <dt>المادة الخام</dt><dd>${esc(i.itemCode)} — ${esc(i.itemName)}</dd>
@@ -507,7 +522,7 @@
     }
     function onKey(e) { if (e.key === 'Escape') close(null); }
 
-    head.innerHTML = `<h3>${doc ? `تعديل تقرير الإنتاج ${esc(doc.doc_no)}` : 'تقرير الإنتاج اليومي'}</h3>`;
+    head.innerHTML = `<h3><span class="ed-name-shine doc-shine">${doc ? `تعديل مستند تقرير الإنتاج ${esc(doc.doc_no)}` : 'إنشاء مستند تقرير الإنتاج اليومي'}</span></h3>`;
     document.body.appendChild(ov);
     document.addEventListener('keydown', onKey, true);
     pop = SamUI.pushKeys({ save: () => submit('save'), print: () => (doc ? printReceipt(doc.id) : submit('print')) });
@@ -580,7 +595,8 @@
     const r = await SamDB.call('getReceipt', id);
     const v = await modal({
       title: `تقرير الإنتاج ${r.doc_no}`,
-      width: 'min(860px, 95vw)',
+      titleShine: true,
+      width: 'min(860px, calc(100vw - 24px))',
       body: `<dl class="info">
           <dt>التاريخ</dt><dd>${esc(r.doc_date)}</dd>
           <dt>المادة الخام</dt><dd>${esc(r.rawCode)} — ${esc(r.rawName)}</dd>
@@ -745,15 +761,15 @@
     partyCombo.setValue(doc ? doc.party_id : null, false);
     const rawCombo = combo(rawHost, { placeholder: 'صنف المادة الخام المستلمة…', emptyText: 'لا يوجد صنف مطابق', items: itemOptions(false) });
     rawCombo.setValue(doc ? doc.raw_item_id : null, false);
-    const whCombo = combo(whHost, { placeholder: 'مخزن الاستلام…', items: whOptions() });
-    whCombo.setValue(doc ? doc.warehouse_id : (state.warehouses[0] || {}).id || null, false);
+    const whCombo = combo(whHost, { placeholder: 'مخزن الاستلام…', items: whOptions(), onChange: () => whCombo.root.classList.remove('need') });
+    whCombo.setValue(doc ? doc.warehouse_id : soleWhId(), false);
 
     grid.append(
       field('رقم الدفعة', docNo, doc ? 'رقم ثابت لا يتغير' : 'يُولَّد عند الحفظ', 'i-hash'),
       field('التاريخ', docDate, doc ? dateHint(doc.doc_date) : '', 'i-calendar'),
       field('العميل (صاحب المادة)', partyHost, '', 'i-user'),
       field('المادة الخام', rawHost, '', 'i-box'),
-      field('مخزن الاستلام', whHost, '', 'i-warehouse'),
+      field('مخزن الاستلام', whHost, whRuleHint(), 'i-warehouse'),
       field('الحبات المستلمة', piecesIn, '', 'i-sigma'),
       field('الأكياس المستلمة', bagsIn, 'معلوماتي', 'i-archive'),
       (() => { const f = field('ملاحظات', note, '', 'i-clipboard'); f.classList.add('full'); return f; })()
@@ -763,7 +779,8 @@
       'هذه هي الخطوة الأولى فقط: تُستلم خامة العميل وتدخل مخزنه وبملكيته. الخروج إلى الإنتاج بسند «صرف خام إلى الإنتاج»، والعودة بسند «استلام المنتج التام»، والتسليم بفاتورة مبيعات — وكلها تشير إلى رقم هذه الدفعة.'));
 
     const ok = await form({
-      title: doc ? `تعديل الدفعة ${doc.doc_no}` : 'استلام خام عميل',
+      title: doc ? `تعديل مستند استلام خام عميل ${doc.doc_no}` : 'إنشاء مستند استلام خام عميل',
+      shine: true,
       body,
       submitLabel: doc ? 'حفظ التعديلات' : 'حفظ الدفعة',
       async onSubmit() {
@@ -780,6 +797,7 @@
           bags_in: SamDB.n(bagsIn.value),
           note: note.value
         };
+        if (!payload.warehouse_id) { whCombo.root.classList.add('need'); throw new Error('اختر مخزن الاستلام — المخزن إلزامي'); }
         const saved = await SamDB.call('saveTolling', payload);
         toast(`تم حفظ الدفعة ${saved.doc_no} — مستلم ${SamDB.fmt(saved.pieces_in)} ${saved.rawUnit || ''}`, 'ok');
         SamUI.bus.emit();
@@ -861,7 +879,8 @@
     const st = TOLLING_STATUS[t.status] || TOLLING_STATUS.received;
     const v = await modal({
       title: `دفعة العميل — ${t.doc_no}`,
-      width: 'min(860px, 95vw)',
+      titleShine: true,
+      width: 'min(860px, calc(100vw - 24px))',
       body: `<div class="doc-view-head tone-${st.tone}">
           <span class="ed-badge t3d">${SamUI.icon(st.icon)}</span>
           <div><b>${esc(t.partyName)}</b><span class="ed-sub">${esc(st.ar)} — ${esc(t.rawName)}</span></div>
