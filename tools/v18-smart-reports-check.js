@@ -945,7 +945,7 @@ async function run() {
     }, { rawCost: 54000, productionValue: 73000, margin: 19000, estimated: false });
     for (const price of [rawNewPrice, rawReworkPrice, goodPrice]) {
       smart.saveSmartPrice({
-        id: price.id, profile_id: p.id, role: price.role, amount: price.amount, valid_from: '2026-12-01'
+        id: price.id, profile_id: p.id, role: price.role, amount: price.amount, valid_from: '2099-01-01'
       });
     }
     const noCurrentPrice = smart.runSmartReport(productionFilter);

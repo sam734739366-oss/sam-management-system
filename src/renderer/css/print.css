@@ -36,6 +36,9 @@
   html, body { background: #fff !important; overflow: visible !important; }
   .no-print { display: none !important; }
   .print-root { display: block !important; position: static !important; }
+  /* Toast/error cards are position:fixed overlays appended to <body>; they
+     must never leak into a printed report or a saved PDF. */
+  .err-ov, .busy, .toast-wrap { display: none !important; }
   /* Keep the physical paper height in the print host too. Without this,
      margin-top:auto cannot push a short document's footer to the page bottom. */
   .print-host .sheet:not(.half):not(.a5):not(.landscape) { min-height: 296mm !important; }
@@ -243,6 +246,158 @@
 .sheet.a5 .doc-title h1 { font-size: 14pt; }
 .sheet.a5 table.tbl th { font-size: 9.5pt !important; padding: 3px 4px !important; }
 .sheet.a5 table.tbl td { font-size: 9.5pt !important; padding: 3px 4px !important; }
+
+/* ------------------------------------------------------------------ *
+   3b — SMART REPORTS: executive summary sheet + compact details
+   The screen look of #smartReports never reaches the paper host, so the
+   printed summary is styled here once for preview AND paper.
+   ------------------------------------------------------------------ */
+.sheet.smart-report-sheet { font-size: 10.5pt; }
+.sheet.smart-report-sheet .doc-mast .m-side { font-size: 8.5pt; line-height: 1.45; }
+.sheet.smart-report-sheet .doc-mast .m-brand .b-name { font-size: 13pt; }
+.sheet.smart-report-sheet .doc-mast .m-brand .b-sub { font-size: 8.5pt; }
+.sheet.smart-report-sheet .co-logo { max-height: 12mm; }
+.sheet.smart-report-sheet .co-name { font-size: 11.5pt; }
+.sheet.smart-report-sheet .co-sub { font-size: 7.5pt; }
+.sheet.smart-report-sheet .doc-title { margin-top: 2mm; padding-top: 1.5mm; }
+.sheet.smart-report-sheet .doc-title h1 { font-size: 15pt; }
+.sheet.smart-report-sheet .doc-title .t-sub { font-size: 9.5pt; }
+.sheet.smart-report-sheet .doc-meta { gap: 0 5mm; margin: 1.8mm 0 2.2mm; font-size: 8.2pt; line-height: 1.5; }
+.sheet.smart-report-sheet .doc-meta .m-k { font-size: 7.8pt; }
+.sheet.smart-report-sheet .doc-body { margin-top: 1mm; }
+
+.sheet.smart-report-sheet .sr-print-summary { display: grid; gap: 2mm; }
+.sheet.smart-report-sheet .sr-print-kpis {
+  display: grid;
+  grid-template-columns: repeat(var(--sr-print-cols, 4), minmax(0, 1fr));
+  gap: 1.5mm;
+}
+.sheet.smart-report-sheet .sr-print-kpi {
+  display: grid;
+  gap: .3mm;
+  padding: 1.4mm 1.8mm;
+  border: .6pt solid #b9c6d8;
+  border-top: 1.2mm solid #1d4ed8;
+  border-radius: 1.5mm;
+  background: #f8fafc;
+  text-align: center;
+  break-inside: avoid;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.sheet.smart-report-sheet .sr-print-kpi.sr-tone-ok { border-top-color: #059669; }
+.sheet.smart-report-sheet .sr-print-kpi.sr-tone-warn { border-top-color: #d97706; }
+.sheet.smart-report-sheet .sr-print-kpi.sr-tone-bad,
+.sheet.smart-report-sheet .sr-print-kpi.sr-tone-adjust { border-top-color: #dc2626; }
+.sheet.smart-report-sheet .sr-print-kpi small { color: #334155; font-size: 7.4pt; font-weight: 700; line-height: 1.35; }
+.sheet.smart-report-sheet .sr-print-kpi b {
+  color: #0f172a; font-size: 11.5pt; font-weight: 900; line-height: 1.25;
+  direction: ltr; unicode-bidi: plaintext;
+}
+.sheet.smart-report-sheet .sr-print-kpi i { color: #475569; font-size: 6.8pt; font-style: normal; font-weight: 700; line-height: 1.25; }
+.sheet.smart-report-sheet .sr-print-kpi.sr-tone-ok b { color: #047857; }
+.sheet.smart-report-sheet .sr-print-kpi.sr-tone-warn b { color: #b45309; }
+.sheet.smart-report-sheet .sr-print-kpi.sr-tone-bad b,
+.sheet.smart-report-sheet .sr-print-kpi.sr-tone-adjust b { color: #b91c1c; }
+
+.sheet.smart-report-sheet .sr-print-conclusion {
+  margin: 0;
+  padding: 1.5mm 2mm;
+  border: .6pt solid #bfdbfe;
+  border-radius: 1.5mm;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 8.8pt;
+  font-weight: 700;
+  line-height: 1.55;
+  text-align: start;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.sheet.smart-report-sheet .sr-print-conclusion b { color: #1d4ed8; font-weight: 900; }
+.sheet.smart-report-sheet .sr-print-alerts { display: flex; flex-wrap: wrap; gap: 1.2mm; margin: 0; padding: 0; list-style: none; }
+.sheet.smart-report-sheet .sr-print-alerts li {
+  padding: .7mm 1.8mm;
+  border: .6pt solid #fde68a;
+  border-radius: 999px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 7.4pt;
+  font-weight: 700;
+  line-height: 1.4;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.sheet.smart-report-sheet .sr-print-alerts li.sr-alert-ok { border-color: #a7f3d0; background: #ecfdf5; color: #047857; }
+.sheet.smart-report-sheet .sr-print-alerts li.sr-alert-bad { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+.sheet.smart-report-sheet .sr-print-alerts li.sr-alert-info { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
+
+.sheet.smart-report-sheet .sr-print-charts { display: block; }
+.sheet.smart-report-sheet .sr-print-charts .sr-chart {
+  margin: 0;
+  padding: 1.5mm 2mm;
+  border: .6pt solid #cbd5e1;
+  border-radius: 1.5mm;
+  background: #fff;
+  break-inside: avoid;
+}
+.sheet.smart-report-sheet .sr-print-charts figcaption { margin: 0 0 1mm; color: #13233d; font-size: 9pt; font-weight: 800; text-align: start; }
+.sheet.smart-report-sheet .sr-print-charts .sr-svg {
+  display: block; width: 100%; height: auto; max-height: 68mm; background: #fff;
+}
+.sheet.smart-report-sheet .sr-print-charts .sr-chart-legend {
+  display: flex; flex-wrap: wrap; gap: .8mm 3mm; margin-top: 1mm;
+  color: #334155; font-size: 7pt; font-weight: 700;
+}
+.sheet.smart-report-sheet .sr-print-charts .sr-chart-legend span { display: inline-flex; align-items: center; gap: .8mm; }
+.sheet.smart-report-sheet .sr-print-charts .sr-chart-legend i {
+  width: 2mm; height: 2mm; border-radius: .5mm; background: var(--sr-swatch);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+
+/* Details sheet: 16 columns fit one A4 portrait page without cutting words */
+.sheet.smart-report-sheet .dense table.tbl th,
+.sheet.smart-report-sheet .dense table.tbl td {
+  font-size: 8pt !important;
+  padding: 2.5px 2px !important;
+  line-height: 1.4;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.sheet.smart-report-sheet .dense table.tbl th { font-size: 7.6pt !important; }
+
+/* A5 sheets keep the same summary in half the height */
+.sheet.smart-report-sheet.a5 .doc-mast .m-side { font-size: 7.2pt; line-height: 1.35; }
+.sheet.smart-report-sheet.a5 .doc-mast .m-brand .b-name { font-size: 10.5pt; }
+.sheet.smart-report-sheet.a5 .doc-mast .m-brand .b-sub { font-size: 7.2pt; }
+.sheet.smart-report-sheet.a5 .co-logo { max-height: 9mm; min-height: 5mm; }
+.sheet.smart-report-sheet.a5 .co-name { font-size: 9.5pt; }
+.sheet.smart-report-sheet.a5 .co-sub { font-size: 6.5pt; }
+.sheet.smart-report-sheet.a5 .doc-title { margin-top: 1.2mm; padding-top: 1mm; }
+.sheet.smart-report-sheet.a5 .doc-title h1 { font-size: 12.5pt; }
+.sheet.smart-report-sheet.a5 .doc-title .t-sub { font-size: 8pt; }
+.sheet.smart-report-sheet.a5 .doc-meta { gap: 0 4mm; margin: 1mm 0 1.4mm; font-size: 7.2pt; line-height: 1.45; }
+.sheet.smart-report-sheet.a5 .doc-meta .m-k { font-size: 7pt; }
+.sheet.smart-report-sheet.a5 .doc-body { margin-bottom: 2mm; }
+.sheet.smart-report-sheet.a5 .doc-foot { font-size: 6.6pt; padding: 1mm 1.5mm; }
+.sheet.smart-report-sheet.a5 .sr-print-summary { gap: 1.2mm; }
+.sheet.smart-report-sheet.a5 .sr-print-kpis { gap: 1mm; }
+.sheet.smart-report-sheet.a5 .sr-print-kpi { padding: 1mm 1.4mm; border-top-width: .9mm; border-radius: 1.2mm; }
+.sheet.smart-report-sheet.a5 .sr-print-kpi small { font-size: 6.5pt; line-height: 1.25; }
+.sheet.smart-report-sheet.a5 .sr-print-kpi b { font-size: 9.8pt; }
+.sheet.smart-report-sheet.a5 .sr-print-kpi i { font-size: 6pt; }
+.sheet.smart-report-sheet.a5 .sr-print-conclusion { padding: 1mm 1.6mm; font-size: 7.6pt; line-height: 1.45; }
+.sheet.smart-report-sheet.a5 .sr-print-alerts li { padding: .5mm 1.4mm; font-size: 6.6pt; }
+.sheet.smart-report-sheet.a5 .sr-print-charts .sr-chart { padding: 1mm 1.4mm; }
+.sheet.smart-report-sheet.a5 .sr-print-charts figcaption { font-size: 7.4pt; margin-bottom: .6mm; }
+.sheet.smart-report-sheet.a5 .sr-print-charts .sr-svg { max-height: 56mm; }
+.sheet.smart-report-sheet.a5 .sr-print-charts .sr-chart-legend { font-size: 5.8pt; margin-top: .6mm; gap: .4mm 1.6mm; }
+.sheet.smart-report-sheet.a5 .dense table.tbl th,
+.sheet.smart-report-sheet.a5 .dense table.tbl td { font-size: 7pt !important; padding: 2px 1.5px !important; }
+.sheet.smart-report-sheet.a5 .dense table.tbl th { font-size: 6.8pt !important; }
+/* A5 landscape is only 148mm tall: keep the executive summary on one page
+   (numbers, conclusion and alerts) and leave the chart to the charts sheet. */
+.sheet.smart-report-sheet.a5.landscape .sr-print-charts { display: none; }
 
 /* ------------------------------------------------------------------ *
    4 — THE PAGE RULES — must be the last @page rules in the cascade

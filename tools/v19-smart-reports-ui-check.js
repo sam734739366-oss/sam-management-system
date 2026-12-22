@@ -1515,6 +1515,8 @@ async function run() {
       sheets: SamSmartReports.state.exportSheets
     };
     window.__smartFailRun = false;
+    const okBtn = document.querySelector('#errPop .err-ok');
+    if (okBtn) okBtn.click();
     return failed;
   })()`);
   check('report failures show an Arabic message and clear stale result/export state',

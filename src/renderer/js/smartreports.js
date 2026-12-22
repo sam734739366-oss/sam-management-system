@@ -1295,6 +1295,61 @@
     'estimatedRevenue', 'estimated_revenue', 'estimatedCost', 'estimated_cost', 'estimatedProfit', 'estimated_profit'
   ]);
   const CHART_COLORS = ['#1d4ed8', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0891b2'];
+  const QUALITY_LABELS = {
+    baseline_insufficient: 'سجل تاريخي غير كافٍ',
+    condition_allocation_manual: 'توزيع التالف يدوي',
+    condition_outputs_shared: 'مخرجات مشتركة بين الحالتين',
+    condition_outputs_single: 'مخرجات حالة واحدة',
+    customer_material_excluded: 'استبعاد مواد العملاء',
+    customer_raw_excluded: 'استبعاد خام العملاء',
+    invoice_values_complete: 'قيم الفواتير مكتملة',
+    invoice_values_missing: 'قيم فواتير ناقصة',
+    invoice_values_mixed: 'قيم فواتير مختلطة',
+    ledger_consistent: 'السجلات متوافقة',
+    ledger_mismatch: 'اختلاف في السجلات',
+    mappings_complete: 'روابط الإنتاج مكتملة',
+    mappings_incomplete: 'روابط الإنتاج ناقصة',
+    period_closed: 'الفترة مغلقة',
+    period_wip: 'الفترة مفتوحة',
+    plan_backtest_insufficient: 'اختبار تاريخي غير كافٍ',
+    plan_backtest_sufficient: 'اختبار تاريخي كافٍ',
+    plan_history_insufficient: 'تاريخ غير كافٍ',
+    plan_history_sufficient: 'تاريخ كافٍ',
+    plan_no_sales: 'لا توجد مبيعات',
+    plan_wape_mixed_units: 'وحدات متعددة',
+    plan_wape_unmeasurable: 'WAPE غير قابل للقياس',
+    prices_complete: 'الأسعار مكتملة',
+    prices_estimated: 'أسعار تقديرية',
+    prices_missing: 'أسعار ناقصة',
+    ready_mapping_ambiguous: 'ربط الأصناف الجاهزة ملتبس',
+    ready_mappings_active: 'روابط المنتجات الجاهزة نشطة',
+    ready_mappings_missing: 'روابط المنتجات الجاهزة ناقصة',
+    ready_prices_complete: 'أسعار المنتجات الجاهزة مكتملة',
+    ready_prices_estimated: 'أسعار المنتجات الجاهزة تقديرية',
+    ready_prices_missing: 'أسعار المنتجات الجاهزة ناقصة',
+    ready_separate_from_production: 'الجاهز منفصل عن الإنتاج',
+    sales_quantities_invalid: 'كميات مبيعات غير صالحة',
+    sales_scope: 'نطاق المبيعات',
+    units_compatible: 'الوحدات متوافقة',
+    units_incompatible: 'وحدات غير متوافقة',
+    units_separated: 'الوحدات منفصلة',
+    unmapped_production_lines: 'سطور إنتاج غير مربوطة'
+  };
+  const ENTITY_LABELS = { customer: 'عميل', item: 'صنف' };
+  const CHART_TYPE_LABELS = { stack: 'مكدس', bars: 'أعمدة', line: 'خطوط', donut: 'حلقي' };
+  const LEVEL_LABELS = { ok: 'سليم', warn: 'تحذير', bad: 'خلل' };
+  const SOURCE_LABELS = {
+    'documents/doc_lines/stock_moves/items/parties + smart_profiles/smart_profile_items/smart_prices': 'مستندات المخزون والحركات والأصناف والعملاء + إعدادات القوالب والأسعار',
+    'documents/doc_lines/stock_moves + smart_profiles/smart_profile_items/smart_prices': 'مستندات المخزون والحركات + إعدادات القوالب والأسعار',
+    'documents/doc_lines/stock_moves/items/parties': 'مستندات المخزون والحركات والأصناف والعملاء',
+    'documents/doc_lines/stock_moves + smart_profiles/smart_prices/smart_targets/smart_periods': 'مستندات المخزون والحركات + إعدادات القوالب والأسعار والأهداف والفترات'
+  };
+
+  function sourceText(source) {
+    if (missing(source)) return '—';
+    const raw = String(source);
+    return SOURCE_LABELS[raw] || raw;
+  }
 
   function missing(value) {
     return value == null || value === '' || (typeof value === 'number' && !Number.isFinite(value));
@@ -1358,18 +1413,97 @@
     return `<span class="sr-badge ${toneClass(tone)}">${esc(text)}</span>`;
   }
 
-  function summaryHtml(summary) {
-    const items = array(summary);
+  function unitSuffix(item) {
+    return item.unit && item.unit !== 'نسبة' ? ` ${item.unit}` : '';
+  }
+
+  function summaryConclusion(result) {
+    const items = array(result.summary);
     if (!items.length) return '';
-    return `<section class="sr-kpi-grid" aria-label="ملخص النتائج">${items.map((item) => `
-      <article class="sr-kpi ${toneClass(item.tone)}" data-sr-key="${esc(item.key)}">
-        ${iconTile(iconFor(item.key), toneClass(item.tone), 'md')}
-        <div class="sr-kpi-copy">
-          <span class="sr-kpi-label">${esc(item.label)}</span>
-          <strong class="sr-kpi-value">${esc(valueText(item.value, item.key, item.unit))}</strong>
-          ${item.unit ? `<small class="sr-kpi-unit">${esc(item.unit)}</small>` : ''}
-        </div>
-      </article>`).join('')}</section>`;
+    const byKey = new Map(items.map((item) => [item.key, item]));
+    const priorities = {
+      production: ['issued', 'good', 'defect_rate', 'production_value', 'margin'],
+      customers: ['net_value', 'active_customers', 'invoices', 'top5_concentration'],
+      ranking: ['products', 'buyers', 'inactive', 'top5_concentration'],
+      ready: ['ready_items', 'net_qty', 'estimated_revenue', 'estimated_profit'],
+      plans: ['horizon_days', 'forecast_items', 'confidence', 'wape']
+    };
+    const keys = priorities[result.page] || items.map((item) => item.key);
+    const chosen = keys.map((key) => byKey.get(key)).filter((item) => item && !missing(item.value));
+    const parts = (chosen.length ? chosen : items.filter((item) => !missing(item.value))).slice(0, 3)
+      .map((item) => `${item.label} ${valueText(item.value, item.key, item.unit)}${unitSuffix(item)}`);
+    if (!parts.length) return '';
+    const lead = result.page === 'plans' ? 'خطة التوقع: ' : 'خلال الفترة، ';
+    return `${lead}${parts.join('، ')}.`;
+  }
+
+  function summaryAlerts(result) {
+    const alerts = [];
+    const add = (level, textValue) => {
+      const cleaned = String(textValue == null ? '' : textValue).trim();
+      if (cleaned && !alerts.some((item) => item.text === cleaned)) alerts.push({ level, text: cleaned });
+    };
+    const totals = result.totals && typeof result.totals === 'object' ? result.totals : {};
+    const rows = array(result.rows);
+    const page = result.page;
+    if (page === 'production') {
+      if (totals.unitsCompatible === false) add('bad', 'وحدات القياس غير متوافقة؛ لا تُجمع الكميات.');
+      if (totals.mappingsComplete === false) add('warn', 'روابط الإنتاج غير مكتملة.');
+      if (totals.closed === false) add('warn', 'الفترة مفتوحة: الفرق يمثل خاماً قيد التشغيل.');
+      if (totals.closed !== false && Number(totals.difference) > 0) {
+        const unit = (array(result.summary).find((item) => item.key === 'issued') || {}).unit || '';
+        add('bad', `فرق غير مفسّر: ${numberText(totals.difference)}${unit ? ` ${unit}` : ''}.`);
+      }
+      if (rows.some((row) => row.defectStatus === 'high')) add('warn', 'نسبة التالف مرتفعة في بعض الحالات.');
+      if (Number(totals.margin) < 0) add('bad', 'هامش الإنتاج التقديري سالب.');
+    } else if (page === 'customers') {
+      if (Number(totals.missingValueDocs) > 0) add('warn', `${numberText(totals.missingValueDocs)} فاتورة بلا قيمة صالحة؛ الإيراد والحصص غير مكتملة.`);
+      if (Number(totals.possiblyMixedValueDocs) > 0) add('warn', `${numberText(totals.possiblyMixedValueDocs)} مستند بأجر نفخ مختلط؛ القيمة غير محتسبة.`);
+    } else if (page === 'ranking') {
+      if (array(totals.incompleteCustomers).length) add('warn', `${numberText(array(totals.incompleteCustomers).length)} عملاء ببيانات ناقصة.`);
+      if (array(totals.inactiveCustomers).length) add('info', `${numberText(array(totals.inactiveCustomers).length)} عملاء غير نشطين خلال الفترة.`);
+    } else if (page === 'ready') {
+      if (Number(totals.pricesMissing) > 0) add('warn', `${numberText(totals.pricesMissing)} أصناف بلا تكلفة أو سعر بيع؛ الربح غير محتسب لها.`);
+      if (totals.estimated === true) add('warn', 'تشمل القيم صفوفاً تقديرية لاستخدام سعر حالي بديل.');
+    } else if (page === 'plans') {
+      if (totals.dataSufficient === false) add('warn', 'التاريخ غير كافٍ لبعض الأصناف؛ التوقعات أقل موثوقية.');
+      if (totals.backtestSufficient === false) add('warn', 'الاختبار التاريخي غير كافٍ؛ WAPE والثقة غير مقاسة.');
+      if (missing(totals.wape) && totals.dataSufficient !== false) add('warn', 'WAPE غير متاح؛ الثقة غير مقاسة.');
+    }
+    for (const item of array(result.quality)) {
+      if ((item.level === 'warn' || item.level === 'bad') && alerts.length < 4) add(item.level, item.text);
+    }
+    if (!alerts.length) add('ok', 'لا توجد تنبيهات جوهرية؛ البيانات مكتملة ضمن النطاق المحدد.');
+    return alerts.slice(0, 4);
+  }
+
+  function summaryColumns(count) {
+    if (count <= 5) return Math.max(1, count);
+    if (count <= 10) return Math.ceil(count / 2);
+    return Math.ceil(count / Math.ceil(count / 5));
+  }
+
+  function summaryHtml(result) {
+    const items = array(result.summary);
+    if (!items.length) return '';
+    const conclusion = summaryConclusion(result);
+    const alerts = summaryAlerts(result);
+    return `<section class="sr-exec" aria-label="الملخص التنفيذي">
+      <header class="sr-exec-head">
+        <div class="sr-exec-title">${iconTile('i-list', 'tone-info', 'sm')}<div><h3>الملخص التنفيذي</h3><p>أهم الأرقام والاستنتاجات وتنبيهات الجودة</p></div></div>
+      </header>
+      <div class="sr-kpi-grid" style="--sr-kpi-cols:${summaryColumns(items.length)}">${items.map((item) => `
+        <article class="sr-kpi ${toneClass(item.tone)}" data-sr-key="${esc(item.key)}">
+          ${iconTile(iconFor(item.key), toneClass(item.tone), 'md')}
+          <div class="sr-kpi-copy">
+            <span class="sr-kpi-label">${esc(item.label)}</span>
+            <strong class="sr-kpi-value">${esc(valueText(item.value, item.key, item.unit))}</strong>
+            ${item.unit && item.unit !== 'نسبة' ? `<small class="sr-kpi-unit">${esc(item.unit)}</small>` : ''}
+          </div>
+        </article>`).join('')}</div>
+      ${conclusion ? `<div class="sr-exec-conclusion">${iconTile('i-info', 'tone-info', 'xs')}<p>${esc(conclusion)}</p></div>` : ''}
+      ${alerts.length ? `<div class="sr-exec-alerts" aria-label="تنبيهات قصيرة">${alerts.map((alert) => `<span class="sr-alert ${toneClass(alert.level === 'ok' ? 'ok' : alert.level === 'bad' ? 'bad' : alert.level === 'info' ? 'info' : 'warn')}">${esc(alert.text)}</span>`).join('')}</div>` : ''}
+    </section>`;
   }
 
   function htmlTable({ columns, rows, empty = 'لا توجد بيانات.', className = '', rowAttrs = null }) {
@@ -1399,8 +1533,8 @@
       ${sectionTitle('i-info', 'tone-info', 'مؤشرات جودة البيانات')}
       <div class="sr-quality-list">${array(result.quality).map((item) => `
         <article class="sr-quality-item ${toneClass(item.level)}" data-sr-quality="${esc(item.level)}">
-          ${badge(item.level === 'ok' ? 'سليم' : item.level === 'warn' ? 'تحذير' : 'خلل', item.level)}
-          <div><b>${esc(item.code)}</b><p>${esc(item.text)}</p></div>
+          ${badge(LEVEL_LABELS[item.level] || item.level, item.level)}
+          <div><b>${esc(QUALITY_LABELS[item.code] || item.code)}</b><p>${esc(item.text)}</p></div>
         </article>`).join('')}</div>
     </section>`;
   }
@@ -1408,7 +1542,7 @@
   function provenanceHtml(result) {
     const provenance = result.provenance || {};
     return `<details class="sr-provenance"><summary>مصدر البيانات وقواعد الحساب</summary>
-      <p><b>المصدر:</b> ${esc(provenance.source || '—')}</p>
+      <p><b>المصدر:</b> ${esc(sourceText(provenance.source))}</p>
       ${array(provenance.rules).length ? `<ul>${array(provenance.rules).map((rule) => `<li>${esc(rule)}</li>`).join('')}</ul>` : ''}
     </details>`;
   }
@@ -1441,19 +1575,23 @@
       x += width;
       if (width <= 0) return '';
       const percent = total > 0 ? value / total * 100 : 0;
+      const percentLabel = `${numberText(percent)}%`;
+      const withLabel = `${segment.label} ${percentLabel}`;
+      const fullWidth = String(withLabel).length * 6.8 + 16;
+      const inside = width >= fullWidth ? withLabel : width >= 54 ? percentLabel : '';
       return `<g><rect x="${current.toFixed(2)}" y="58" width="${width.toFixed(2)}" height="48" rx="4"
         fill="${safeColor(segment.color, CHART_COLORS[index % CHART_COLORS.length])}">
         <title>${esc(segment.label)}: ${esc(valueText(value))} (${esc(numberText(percent))}%)</title></rect>
-        ${width > 74 ? `<text x="${(current + width / 2).toFixed(2)}" y="88" text-anchor="middle" direction="rtl" font-size="13" font-weight="700" fill="#ffffff">${esc(numberText(percent))}%</text>` : ''}</g>`;
+        ${inside ? `<text x="${(current + width / 2).toFixed(2)}" y="88" text-anchor="middle" direction="rtl" font-size="12.5" font-weight="700" fill="#ffffff">${esc(inside)}</text>` : ''}</g>`;
     }).join('');
     return svgFrame(chart.key, chart.title, 720, 190, `
-      <text x="676" y="30" text-anchor="end" direction="rtl" font-size="13" fill="#526176">الإجمالي: ${esc(valueText(chart.total))}</text>
+      <text x="678" y="30" text-anchor="start" direction="rtl" font-size="13" fill="#526176">الإجمالي: ${esc(valueText(chart.total))}</text>
       <rect x="42" y="58" width="636" height="48" rx="7" fill="#eef3f9"/>
       ${shapes}
-      <line x1="42" y1="120" x2="678" y2="120" stroke="#cbd5e1"/>
-      <text x="42" y="145" direction="rtl" font-size="12" fill="#526176">٠٪</text>
-      <text x="360" y="145" text-anchor="middle" direction="rtl" font-size="12" fill="#526176">٥٠٪</text>
-      <text x="678" y="145" text-anchor="end" direction="rtl" font-size="12" fill="#526176">١٠٠٪</text>`,
+      <line x1="42" y1="122" x2="678" y2="122" stroke="#cbd5e1"/>
+      <text x="42" y="146" text-anchor="start" direction="rtl" font-size="12" fill="#526176">٠٪</text>
+      <text x="360" y="146" text-anchor="middle" direction="rtl" font-size="12" fill="#526176">٥٠٪</text>
+      <text x="678" y="146" text-anchor="start" direction="rtl" font-size="12" fill="#526176">١٠٠٪</text>`,
     'أعمدة مكدسة توضح نسبة كل مخرج من الإجمالي.');
   }
 
@@ -1479,23 +1617,25 @@
     const groupWidth = width / labels.length;
     const slot = Math.max(10, (groupWidth - 12) / Math.max(1, series.length));
     const barWidth = Math.min(36, slot * 0.68);
+    const showValues = slot >= 40 && labels.length * series.length <= 24;
+    const labelSize = labels.length > 8 ? 10.5 : 11.5;
     const bars = labels.map((label, labelIndex) => {
       const center = left + groupWidth * labelIndex + groupWidth / 2;
       const cells = series.map((item, seriesIndex) => {
         const raw = array(item.values)[labelIndex];
         const x = center + (seriesIndex - (series.length - 1) / 2) * slot - barWidth / 2;
         if (missing(raw) || !Number.isFinite(Number(raw))) {
-          return `<text x="${x + barWidth / 2}" y="${zero - 7}" text-anchor="middle" direction="rtl" font-size="12" fill="#64748b">—</text>`;
+          return `<text x="${x + barWidth / 2}" y="${zero - 7}" text-anchor="middle" direction="ltr" font-size="12" fill="#64748b">—</text>`;
         }
         const value = Number(raw);
         const y = value >= 0 ? yOf(value) : zero;
         const barHeight = Math.max(1, Math.abs(yOf(value) - zero));
         return `<g><rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barWidth.toFixed(2)}" height="${barHeight.toFixed(2)}" rx="4"
           fill="${safeColor(item.color, CHART_COLORS[seriesIndex % CHART_COLORS.length])}"><title>${esc(label)} — ${esc(item.label)}: ${esc(valueText(value, item.key))}</title></rect>
-          <text x="${(x + barWidth / 2).toFixed(2)}" y="${(value >= 0 ? y - 6 : y + barHeight + 14).toFixed(2)}" text-anchor="middle" direction="rtl" font-size="11" fill="#334155">${esc(valueText(value, item.key))}</text></g>`;
+          ${showValues ? `<text x="${(x + barWidth / 2).toFixed(2)}" y="${(value >= 0 ? y - 6 : y + barHeight + 14).toFixed(2)}" text-anchor="middle" direction="ltr" font-size="10.5" fill="#334155">${esc(valueText(value, item.key))}</text>` : ''}</g>`;
       }).join('');
-      const shortLabel = label.length > 16 ? `${label.slice(0, 15)}…` : label;
-      return `${cells}<text x="${center.toFixed(2)}" y="${bottom + 25}" text-anchor="middle" direction="rtl" font-size="12" fill="#334155">${esc(shortLabel)}</text>`;
+      const shortLabel = label.length > 13 ? `${label.slice(0, 12)}…` : label;
+      return `${cells}<text x="${center.toFixed(2)}" y="${bottom + 25}" text-anchor="middle" direction="rtl" font-size="${labelSize}" fill="#334155">${esc(shortLabel)}</text>`;
     }).join('');
     return svgFrame(chart.key, chart.title, 720, 280, `${grid}
       <line x1="${left}" y1="${zero.toFixed(2)}" x2="${left + width}" y2="${zero.toFixed(2)}" stroke="#94a3b8"/>
@@ -1542,7 +1682,7 @@
         ? `<text x="${xOf(index).toFixed(2)}" y="${top + 16}" text-anchor="middle" direction="rtl" font-size="12" fill="#64748b">—</text>` : '').join('');
       return `${paths}${dots}${gaps}`;
     }).join('');
-    const xLabels = labels.map((label, index) => `<text x="${xOf(index).toFixed(2)}" y="${bottom + 25}" text-anchor="middle" direction="rtl" font-size="12" fill="#334155">${esc(label.length > 14 ? `${label.slice(0, 13)}…` : label)}</text>`).join('');
+    const xLabels = labels.map((label, index) => `<text x="${xOf(index).toFixed(2)}" y="${bottom + 25}" text-anchor="middle" direction="rtl" font-size="${labels.length > 8 ? 10.5 : 12}" fill="#334155">${esc(label.length > 12 ? `${label.slice(0, 11)}…` : label)}</text>`).join('');
     return svgFrame(chart.key, chart.title, 720, 280, `${grid}${lines}${xLabels}`, 'خطوط زمنية تقارن السيناريوهات عبر فترات التوقع.');
   }
 
@@ -1570,9 +1710,11 @@
       const available = valid(segment);
       const color = available ? safeColor(segment.color, CHART_COLORS[index % CHART_COLORS.length]) : '#cbd5e1';
       const percent = available && total > 0 ? `${numberText(Number(segment.value) / total * 100)}%` : '—';
+      const rawLabel = String(segment.label == null ? '' : segment.label);
+      const shortLabel = rawLabel.length > 22 ? `${rawLabel.slice(0, 21)}…` : rawLabel;
       return `<rect x="356" y="${y - 11}" width="13" height="13" rx="3" fill="${color}"/>
-        <text x="382" y="${y}" direction="rtl" font-size="13" fill="#334155">${esc(segment.label)}</text>
-        <text x="676" y="${y}" text-anchor="end" direction="rtl" font-size="13" font-weight="700" fill="#13233d">${esc(available ? valueText(segment.value) : '—')} · ${esc(percent)}</text>`;
+        <text x="382" y="${y}" text-anchor="end" direction="rtl" font-size="13" fill="#334155">${esc(shortLabel)}</text>
+        <text x="676" y="${y}" text-anchor="end" direction="ltr" font-size="13" font-weight="700" fill="#13233d">${esc(available ? `${valueText(segment.value)} · ${percent}` : '— · —')}</text>`;
     }).join('');
     return svgFrame(chart.key, chart.title, 720, height, `
       <circle cx="190" cy="130" r="82" fill="none" stroke="#eef3f9" stroke-width="34"/>${rings}
@@ -1590,7 +1732,8 @@
   }
 
   function chartLegend(chart) {
-    const entries = chart.type === 'stack' || chart.type === 'donut'
+    if (chart.type === 'donut') return '';
+    const entries = chart.type === 'stack'
       ? array(chart.segments).map((segment) => ({ label: segment.label, color: segment.color }))
       : array(chart.series).map((series) => ({ label: series.label, color: series.color }));
     return entries.length ? `<div class="sr-chart-legend">${entries.map((entry, index) => `
@@ -1663,11 +1806,11 @@
   }
 
   function printChartsHtml(result) {
-    const charts = chartsForResult(result);
+    const charts = array(result.charts).slice(0, 1);
     if (!charts.length) return '';
-    return `<section class="sr-chart-grid" style="display:block;margin:0 0 4mm" aria-label="الرسوم البيانية">${charts.map((chart) => `
-      <figure class="sr-chart sr-chart-${esc(chart.type)}" style="margin:0 0 4mm;padding:3mm;border:1px solid #d7e1ee;border-radius:2mm;background:#fff;break-inside:avoid">
-        <figcaption style="margin:0 0 2mm;color:#13233d;font-size:12pt;font-weight:800">${esc(chart.title || '')}</figcaption>${chartSvg(chart)}${chartLegend(chart)}
+    return `<section class="sr-print-charts" aria-label="الرسم البياني الرئيسي">${charts.map((chart) => `
+      <figure class="sr-chart sr-chart-${esc(chart.type)}">
+        <figcaption>${esc(chart.title || '')}</figcaption>${chartSvg(chart)}${chartLegend(chart)}
       </figure>`).join('')}</section>`;
   }
 
@@ -1700,7 +1843,7 @@
       { key: 'productionValue', label: `قيمة الإنتاج (${state.currency})`, align: 'end' },
       { key: 'margin', label: `الهامش (${state.currency})`, align: 'end' }
     ];
-    return `${summaryHtml(result.summary)}${chartsHtml(result)}
+    return `${summaryHtml(result)}${chartsHtml(result)}
       <section class="sr-result-section">
         ${sectionTitle('i-scale', 'tone-info', 'مطابقة الخام والمخرجات حسب القالب والحالة')}
         ${htmlTable({ columns, rows, className: 'sr-production-table', rowAttrs: (row) => `data-sr-production-condition="${esc(row.condition)}"` })}
@@ -1740,7 +1883,7 @@
       { key: 'topItemName', label: 'الصنف الأول' },
       { key: 'basket', label: 'السلة', render: (row) => basketDetails(row) }
     ];
-    return `${summaryHtml(result.summary)}${chartsHtml(result)}
+    return `${summaryHtml(result)}${chartsHtml(result)}
       <section class="sr-result-section">
         ${sectionTitle('i-users', 'tone-ok', 'العملاء وسلال المشتريات')}
         ${htmlTable({ columns, rows, className: 'sr-customers-table' })}
@@ -1800,7 +1943,7 @@
       return `<section class="sr-result-section" data-sr-ranking-section="${key}">
         ${sectionTitle(meta.icon, meta.tone, meta.title)}${content}</section>`;
     }).join('');
-    return `${summaryHtml(result.summary)}${chartsHtml(result)}${sections}`;
+    return `${summaryHtml(result)}${chartsHtml(result)}${sections}`;
   }
 
   function renderReady(result) {
@@ -1819,7 +1962,7 @@
       { key: 'estimatedProfit', label: `الربح التقديري (${state.currency})`, align: 'end' },
       { key: 'estimated', label: 'التقدير', render: (row) => row.estimated ? badge('تقديري', 'warn') : badge('فعلي', 'ok') }
     ];
-    return `${summaryHtml(result.summary)}${chartsHtml(result)}
+    return `${summaryHtml(result)}${chartsHtml(result)}
       <section class="sr-result-section">
         ${sectionTitle('i-box', 'tone-produce', 'مبيعات المنتجات الجاهزة وتكلفتها وربحها')}
         <p class="sr-hint">عند غياب التكلفة أو سعر البيع تظهر «—» ولا يُحسب ربح وهمي.</p>
@@ -1859,7 +2002,7 @@
       { key: 'confidence', label: 'الثقة', render: (row) => badge(CONFIDENCE_LABELS[row.confidence] || row.confidence, row.confidence === 'high' ? 'ok' : row.confidence === 'low' ? 'bad' : 'warn') }
     ];
     const actions = array(result.totals?.actions);
-    return `${summaryHtml(result.summary)}${horizonCards(result)}
+    return `${summaryHtml(result)}${horizonCards(result)}
       <section class="sr-scenario-grid" aria-label="سيناريوهات التوقع">
         <article>${iconTile('i-scale', 'tone-warn', 'md')}<div><b>السيناريو المحافظ</b><p>الحد الأدنى للتوقع.</p></div></article>
         <article>${iconTile('i-chart', 'tone-info', 'md')}<div><b>السيناريو الأساسي</b><p>التوقع المركزي.</p></div></article>
@@ -1905,16 +2048,16 @@
   };
   const FIELD_META = {
     profileId: { header: 'معرّف القالب', num: true, print: false },
-    profileName: { header: 'القالب', width: 24 }, condition: { header: 'حالة الخام', width: 16 }, unit: { header: 'الوحدة', width: 14 },
-    issued: { header: 'الخام المصروف', num: true }, good: { header: 'الإنتاج السليم', num: true },
-    defectPre: { header: 'تالف قبل الإنتاج', num: true }, defectPost: { header: 'تالف بعد الإنتاج', num: true },
-    rawReturn: { header: 'خام مرتجع', num: true }, accounted: { header: 'الكمية المفسّرة', num: true }, difference: { header: 'الفرق', num: true },
-    status: { header: 'حالة المطابقة', width: 20 }, attribution: { header: 'إسناد التالف', width: 18 },
-    yieldRate: { header: 'نسبة السليم', num: true, pct: true }, defectRate: { header: 'نسبة التالف', num: true, pct: true },
+    profileName: { header: 'القالب', width: 17 }, condition: { header: 'حالة الخام', width: 10 }, unit: { header: 'الوحدة', width: 9 },
+    issued: { header: 'الخام المصروف', num: true, width: 10 }, good: { header: 'الإنتاج السليم', num: true, width: 10 },
+    defectPre: { header: 'تالف قبل الإنتاج', num: true, width: 9 }, defectPost: { header: 'تالف بعد الإنتاج', num: true, width: 9 },
+    rawReturn: { header: 'خام مرتجع', num: true, width: 9 }, accounted: { header: 'الكمية المفسّرة', num: true, width: 10 }, difference: { header: 'الفرق', num: true, width: 9 },
+    status: { header: 'حالة المطابقة', width: 15 }, attribution: { header: 'إسناد التالف', width: 14, print: false },
+    yieldRate: { header: 'نسبة السليم', num: true, pct: true, width: 12 }, defectRate: { header: 'نسبة التالف', num: true, pct: true, width: 13 },
     baselineMedian: { header: 'الوسيط التاريخي', num: true, pct: true, print: false }, baselineP75: { header: 'P75', num: true, pct: true, print: false },
-    target: { header: 'هدف التالف', num: true, pct: true }, defectStatus: { header: 'حالة التالف', width: 20 },
-    rawCost: { header: 'تكلفة الخام', num: true, money: true }, productionValue: { header: 'قيمة الإنتاج', num: true, money: true }, margin: { header: 'هامش الإنتاج', num: true, money: true },
-    estimated: { header: 'تقديري', width: 12 },
+    target: { header: 'هدف التالف', num: true, pct: true, width: 11 }, defectStatus: { header: 'حالة التالف', width: 16, print: false },
+    rawCost: { header: 'تكلفة الخام', num: true, money: true, width: 14 }, productionValue: { header: 'قيمة الإنتاج', num: true, money: true, width: 14 }, margin: { header: 'هامش الإنتاج', num: true, money: true, width: 14 },
+    estimated: { header: 'تقديري', width: 10, print: false },
     partyId: { header: 'معرّف العميل', num: true, print: false }, partyName: { header: 'العميل', width: 26 },
     invoices: { header: 'الفواتير', num: true }, distinctItems: { header: 'الأصناف', num: true }, netValue: { header: 'صافي القيمة', num: true, money: true },
     missingValueDocs: { header: 'مستندات بقيمة ناقصة', num: true }, share: { header: 'الحصة', num: true, pct: true },
@@ -2003,15 +2146,57 @@
     }));
   }
 
+  function refName(list, id, ...fields) {
+    const row = array(list).find((entry) => Number(entry.id) === Number(id));
+    if (!row) return null;
+    for (const field of fields) if (!missing(row[field])) return String(row[field]);
+    return null;
+  }
+
+  function filterSummaryText(filters) {
+    if (!filters || typeof filters !== 'object') return '';
+    const keys = Object.keys(filters).filter((key) => key !== 'page' && filters[key] !== undefined);
+    if (!keys.length) return JSON.stringify(filters);
+    const parts = [];
+    if (filters.dateFrom || filters.dateTo || filters.profileId != null) {
+      parts.push(filters.dateFrom || filters.dateTo
+        ? `الفترة: ${filters.dateFrom || 'البداية'} ← ${filters.dateTo || 'اليوم'}`
+        : 'الفترة: كل الفترات');
+    }
+    if (filters.profileId != null) {
+      const profile = array(ref.profiles).find((row) => Number(row.id) === Number(filters.profileId))
+        || array(state.profiles).find((row) => Number(row.id) === Number(filters.profileId));
+      parts.push(`القالب: ${profile && profile.name ? profile.name : `#${filters.profileId}`}`);
+    }
+    const names = (ids, list, ...fields) => array(ids).map((id) => refName(list, id, ...fields) || `#${id}`).join('، ');
+    if (array(filters.warehouseIds).length) parts.push(`المخازن: ${names(filters.warehouseIds, ref.warehouses, 'name')}`);
+    if (array(filters.partyIds).length) parts.push(`العملاء: ${names(filters.partyIds, ref.parties, 'name')}`);
+    if (array(filters.itemIds).length) parts.push(`الأصناف: ${names(filters.itemIds, ref.items, 'name')}`);
+    if (typeof filters.closed === 'boolean') parts.push(filters.closed ? 'الفترة مغلقة' : 'الفترة مفتوحة');
+    if (filters.compareHistory === false) parts.push('بدون مقارنة تاريخية');
+    if (filters.compareTargets === false) parts.push('بدون مقارنة بالأهداف');
+    if (filters.allowCurrentPriceFallback === true) parts.push('سعر حالي تقديري مسموح');
+    if (filters.horizonDays != null) parts.push(`أفق التخطيط: ${filters.horizonDays} يوم`);
+    if (filters.defectAllocation && typeof filters.defectAllocation === 'object') {
+      const labels = { preNew: 'قبل/جديد', preReworked: 'قبل/محرز', postNew: 'بعد/جديد', postReworked: 'بعد/محرز' };
+      const filled = Object.entries(filters.defectAllocation).filter(([, value]) => value != null && value !== '');
+      if (filled.length) parts.push(`توزيع التالف: ${filled.map(([key, value]) => `${labels[key] || key} ${numberText(value)}`).join('، ')}`);
+    }
+    if (!parts.length && filters.currency) parts.push(`العملة: ${filters.currency}`);
+    return parts.length ? parts.join(' · ') : JSON.stringify(filters);
+  }
+
   function exportMeta(result) {
-    const currency = result.filters?.currency || state.currency;
-    return [
-      ['وقت الإنشاء', result.generatedAt || null],
+    const filters = result.filters || {};
+    const currency = filters.currency || state.currency;
+    const rows = [
+      ['وقت الإنشاء', result.generatedAt ? dateText(result.generatedAt) : null],
       ['العملة', currency],
-      ['فلاتر التقرير', JSON.stringify(result.filters || {})],
-      ['ملاحظة تشغيلية', result.filters?.operationalNote || null],
-      ['مصدر البيانات', result.provenance?.source || null]
+      ['فلاتر التقرير', filterSummaryText(filters)],
+      ['ملاحظة تشغيلية', filters.operationalNote || null],
+      ['مصدر البيانات', result.provenance?.source ? sourceText(result.provenance.source) : null]
     ];
+    return rows.filter(([key, value]) => ['وقت الإنشاء', 'العملة', 'فلاتر التقرير'].includes(key) || !missing(value));
   }
 
   function exportChartRows(charts) {
@@ -2208,13 +2393,59 @@
     return `SAM-smart-${page}-${day}${pages}.${extension}`;
   }
 
+  const PRINT_ENUM_LABELS = {
+    condition: CONDITION_LABELS, status: STATUS_LABELS, attribution: ATTRIBUTION_LABELS,
+    defectStatus: DEFECT_LABELS, confidence: CONFIDENCE_LABELS, level: LEVEL_LABELS,
+    code: QUALITY_LABELS, type: CHART_TYPE_LABELS, entityType: ENTITY_LABELS
+  };
+
+  function printEnum(key, value) {
+    if (key === 'section' && SECTION_META[value]) return SECTION_META[value].title;
+    const map = PRINT_ENUM_LABELS[key];
+    return map && map[value] ? map[value] : value;
+  }
+
   function printValue(column, value) {
     if (missing(value)) return '—';
+    if (typeof value === 'boolean') return value ? 'نعم' : 'لا';
     if (typeof value === 'number') {
       if (column.pct) return `${numberText(value * 100)}%`;
       if (column.num) return numberText(value);
     }
-    return String(value);
+    return String(printEnum(column.key, value));
+  }
+
+  function printSummaryItems(result, sheet, columns) {
+    const summary = array(result.summary);
+    if (summary.length) {
+      return summary.map((item) => ({ key: item.key, label: item.label, value: item.value, unit: item.unit, tone: item.tone }));
+    }
+    const keys = columns.map((column) => column.key);
+    const rows = array(sheet.rows);
+    if (rows.length && keys.includes('label') && keys.includes('value')) {
+      return rows.map((row) => ({ key: row.key, label: row.label, value: row.value, unit: row.unit, tone: row.tone }));
+    }
+    return [];
+  }
+
+  function printSummaryBody(result, sheet, columns) {
+    const items = printSummaryItems(result, sheet, columns);
+    const conclusion = summaryConclusion(result);
+    const alerts = summaryAlerts(result);
+    const charts = printChartsHtml(result);
+    if (!items.length) return `${charts}${printTable(sheet, columns)}`;
+    const kpis = `<div class="sr-print-kpis" style="--sr-print-cols:${summaryColumns(items.length)}">${items.map((item) => `
+      <div class="sr-print-kpi sr-tone-${esc(item.tone || 'info')}">
+        <small>${esc(item.label)}</small>
+        <b>${esc(valueText(item.value, item.key, item.unit))}</b>
+        ${item.unit && item.unit !== 'نسبة' ? `<i>${esc(item.unit)}</i>` : ''}
+      </div>`).join('')}</div>`;
+    return `<section class="sr-print-summary">
+      ${kpis}
+      ${conclusion ? `<p class="sr-print-conclusion"><b>الاستنتاج:</b> ${esc(conclusion)}</p>` : ''}
+      ${alerts.length ? `<ul class="sr-print-alerts">${alerts.map((alert) => `<li class="sr-alert-${esc(alert.level)}">${esc(alert.text)}</li>`).join('')}</ul>` : ''}
+      ${charts}
+    </section>`;
   }
 
   function printTable(sheet, columns) {
@@ -2260,7 +2491,7 @@
         k: missing(pair[0]) ? '—' : String(pair[0]),
         v: missing(pair[1]) ? '—' : String(pair[1])
       })),
-      bodyHtml: disclosure + (sheet.id === 'summary' ? printChartsHtml(result) : '') + printTable(sheet, columns),
+      bodyHtml: disclosure + (sheet.id === 'summary' ? printSummaryBody(result, sheet, columns) : printTable(sheet, columns)),
       dense: columns.length > 8,
       landscape: !!geometry.landscape,
       paper: geometry.paper === 'a5' ? 'a5' : 'a4',

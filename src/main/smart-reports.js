@@ -941,7 +941,7 @@ function productionCharts(calculation, conditionRows, compareHistory, compareTar
     { type: 'stack', key: 'production_reconciliation', title: 'مطابقة الخام والمخرجات', total, segments },
     {
       type: 'bars', key: 'defects_by_condition', title: 'مقارنة التالف: جديد ومحرز',
-      labels: conditions.map((entry) => entry.condition === 'new' ? 'خام جديد' : 'خام محرز'),
+      labels: conditions.map((entry) => entry.condition === 'combined' ? 'الإجمالي' : entry.condition === 'new' ? 'خام جديد' : 'خام محرز'),
       series
     }
   ];
