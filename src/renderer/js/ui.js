@@ -538,19 +538,30 @@
     return { name: String(c.name || '').trim(), logo: String(c.logo || '').trim() };
   }
 
-  function companyBlockHtml() {
+  /* V33.12 — the customer asked: company name at the TOP RIGHT of the
+     paper, logo image alone in the CENTRE. So the name gets the first
+     (rightmost, RTL) masthead side and the logo gets the middle; the
+     document reference/date stay on the left. When no name is set the
+     right side keeps the program line, exactly as before. */
+  function companyNameHtml(o) {
     const c = company();
-    if (!c.name && !c.logo) return '';
+    if (c.name) {
+      return `<div class="co-txt">
+        <div class="co-name">${esc(c.name)}</div>
+        <div class="co-sub">عبر نظام SAM لإدارة المخزون</div>
+        <div class="co-prog"><b>SAM</b> — 775158678 · ${esc(o.orgLine || 'نظام إدارة الأصناف والمخازن والإنتاج')}</div>
+      </div>`;
+    }
+    return `<div><b>SAM</b> — 775158678</div>
+      <div>${esc(o.orgLine || 'نظام إدارة الأصناف والمخازن والإنتاج')}</div>`;
+  }
+
+  function companyLogoHtml() {
+    const c = company();
     const logo = c.logo
       ? `<img class="co-logo" src="${esc(c.logo)}" alt="" />`
       : '';
-    return `<div class="m-company">
-      ${logo}
-      <div class="co-txt">
-        ${c.name ? `<div class="co-name">${esc(c.name)}</div>` : ''}
-        <div class="co-sub">عبر نظام SAM لإدارة المخزون</div>
-      </div>
-    </div>`;
+    return `<div class="m-logo-center">${logo}</div>`;
   }
 
   function sheet(o) {
@@ -565,11 +576,8 @@
     s.innerHTML = `
       <div class="wm"><span>${esc(WATERMARK)}</span></div>
       <header class="doc-mast">
-        <div class="m-side">
-          <div><b>SAM</b> — 775158678</div>
-          <div>${esc(o.orgLine || 'نظام إدارة الأصناف والمخازن والإنتاج')}</div>
-        </div>
-        ${companyBlockHtml()}
+        <div class="m-side m-co-side">${companyNameHtml(o)}</div>
+        ${companyLogoHtml()}
         <div class="m-side right">
           <div>${esc(o.docRefLabel || 'رقم المستند')}: <b>${esc(o.docRef || '')}</b></div>
           <div>التاريخ: ${esc(o.printDate || now)}</div>
@@ -593,6 +601,20 @@
         <span>${esc(o.footer || `${APP_NAME} — ${WATERMARK}`)}</span>
         <span class="f-left">تم الطباعة ${esc(now)}</span>
       </footer>`;
+    /* V33.6 — FONT ONLY (no colour changes anywhere): the widest table in
+       the sheet decides the writing tier, so long words fit their cell
+       instead of spilling over it. The tiers themselves live in print.css
+       and are shared by the preview and the paper. */
+    const bodyEl = s.querySelector('.doc-body');
+    if (bodyEl) {
+      let maxCols = 0;
+      bodyEl.querySelectorAll('table').forEach((t) => {
+        t.querySelectorAll('tr').forEach((r) => { maxCols = Math.max(maxCols, r.children.length); });
+      });
+      if (maxCols >= 11) bodyEl.classList.add('fit-xl');
+      else if (maxCols >= 9) bodyEl.classList.add('fit-lg');
+      else if (maxCols >= 7) bodyEl.classList.add('fit-md');
+    }
     return s;
   }
 
@@ -773,6 +795,28 @@
       document.body.appendChild(ov);
       if (global.SamSound) { try { global.SamSound.paper(); } catch (e) { /* optional */ } }
 
+      /* V33.6 — FONT ONLY: a cell whose writing is wider than its own box
+         (one long unbroken word, a long number) steps its font down until
+         it fits. Colours are never touched, and the inline size travels
+         with the clone into the print host, so preview = paper.
+         V33.11 — defined BEFORE first use and fully guarded: a throw here
+         once killed the whole preview wiring (dead Print/Save/Close). */
+      const fitCells = (root) => {
+        try {
+          root.querySelectorAll('.sheet table.tbl th, .sheet table.tbl td').forEach((cell) => {
+            try {
+              if (cell.querySelector('img') || !cell.textContent.trim()) return;
+              let fs = parseFloat(getComputedStyle(cell).fontSize) || 0;
+              while (fs > 8 && cell.clientWidth > 0 && cell.scrollWidth > cell.clientWidth + 2) {
+                fs -= 1;
+                cell.style.setProperty('font-size', `${fs.toFixed(1)}px`, 'important');
+              }
+            } catch (e) { /* one bad cell never breaks the preview */ }
+          });
+        } catch (e) { /* font fitting is optional; the preview is not */ }
+      };
+      fitCells(built);
+
       /* A half sheet has a fixed height — if the permit has many lines the
          block shrinks one step, so nothing is ever cut off the paper. */
       const fitHalves = () => {
@@ -848,6 +892,7 @@
         if (!changed) return;
         built = buildPreview();
         scroll.replaceChildren(built);
+        fitCells(built);
         syncNote();
         fitHalves();
         markOverflow();
@@ -882,6 +927,7 @@
         scroll.innerHTML = '';
         scroll.appendChild(next);
         built = next;
+        fitCells(built);
         syncNote();
         fitHalves();
         markOverflow();

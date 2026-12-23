@@ -135,8 +135,11 @@
 }
 .sheet table.tbl tbody td.num,
 .sheet table.tbl thead th.num {
-  white-space: normal !important;
-  overflow-wrap: anywhere;
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+  direction: ltr;
+  unicode-bidi: plaintext;
 }
 /* EVERY WRITING INSIDE THE BOXES IS IN THE MIDDLE, on the paper too.
    The `!important` is needed: the tables of the paper carry their
@@ -169,11 +172,14 @@
    by a stronger rule, so a three-line invoice reads as ONE invoice */
 .sheet table.tbl tbody tr.doc-first > td { border-top: 1.2pt solid var(--tbl-head-line) !important; }
 
-/* the company of the customer — the masthead of the paper */
-.sheet .m-company {
-  display: flex; align-items: center; justify-content: center;
-  gap: 3mm; flex: 1 1 auto; min-width: 0; max-width: 33.333%;
-  margin-inline: auto; padding-inline: 1.5mm;
+/* the company of the customer — the masthead of the paper
+   V33.12: name at the top right, logo alone in the centre */
+.sheet .m-co-side { flex: 1 1 0; min-width: 0; text-align: start; }
+/* equal sides => the logo sits on the true centre of the paper */
+.sheet .doc-mast .m-side.right { flex: 1 1 0; min-width: 0; }
+.sheet .m-logo-center {
+  display: flex; align-items: flex-start; justify-content: center;
+  flex: 0 1 auto; min-width: 0; padding-inline: 1.5mm;
 }
 .sheet .co-logo {
   flex: none; width: auto; height: auto;
@@ -181,14 +187,16 @@
   object-fit: contain; border: .5pt solid #8f9db3; border-radius: 1.5mm;
   background: #fff; padding: .6mm;
 }
-.sheet .co-txt { min-width: 0; text-align: center; }
-.sheet .co-name { font-size: 13pt; font-weight: 900; color: #000; line-height: 1.25; }
-.sheet .co-sub { font-size: 8.5pt; font-weight: 600; color: #33415a; line-height: 1.3; }
+.sheet .co-txt { min-width: 0; text-align: start; }
+.sheet .co-name { font-size: 13pt; font-weight: 900; color: #000; line-height: 1.25; text-align: start; }
+.sheet .co-sub { font-size: 8.5pt; font-weight: 600; color: #33415a; line-height: 1.3; text-align: start; }
+.sheet .co-prog { font-size: 7.5pt; font-weight: 600; color: #5a7078; line-height: 1.3; text-align: start; }
 /* a half sheet (the permit) has a fixed height — the logo takes less room */
-.sheet.half .m-company { gap: 2mm; max-width: 30%; }
+.sheet.half .m-logo-center { padding-inline: 1mm; }
 .sheet.half .co-logo { max-width: 28mm; max-height: 11mm; min-width: 9mm; min-height: 5.5mm; }
 .sheet.half .co-name { font-size: 11pt; }
 .sheet.half .co-sub { font-size: 7.5pt; }
+.sheet.half .co-prog { font-size: 6.5pt; }
 
 .sheet .doc-note b { color: #000; }
 
@@ -224,17 +232,43 @@
 .sheet .dense table.tbl td,
 .sheet.dense table.tbl th,
 .sheet .dense table.tbl td {
-  font-size: 9pt !important;
-  padding: 3px 4px !important;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  font-size: 8.4pt !important;
+  padding: 2px 3px !important;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.25 !important;
 }
+.sheet .dense table.tbl th,
+.sheet.dense table.tbl th { font-size: 8pt !important; line-height: 1.2 !important; }
 
 /* the half-sheet permit stays compact — it has a fixed height */
 .sheet.half table.tbl th { font-size: 9.2pt !important; padding: 3px 5px !important; }
 .sheet.half table.tbl td { font-size: 9.2pt !important; padding: 3px 5px !important; }
 .sheet.half.tight table.tbl th { font-size: 8.2pt !important; padding: 2.5px 4px !important; }
 .sheet.half.tight table.tbl td { font-size: 8.2pt !important; padding: 2.5px 4px !important; }
+
+/* V33.6 — FONT ONLY, no colour is touched here (preview and paper alike,
+   light mode and dark mode): when a table brings many columns, its writing
+   steps down a tier so every word fits inside its own box instead of
+   spilling over the cell border. ui.js stamps fit-md / fit-lg / fit-xl on
+   .doc-body from the widest table in the sheet. Portrait paper is narrower
+   than landscape, so the same column count steps down one extra notch. */
+.sheet .doc-body.fit-md table.tbl th { font-size: 9pt !important; padding: 3px 4px !important; line-height: 1.3 !important; }
+.sheet .doc-body.fit-md table.tbl td { font-size: 9.2pt !important; padding: 3px 4px !important; line-height: 1.3 !important; }
+.sheet .doc-body.fit-lg table.tbl th { font-size: 8.2pt !important; padding: 2.5px 3px !important; line-height: 1.25 !important; }
+.sheet .doc-body.fit-lg table.tbl td { font-size: 8.4pt !important; padding: 2.5px 3px !important; line-height: 1.3 !important; }
+.sheet .doc-body.fit-xl table.tbl th { font-size: 7.6pt !important; padding: 2px 3px !important; line-height: 1.2 !important; }
+.sheet .doc-body.fit-xl table.tbl td { font-size: 7.8pt !important; padding: 2px 3px !important; line-height: 1.25 !important; }
+.sheet:not(.landscape) .doc-body.fit-lg table.tbl th { font-size: 7.8pt !important; }
+.sheet:not(.landscape) .doc-body.fit-lg table.tbl td { font-size: 8pt !important; }
+.sheet:not(.landscape) .doc-body.fit-xl table.tbl th { font-size: 7pt !important; }
+.sheet:not(.landscape) .doc-body.fit-xl table.tbl td { font-size: 7.2pt !important; }
+.sheet.a5 .doc-body.fit-md table.tbl th { font-size: 8.6pt !important; }
+.sheet.a5 .doc-body.fit-md table.tbl td { font-size: 8.8pt !important; }
+.sheet.a5:not(.landscape) .doc-body.fit-lg table.tbl th { font-size: 7.4pt !important; }
+.sheet.a5:not(.landscape) .doc-body.fit-lg table.tbl td { font-size: 7.6pt !important; }
+.sheet.a5:not(.landscape) .doc-body.fit-xl table.tbl th { font-size: 6.8pt !important; }
+.sheet.a5:not(.landscape) .doc-body.fit-xl table.tbl td { font-size: 7pt !important; }
 
 /* ------------------------------------------------------------------ *
    3 — A5: half a sheet, for the short reports and the small invoices
@@ -409,3 +443,96 @@
 @page permitSheet { size: A4 portrait; margin: 0; }
 @page a5Sheet { size: A5; margin: 0; }
 @page a5LandSheet { size: A5 landscape; margin: 0; }
+
+/* ------------------------------------------------------------------ *
+   V33.7 — THE PAPER'S COLOURS ARE FROZEN (owner's rule).
+   The dark skin (dark.css / v33.css) is allowed everywhere in the app
+   EXCEPT inside the sheet: a screenshot proved its table rules were
+   leaking in (even rows navy, header navy, footer transparent) while
+   the cell writing kept its paper ink — dark on dark. So in dark mode
+   the sheet re-declares EXACTLY the colours above (same declarations,
+   higher specificity, this file loads last). Nothing outside .sheet
+   is touched; font sizes are NOT set here (the fit tiers above own
+   those), and light mode needs none of this — it already matches.
+   ------------------------------------------------------------------ */
+html[data-theme="dark"] .sheet table.tbl thead th {
+  background: var(--tbl-head-bg) !important;
+  color: #000 !important;
+  border-bottom: 1.5pt solid var(--tbl-head-line) !important;
+  border-inline-end: .5pt solid var(--tbl-col-line) !important;
+}
+html[data-theme="dark"] .sheet table.tbl tbody td {
+  color: #000 !important;
+  border-bottom: .75pt solid var(--tbl-row-line) !important;
+  border-inline-end: .5pt solid var(--tbl-col-line) !important;
+}
+html[data-theme="dark"] .sheet table.tbl tbody tr:nth-child(odd) td { background: var(--tbl-plain) !important; }
+html[data-theme="dark"] .sheet table.tbl tbody tr:nth-child(even) td { background: var(--tbl-stripe) !important; }
+html[data-theme="dark"] .sheet table.tbl tbody tr:nth-child(odd):hover td { background: var(--tbl-plain) !important; }
+html[data-theme="dark"] .sheet table.tbl tbody tr:nth-child(even):hover td { background: var(--tbl-stripe) !important; }
+html[data-theme="dark"] .sheet table.tbl tfoot td {
+  background: transparent !important;
+  color: #000 !important;
+  border-bottom: .75pt solid var(--tbl-row-line) !important;
+  border-inline-end: .5pt solid var(--tbl-col-line) !important;
+}
+html[data-theme="dark"] .sheet table.tbl tbody tr.tot-row td,
+html[data-theme="dark"] .sheet table.tbl tfoot tr.tot-row td {
+  background: var(--tbl-head-bg) !important;
+  color: #000 !important;
+}
+html[data-theme="dark"] .sheet .doc-foot {
+  background: #f1f5f9 !important;
+  color: #334155 !important;
+  border: .75pt solid #94a3b8 !important;
+}
+html[data-theme="dark"] .sheet .tbl .sub { color: #5a7078 !important; }
+html[data-theme="dark"] .sheet .tbl .pack-read,
+html[data-theme="dark"] .sheet .tbl .avail { color: inherit !important; }
+html[data-theme="dark"] .sheet .muted { color: #5a7078 !important; }
+
+/* V33.7b — token freeze + the `inherit` guard neutralised (audit items):
+   dark.css redefines the colour TOKENS on <html>, and every var(--…)
+   consumer inside the sheet (the title rule, mono cells, avail badges,
+   chips cloned from a screen table) would silently recolour. Pinning
+   the light tokens on .sheet makes the paper byte-identical in both
+   modes. This block paints nothing by itself in light mode. */
+.sheet {
+  --ink: #132a2e; --ink-soft: #33525a; --muted-fg: #5a7078; --label-fg: #2b444a;
+  --surface: #ffffff; --surface-2: #f6faf8; --surface-3: #e9f2ee;
+  --line: #d3e2dc; --line-strong: #a9c4ba;
+  --brand: #0f766e; --brand-700: #115e59; --brand-600: #0d9488; --brand-500: #14b8a6;
+  --brand-300: #5eead4; --brand-200: #99f6e4; --brand-100: #ccfbf1; --brand-050: #f0fdfa;
+  --accent: #b45309; --accent-600: #92400e; --accent-300: #fcd34d;
+  --accent-100: #fef3c7; --accent-050: #fffbeb;
+  --ok: #166534; --ok-bg: #f0fdf4; --ok-line: #bbf7d0;
+  --warn: #92400e; --warn-bg: #fffbeb; --warn-line: #fde68a;
+  --bad: #b91c1c; --bad-bg: #fef2f2; --bad-line: #fecaca;
+  --info: #0e7490; --focus: #0d9488;
+  --c-plain: #475569; --c-buy: #0d9488; --c-sell: #d97706; --c-sreturn: #8b5cf6;
+  --c-pretn: #e11d48; --c-move: #4f46e5; --c-produce: #059669; --c-gin: #0891b2;
+  --c-gout: #2563eb; --c-issue: #ea580c; --c-adjust: #dc2626; --c-ok: #16a34a;
+  --c-warn: #a16207; --c-info: #0e7490;
+}
+html[data-theme="dark"] .sheet { color: #000 !important; }
+html[data-theme="dark"] .sheet .wm span { color: rgba(30, 41, 59, .05) !important; }
+html[data-theme="dark"] .sheet .co-name { color: #000 !important; }
+html[data-theme="dark"] .sheet .co-sub { color: #33415a !important; }
+html[data-theme="dark"] .sheet .co-prog { color: #5a7078 !important; }
+html[data-theme="dark"] .sheet .co-logo { border-color: #8f9db3 !important; }
+html[data-theme="dark"] .sheet .sig { color: #000 !important; }
+html[data-theme="dark"] .sheet .doc-meta { color: #000 !important; }
+html[data-theme="dark"] .sheet .doc-note { color: #000 !important; }
+html[data-theme="dark"] .sheet .doc-title { border-top-color: #0f766e !important; }
+/* chips/badges that a screen-tables clone (طباعة الشاشة) carries into the
+   sheet wear their light colours again (tokens frozen above) */
+html[data-theme="dark"] .sheet .chip.sub,
+html[data-theme="dark"] .sheet .chip.off { background: var(--surface-2) !important; color: var(--ink-soft) !important; border-color: var(--line) !important; }
+html[data-theme="dark"] .sheet .chip.main,
+html[data-theme="dark"] .sheet .chip.brand { background: var(--brand-050) !important; color: var(--brand-700) !important; border-color: var(--brand-200) !important; }
+html[data-theme="dark"] .sheet .chip.ok { background: var(--ok-bg) !important; color: var(--ok) !important; border-color: var(--ok-line) !important; }
+html[data-theme="dark"] .sheet .chip.warn { background: var(--warn-bg) !important; color: var(--warn) !important; border-color: var(--warn-line) !important; }
+html[data-theme="dark"] .sheet .chip.bad { background: var(--bad-bg) !important; color: var(--bad) !important; border-color: var(--bad-line) !important; }
+html[data-theme="dark"] .sheet .chip.accent { background: var(--accent-050) !important; color: var(--accent-600) !important; border-color: var(--accent-100) !important; }
+html[data-theme="dark"] .sheet .kind-chip { background: var(--brand-050) !important; color: var(--brand-700) !important; border-color: var(--brand-200) !important; }
+html[data-theme="dark"] .sheet .t3d { box-shadow: none !important; border-color: transparent !important; }

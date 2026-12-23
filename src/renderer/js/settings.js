@@ -885,7 +885,9 @@
     const wrap = document.getElementById('updBarWrap');
     wrap.classList.toggle('done', status === 'downloaded');
     wrap.classList.toggle('err', status === 'error');
-    wrap.classList.toggle('busy', status === 'downloading');
+    /* V33.12 — 'is-busy', never the global '.busy' loading-pill class
+       (display:none + fixed pinning made the bar VANISH while downloading) */
+    wrap.classList.toggle('is-busy', status === 'downloading' && s.phase === 'download');
     wrap.classList.toggle('checking', status === 'checking');
 
     /* the bar carries a REAL percentage only while the file is coming down.
@@ -955,6 +957,12 @@
     if (st.status === 'error') toast(st.message || 'تعذّر تحميل التحديث', 'bad', 5000);
   }
   async function installUpdate() {
+    /* V33.12 — the same ceremony everywhere: the program fades away
+       spectacularly first, then the installer starts */
+    if (window.SamUpdateWindow && window.SamUpdateWindow.installWithEffect) {
+      await window.SamUpdateWindow.installWithEffect();
+      return;
+    }
     await sam.update.install();
   }
   async function simulateUpdate() {

@@ -74,6 +74,7 @@
     paper: 'a4',
     orient: 'auto',
     cols: {},          // per «kind|mode» → { columnKey: bool }
+    colOrder: {},      // per «kind|mode» → [columnKey] (V33 user order)
     modes: {},         // per kind → 'detail' | 'summary'
     res: null,
     ran: false,
@@ -102,6 +103,7 @@
         if (['auto', 'portrait', 'landscape'].includes(raw.orient)) state.orient = raw.orient;
         if (Array.isArray(raw.buckets)) state.buckets = raw.buckets;
         if (raw.cols && typeof raw.cols === 'object') state.cols = raw.cols;
+        if (raw.colOrder && typeof raw.colOrder === 'object') state.colOrder = raw.colOrder;
         if (raw.modes && typeof raw.modes === 'object') state.modes = raw.modes;
         if (raw.unitDetail === 'split' || raw.unitDetail === 'goods' || raw.unitDetail === 'inout') state.unitDetail = 'split';
         else state.unitDetail = 'total';
@@ -114,7 +116,7 @@
       window.localStorage.setItem(STORE, JSON.stringify({
         kind: state.kind, paper: state.paper, orient: state.orient,
         warehouseMode: state.warehouseMode, includeZero: state.includeZero,
-        buckets: state.buckets, cols: state.cols, modes: state.modes,
+        buckets: state.buckets, cols: state.cols, colOrder: state.colOrder, modes: state.modes,
         unitDetail: state.unitDetail
       }));
     } catch (e) { /* ignore */ }
@@ -138,9 +140,14 @@
     if (state.unitDetail !== 'split') return 'total';
     if (isStockKind()) return 'goods';
     if (isItemReport()) return 'inout';
+    if (state.kind === 'category') return 'goods';
     return 'total';
   };
   const offersUnitDetail = () => !isCustomerRaw();
+  /* V33 — the split option only appears where it really changes the report:
+     المخزون الكلي (سليم/تالف) · تقرير الصنف (وارد/صادر) · تقرير الفئات
+     (سليم/تالف). Everywhere else it is hidden instead of being decorative. */
+  const unitDetailApplies = () => isStockKind() || isItemReport() || state.kind === 'category';
   /* V15 — the stock snapshot keeps «الإجمالي» numeric as before. One column
      «الكمية بالوحدة» shows the quantity in the item's chosen unit (custom
      unit if set, else carton, else bag) plus the base-unit remainder. */
@@ -233,7 +240,9 @@
     if (!refs) return;
     const raw = isCustomerRaw();
     const totalStock = isTotalStock();
-    const fixedShape = raw || totalStock || state.kind === 'category' || isStatement();
+    /* V33 — «تقرير الفئات» now has a real detail shape: the mode switch is
+       shown for it. Only the fixed-shape reports hide it. */
+    const fixedShape = raw || totalStock || isStatement();
     const modeSection = document.getElementById('drModeSection');
     const bucketSection = document.getElementById('drBucketsSection');
     const whField = document.getElementById('drWhField');
@@ -262,11 +271,14 @@
     }
     const unitField = document.getElementById('drUnitDetailField');
     if (unitField) {
-      unitField.style.display = raw ? 'none' : '';
+      const showUnit = !raw && unitDetailApplies();
+      unitField.style.display = showUnit ? '' : 'none';
       const unitSel = document.getElementById('drUnitDetail');
       if (unitSel) {
+        const stock = isStockKind();
+        const cat = state.kind === 'category';
         const html = '<option value="total">الإجمالي فقط (بدون تفصيل)</option>'
-          + '<option value="split">الإجمالي مع التفصيل (سليم/تالف — وارد/صادر)</option>';
+          + `<option value="split">${stock ? 'الإجمالي مع تفصيل سليم/تالف' : cat ? 'الإجمالي مع تفصيل سليم/تالف' : 'الإجمالي مع تفصيل وارد/صادر'}</option>`;
         if (unitSel.dataset.opts !== html) { unitSel.innerHTML = html; unitSel.dataset.opts = html; }
         unitSel.value = state.unitDetail === 'split' ? 'split' : 'total';
       }
@@ -287,7 +299,7 @@
     if (explain) {
       if (raw) explain.textContent = 'متابعة خام العميل تقرير تراكمي: المصروف للإنتاج − التام السليم = ما زال في الإنتاج، والخام غير المصروف + (التام السليم − المسلّم للعميل) = باقٍ في المخازن. الأمبول يساوي العلبة 1:1، والوحدات الأخرى لا تُخلط. الرصيد محسوب حتى نهاية الفترة المختارة.';
       else if (totalStock) explain.textContent = 'إجمالي المخزون يعرض رصيد كل صنف في كل المخازن مجتمعاً، دون تكرار الصنف لكل مخزن. الأصناف صفرية الرصيد مخفية افتراضياً ويمكن إظهارها بالمربع أدناه. الكميات والكسور تظهر كما هي حتى أربع منازل عشرية.';
-      else if (state.kind === 'category') explain.textContent = 'تقرير الفئات يجمع الوارد والصادر والصافي لكل فئة ووحدة. قيمة الفاتورة تظهر مرة واحدة للمستند على أول سطر داخل التقرير، ولا تتكرر بين الفئات. انقر على فئة أو صنف أو رقم مستند لفتح تقريره.';
+      else if (state.kind === 'category') explain.textContent = 'تقرير الفئات: «تفصيلي» يعرض كل سطر مستند بتاريخه وصنفه وفئته ووحدته ووارد/صادر/الصافي، و«ملخّص» يجمع كل فئة ووحدة في سطر واحد. قيمة الفاتورة تظهر مرة واحدة للمستند على أول سطر داخل التقرير، ولا تتكرر بين الفئات. خيار «تفصيل سليم/تالف» يضيف عمودي السليم والتالف الصافيين. انقر على فئة أو صنف أو رقم مستند لفتح تقريره.';
       else if (isStatement()) explain.textContent = 'كشف الحساب يعرض مستندات الطرف بترتيب التاريخ مع الرصيد الافتتاحي المحسوب من مستندات ما قبل الفترة. المبيعات تزيد حساب العميل والمرتجع يخفضه؛ المشتريات تزيد حساب المورد ومرتجعها يخفضه. لا توجد دفعات نقدية غير مسجلة في البرنامج.';
       else if (isItemReport()) explain.textContent = 'تقرير الصنف يعرض الافتتاحي والوارد والصادر والمتبقي لكل صنف ومخزن. الافتتاحي يشمل رصيد البداية وكل الحركات السابقة للفترة، والتفصيلي يعرض الرصيد الجاري بعد كل حركة. الوحدات لا تُجمع معاً.';
       else explain.textContent = '«تفصيلي» يعرض كل صنف داخل كل مستند مع قيمة الفاتورة مرة واحدة للمستند، و«ملخّص» يعرض كل مستند على سطر. الرقم المعروض هو رقمك الخارجي؛ وإن لم يكن للمستند رقم خارجي يظهر رقمه الداخلي ومعه علامة «داخلي». انقر على العميل أو الصنف أو رقم المستند لفتح تقريره.';
@@ -368,6 +380,7 @@
     return {
       kind: state.kind,
       mode: state.mode,
+      unitDetail: state.unitDetail,
       warehouseMode: warehouseModeApplies() ? state.warehouseMode : 'detail',
       includeZero: state.includeZero,
       dateFrom: state.period === 'all' ? '' : state.from,
@@ -498,51 +511,105 @@
     combos.wh.setValue(state.warehouseId, false);
   }
 
-  /* ---------------- the columns ---------------- */
+  /* ---------------- the columns: visibility AND order (V33) ----------------
+     res.columns is the default order (التاريخ first, الصنف second…).
+     state.colOrder[colKey()] stores the user's own order; any column that is
+     not in it yet (a new column, or a report never reordered) is appended
+     in its default place. Screen, paper and Excel all read activeColumns(). */
+  function orderedColumns() {
+    const res = state.res;
+    if (!res) return [];
+    const order = state.colOrder[colKey()] || [];
+    const byKey = new Map(res.columns.map((c) => [c.key, c]));
+    const out = [];
+    order.forEach((k) => {
+      if (byKey.has(k) && !out.some((x) => x.key === k)) out.push(byKey.get(k));
+    });
+    res.columns.forEach((c) => { if (!out.some((x) => x.key === c.key)) out.push(c); });
+    return out;
+  }
+
   function activeColumns() {
     const res = state.res;
     if (!res) return [];
     const saved = state.cols[colKey()];
-    const on = res.columns.filter((c) => (saved ? saved[c.key] !== false : true));
+    const all = orderedColumns();
+    const on = all.filter((c) => (saved ? saved[c.key] !== false : true));
     /* a report with no columns is not a report — keep the first one */
-    return on.length ? on : res.columns.slice(0, 1);
+    return on.length ? on : all.slice(0, 1);
   }
 
   function paintCols() {
     if (!refs || !state.res) return;
     const saved = state.cols[colKey()] || {};
+    const all = orderedColumns();
+    const onCount = all.filter((c) => (saved[c.key] !== undefined ? saved[c.key] !== false : true)).length;
     refs.cols.innerHTML = '';
-    state.res.columns.forEach((c) => {
+    all.forEach((c, idx) => {
       const on = saved[c.key] !== undefined ? saved[c.key] !== false : true;
+      const item = el('div', `col-item${on ? ' on' : ''}`);
       const lab = el('label', 'col-check');
       lab.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''}><span>${esc(c.label)}</span>`;
       lab.querySelector('input').addEventListener('change', (e) => {
         const cur = Object.assign({}, state.cols[colKey()]);
-        state.res.columns.forEach((x) => { if (cur[x.key] === undefined) cur[x.key] = true; });
+        all.forEach((x) => { if (cur[x.key] === undefined) cur[x.key] = true; });
         /* the last visible column is never taken away silently */
-        if (!e.target.checked && Object.values(cur).filter(Boolean).length <= 1) {
+        if (!e.target.checked && onCount <= 1) {
           e.target.checked = true;
           toast('أبقِ عموداً واحداً على الأقل — لا يمكن إخفاء كل الأعمدة', 'warn', 4200);
           return;
         }
         cur[c.key] = e.target.checked;
         state.cols[colKey()] = cur;
-        writeStore(); paint();
+        writeStore(); paintCols(); paint();
       });
-      refs.cols.appendChild(lab);
+      const move = (dir) => {
+        const keys = all.map((x) => x.key);
+        const j = idx + dir;
+        if (j < 0 || j >= keys.length) return;
+        [keys[idx], keys[j]] = [keys[j], keys[idx]];
+        state.colOrder[colKey()] = keys;
+        writeStore(); paintCols(); paint();
+      };
+      const mk = (txt, title, dir, disabled) => {
+        const b = el('button', 'col-mv', txt);
+        b.type = 'button';
+        b.title = title;
+        b.setAttribute('aria-label', title);
+        b.disabled = !!disabled;
+        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); move(dir); });
+        return b;
+      };
+      const ctrls = el('span', 'col-move');
+      /* RTL: the first column sits on the right → «→» brings a column forward */
+      ctrls.append(mk('→', 'تقديم العمود', -1, idx === 0), mk('←', 'تأخير العمود', 1, idx === all.length - 1));
+      item.append(lab, ctrls);
+      refs.cols.appendChild(item);
     });
   }
 
   function setAllCols(on) {
     if (!state.res) return;
-    if (!on) {
-      toast('أبقِ عموداً واحداً على الأقل — لا يمكن إخفاء كل الأعمدة', 'warn', 4200);
-      return;
-    }
+    const all = orderedColumns();
     const cur = {};
-    state.res.columns.forEach((c) => { cur[c.key] = true; });
+    if (on) {
+      all.forEach((c) => { cur[c.key] = true; });
+    } else {
+      /* «إبقاء عمود واحد»: a real effect — only the first column of the
+         current order stays visible, the rest are hidden. */
+      all.forEach((c, i) => { cur[c.key] = i === 0; });
+      if (all[0]) toast(`أُبقي العمود الأول «${all[0].label}» فقط — أظهر ما تريد من القائمة`, 'ok', 4200);
+    }
     state.cols[colKey()] = cur;
     writeStore(); paintCols(); paint();
+  }
+
+  function resetCols() {
+    if (!state.res) return;
+    delete state.cols[colKey()];
+    delete state.colOrder[colKey()];
+    writeStore(); paintCols(); paint();
+    toast('أُعيد الترتيب الافتراضي: التاريخ أولاً ثم الصنف ثم بقية الأعمدة', 'ok', 3600);
   }
 
   /* =====================================================================
@@ -599,6 +666,7 @@
     cartons: 'var(--c-sell)', bags: 'var(--c-gin)',
     itemCount: 'var(--c-plain)', moves: 'var(--c-plain)', documents: 'var(--c-plain)', lines: 'var(--c-plain)',
     opening: 'var(--c-plain)', balance: 'var(--c-ok)', signedValue: 'var(--c-ok)', value: 'var(--c-ok)',
+    good: 'var(--c-ok)', defect: 'var(--c-warn)', net: 'var(--c-buy)',
     received: 'var(--c-ok)', issued: 'var(--c-issue)', producedGood: 'var(--c-produce)',
     delivered: 'var(--c-sell)', rawInWarehouse: 'var(--c-ok)',
     finishedInWarehouse: 'var(--c-ok)', producedDefect: 'var(--c-warn)', returned: 'var(--c-pretn)'
@@ -789,7 +857,8 @@
       warehouseMode: state.warehouseMode, includeZero: state.includeZero,
       partyId: state.partyId.slice(), itemId: state.itemId.slice(), category: state.category.slice(),
       warehouseId: state.warehouseId.slice(), buckets: state.buckets.slice(), docIds: state.docIds.slice(),
-      batchIds: state.batchIds.slice(), period: state.period, from: state.from, to: state.to
+      batchIds: state.batchIds.slice(), period: state.period, from: state.from, to: state.to,
+      unitDetail: state.unitDetail
     };
   }
 
@@ -837,7 +906,7 @@
     if (state.kind === 'category') {
       html = card('قيمة الفواتير', t.value, CURRENCY, 'money')
         + card('عدد المستندات', t.documents, 'مستند', 'docs')
-        + card('صفوف الفئات', t.rows, 'فئة / وحدة', 'lines');
+        + card(state.mode === 'summary' ? 'صفوف الفئات' : 'عدد الأسطر', state.mode === 'summary' ? t.rows : (t.lines != null ? t.lines : t.rows), state.mode === 'summary' ? 'فئة / وحدة' : 'سطر', 'lines');
     } else if (isStatement()) {
       const debitLabel = state.kind === 'supplier_statement' ? 'مشتريات / له' : 'مبيعات / عليه';
       html = card('الرصيد الافتتاحي', t.opening, CURRENCY, 'docs')
@@ -851,10 +920,16 @@
     } else if (isTotalStock()) {
       html = card('عدد الأصناف', t.rows, 'صنف', 'docs');
     }
-    const goodsSplit = isTotalStock() && effectiveMode() === 'goods';
+    const goodsSplit = (isTotalStock() || state.kind === 'category') && effectiveMode() === 'goods';
     const inoutSplit = isItemReport() && effectiveMode() === 'inout';
     (t.byUnit || []).forEach((u) => {
-      if (state.kind === 'category' || isStatement()) {
+      if (state.kind === 'category') {
+        html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
+          + `<small>وارد <b>${quantityFmt(u.inQty)}</b> · صادر <b>${quantityFmt(u.outQty)}</b></small>`
+          + `<small>الصافي <b>${quantityFmt(u.net)}</b>${goodsSplit ? ` · سليم ${quantityFmt(u.good)} · تالف ${quantityFmt(u.defect)}` : ''}</small></div>`;
+        return;
+      }
+      if (isStatement()) {
         return;
       } else if (isItemReport()) {
         html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
@@ -931,7 +1006,7 @@
     refs.title.textContent = res.title;
     const countUnit = isCustomerRaw() ? 'دفعة'
       : isTotalStock() ? 'صنف'
-        : state.kind === 'category' ? 'فئة / وحدة'
+        : state.kind === 'category' ? (state.mode === 'summary' ? 'فئة / وحدة' : 'سطر')
           : isItemReport() ? (state.mode === 'summary' ? 'صنف / مخزن' : 'حركة')
             : state.mode === 'summary' ? 'مستند' : 'سطر';
     refs.count.textContent = `${SamDB.fmt(res.rows.length)} ${countUnit}`;
@@ -1016,12 +1091,14 @@
   }
 
   function advancedTotalsTable(t) {
-    const goodsSplit = isTotalStock() && effectiveMode() === 'goods';
+    const goodsSplit = (isTotalStock() || state.kind === 'category') && effectiveMode() === 'goods';
     const inoutSplit = isItemReport() && effectiveMode() === 'inout';
     if (isStatement()) return '';
     const rows = (t.byUnit || []).map((u) => {
       if (state.kind === 'category') {
-        return `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.value)}</td></tr>`;
+        return `<tr><td>${esc(u.unit)}</td><td>${quantityFmt(u.inQty)}</td><td>${quantityFmt(u.outQty)}</td><td>${quantityFmt(u.net)}</td>`
+          + (goodsSplit ? `<td>${quantityFmt(u.good)}</td><td>${quantityFmt(u.defect)}</td>` : '')
+          + `<td>${SamDB.fmt(u.value)}</td></tr>`;
       }
       if (isTotalStock()) return goodsSplit
         ? `<tr><td>${esc(u.unit)}</td><td>${quantityFmt(u.good)}</td><td>${quantityFmt(u.defect)}</td><td>${quantityFmt(u.total)}</td></tr>`
@@ -1031,7 +1108,7 @@
         : `<tr><td>${esc(u.unit)}</td><td>${SamDB.fmt(u.balance)}</td></tr>`;
     }).join('');
     const heads = state.kind === 'category'
-      ? '<th>الوحدة</th><th>قيمة الفواتير</th>'
+      ? `<th>الوحدة</th><th>وارد</th><th>صادر</th><th>الصافي</th>${goodsSplit ? '<th>سليم</th><th>تالف</th>' : ''}<th>قيمة الفواتير</th>`
       : isTotalStock()
           ? (goodsSplit ? '<th>الوحدة</th><th>سليم</th><th>تالف</th><th>الإجمالي</th>' : '<th>الوحدة</th><th>الإجمالي</th>')
           : (inoutSplit ? '<th>الوحدة</th><th>افتتاحي</th><th>وارد</th><th>صادر</th><th>المتبقي</th>' : '<th>الوحدة</th><th>المتبقي</th>');
@@ -1049,6 +1126,7 @@
     ];
     if (state.kind === 'category') return [
       { k: 'الفترة', v: per },
+      { k: 'الشكل', v: state.mode === 'summary' ? 'ملخّص — فئة ووحدة' : 'تفصيلي — سطر لكل صنف' },
       { k: 'عدد المستندات', v: SamDB.fmt(t.documents) },
       { k: 'قيمة الفواتير', v: `${SamDB.fmt(t.value)} ${CURRENCY}` }
     ];
@@ -1110,7 +1188,7 @@
     }
     if (isAdvanced()) {
       const subtitle = isTotalStock() ? 'رصيد كل صنف في إجمالي المخازن'
-        : state.kind === 'category' ? 'سطر لكل فئة ووحدة'
+        : state.kind === 'category' ? (state.mode === 'summary' ? 'ملخّص — سطر لكل فئة ووحدة' : 'تفصيلي — سطر لكل صنف داخل مستنده')
           : isStatement() ? 'سطر لكل صنف — القيمة مرة واحدة والرصيد جارٍ'
             : state.mode === 'summary' ? 'ملخّص — سطر لكل صنف ومخزن' : 'تفصيلي — كل حركة ورصيدها الجاري';
       return {
@@ -1183,14 +1261,64 @@
     };
   }
 
+  /* V33 — explicit pagination for the total-stock report: every page is a
+     complete sheet with its own margins, repeated masthead + table header and
+     its own footer, so page 2+ can never lose its header at the top edge and
+     a long report can never run off the bottom of the paper. */
+  function sheetPages() {
+    const base = sheetOpts();
+    if (!isTotalStock() || !state.res) return [base];
+    const res = state.res;
+    const cols = activeColumns();
+    const landscape = base.landscape;
+    const paper = state.paper === 'a5' ? 'a5' : 'a4';
+    /* conservative rows per page: no row is ever cut at the bottom edge */
+    const perPage = paper === 'a5' ? (landscape ? 9 : 13) : (landscape ? 15 : 21);
+    const rows = res.rows || [];
+    const pagesCount = Math.max(1, Math.ceil(rows.length / perPage));
+    const head = `<tr>${cols.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr>`;
+    const mmTotal = cols.reduce((sum, c) => sum + paperColMM(c), 0) || 1;
+    const colgroup = `<colgroup>${cols.map((c) => `<col style="width:${(paperColMM(c) / mmTotal * 100).toFixed(2)}%">`).join('')}</colgroup>`;
+    const t = res.totals;
+    const out = [];
+    for (let p = 0; p < pagesCount; p++) {
+      const chunk = rows.slice(p * perPage, (p + 1) * perPage);
+      const body = chunk.map((r) => `<tr>${cols.map((c) => `<td>${cellHtml(r, c, true)}</td>`).join('')}</tr>`).join('');
+      out.push({
+        ...base,
+        docRef: `${base.docRef}-${p + 1}`,
+        subtitle: `${base.subtitle} · صفحة ${SamDB.fmt(p + 1)} من ${SamDB.fmt(pagesCount)}`,
+        bodyHtml: `
+          <table class="tbl" style="width:100%;table-layout:fixed">
+            ${colgroup}<thead>${head}</thead><tbody>${body}</tbody>
+          </table>
+          ${p === pagesCount - 1 ? advancedTotalsTable(t) : ''}`,
+        footer: `${base.footer} · صفحة ${p + 1} من ${pagesCount}`,
+        pageNo: p + 1,
+        pageCount: pagesCount
+      });
+    }
+    return out;
+  }
+
   function doPrint() {
     if (!state.res) return toast('شغّل التقرير أولاً', 'bad');
-    printPreview(sheetOpts());
+    const pages = sheetPages();
+    if (pages.length > 1) printPreview({ ...pages[0], pages, paper: state.paper, landscape: pages[0].landscape });
+    else printPreview(pages[0]);
   }
 
   async function doPdf() {
     if (!state.res) return toast('شغّل التقرير أولاً', 'bad');
-    const node = SamUI.sheet(sheetOpts());
+    const pages = sheetPages();
+    let node;
+    if (pages.length > 1) {
+      node = document.createElement('div');
+      node.className = 'sam-multi';
+      pages.forEach((p) => node.appendChild(SamUI.sheet(p)));
+    } else {
+      node = SamUI.sheet(pages[0]);
+    }
     const r = await SamUI.exportPdf(node, {
       landscape: reportLandscape(),
       paper: state.paper,
@@ -1265,7 +1393,7 @@
       const meta = [
         ...(isTotalStock() ? [] : [['الفترة', state.period === 'all' ? 'كل الفترات' : `${state.from} ← ${state.to}`]]),
         ['الشكل', isTotalStock() ? 'إجمالي رصيد كل صنف في كل المخازن'
-          : state.kind === 'category' ? 'سطر لكل فئة ووحدة'
+          : state.kind === 'category' ? (state.mode === 'summary' ? 'ملخّص — سطر لكل فئة ووحدة' : 'تفصيلي — سطر لكل صنف داخل مستنده')
             : isStatement() ? 'كشف مستندات — القيمة مرة واحدة والرصيد جارٍ'
               : state.mode === 'summary' ? 'ملخّص صنف/مخزن' : 'تفصيل كل حركة'],
         ...warehouseMeta(), ...zeroMeta()
@@ -1410,6 +1538,8 @@
     }));
     document.getElementById('drAllCols').addEventListener('click', () => setAllCols(true));
     document.getElementById('drNoCols').addEventListener('click', () => setAllCols(false));
+    const resetBtn = document.getElementById('drResetCols');
+    if (resetBtn) resetBtn.addEventListener('click', resetCols);
     refs.tbl.addEventListener('click', (e) => {
       const td = e.target.closest('td[data-drill]');
       if (!td) return;

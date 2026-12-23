@@ -3562,7 +3562,10 @@ function dailyReport(filters = {}) {
      customer asked for it to disappear from the reports unless he asks for
      it. It stays in the BALANCE (that is the true stock) and it is reported
      as a number of its own so the screen can show it in a separate column. */
-  const openWhere = filters.includeOpening === true ? '' : "AND m.doc_type NOT IN ('opening','reset','stocktake')";
+  /* V33 — the opening balance is NEVER a movement of the period. Even when
+     the user ticks «إظهار الافتتاحي», the opening stays in its own column
+     (openRows below) and is never mixed into «وارد / صادر» of the period. */
+  const openWhere = "AND m.doc_type NOT IN ('opening','reset','stocktake')";
 
   /* V9 — the daily report takes the same filters as the document reports.
      An empty value means «الكل»: no constraint at all, not a match on ''. */
@@ -3861,8 +3864,8 @@ function totalStockReport(filters = {}) {
   return {
     report: 'total_stock', kind: 'total_stock', mode: 'detail', title: 'متبقي المخزون الكلي',
     columns: [
-      { key: 'itemCode', label: 'كود الصنف' },
       { key: 'itemName', label: 'الصنف', pic: true },
+      { key: 'itemCode', label: 'كود الصنف' },
       { key: 'baseUnit', label: 'الوحدة' },
       { key: 'good', label: 'سليم', num: true, fraction: true },
       { key: 'defect', label: 'تالف', num: true, fraction: true },
@@ -4597,10 +4600,12 @@ function docReport(filters = {}) {
   });
 
   const rows = mode === 'summary' ? summary : aggregateRows;
+  /* V33 — the owner's order: التاريخ first, الصنف second, then the
+     conventional columns (number, party, unit, status, quantities, value). */
   const columns = mode === 'summary'
     ? [
-      { key: 'externalNo', label: 'رقم المستند' },
       { key: 'docDate', label: 'التاريخ' },
+      { key: 'externalNo', label: 'رقم المستند' },
       { key: 'docKindAr', label: 'النوع' },
       { key: 'partyName', label: 'العميل / المورد' },
       { key: 'warehouseName', label: 'المخزن' },
@@ -4613,10 +4618,10 @@ function docReport(filters = {}) {
       { key: 'note', label: 'ملاحظة' }
     ]
     : [
-      { key: 'externalNo', label: 'رقم المستند' },
       { key: 'docDate', label: 'التاريخ' },
-      { key: 'partyName', label: 'العميل / المورد' },
       { key: 'itemName', label: 'الصنف', pic: true },
+      { key: 'externalNo', label: 'رقم المستند' },
+      { key: 'partyName', label: 'العميل / المورد' },
       { key: 'baseUnit', label: 'الوحدة' },
       { key: 'bucketAr', label: 'الحالة' },
       { key: 'pieces', label: 'الكمية', num: true },
@@ -4677,72 +4682,139 @@ function advancedDocConditions(filters = {}) {
   return { dw, dp, lw, lp, from, to };
 }
 
-/** تقرير الفئات: every category and unit, with in / out / net and money once
-    per document. A mixed-category invoice keeps its value on its first
-    included line, exactly like the document report — never duplicated. */
+/** V33 — تقرير الفئات: every category and unit with real «تفصيلي / ملخّص»
+    shapes. Detail lists every document line (date, item, category, unit,
+    in / out / net, value once per document); summary groups by category and
+    unit. The optional split adds sound / damaged net columns. */
 function categoryReport(filters = {}) {
+  const mode = filters.mode === 'summary' ? 'summary' : 'detail';
+  const split = ['split', 'goods', 'inout'].includes(filters.unitDetail);
   const c = advancedDocConditions(filters);
   const dwSql = c.dw.length ? 'AND ' + c.dw.join(' AND ') : '';
   const lwSql = c.lw.length ? 'AND ' + c.lw.join(' AND ') : '';
   const lines = db.prepare(
-    `SELECT d.id AS docId, d.kind AS docKind, d.doc_date AS docDate,
-            d.invoice_value AS invoiceValue, p.type AS partyType,
-            l.id AS lineId, l.pieces, l.sign AS lineSign, IFNULL(i.category,'') AS category,
-            i.base_unit AS unit
+    `SELECT d.id AS docId, d.kind AS docKind, d.doc_no AS docNo, d.external_no AS externalNo,
+            d.doc_date AS docDate, d.invoice_value AS invoiceValue, d.notes AS docNote,
+            p.id AS partyId, p.name AS partyName, p.type AS partyType,
+            w.name AS warehouseName, lw.name AS lineWarehouseName,
+            l.id AS lineId, l.pieces, l.sign AS lineSign, l.bucket, l.note AS note,
+            i.id AS itemId, i.code AS itemCode, i.name AS itemName, IFNULL(i.category,'') AS category,
+            i.base_unit AS unit, i.pieces_per_carton AS perCarton, i.pieces_per_bag AS perBag,
+            i.unit_label AS unitLabel, i.unit_pieces AS perUnit
      FROM documents d
      JOIN doc_lines l ON l.document_id=d.id
      JOIN items i ON i.id=l.item_id
      LEFT JOIN parties p ON p.id=d.party_id
+     LEFT JOIN warehouses w ON w.id=d.warehouse_id
+     LEFT JOIN warehouses lw ON lw.id=l.warehouse_id
      WHERE 1=1 ${dwSql} ${lwSql}
      ORDER BY d.doc_date, d.id, l.id`
   ).all(...c.dp, ...c.lp);
 
-  const groups = new Map();
   const seenDocs = new Set();
-  for (const r of lines) {
-    const key = `${r.category}\u0000${r.unit}`;
-    if (!groups.has(key)) {
-      groups.set(key, {
-        category: r.category || '—', unit: r.unit || 'حبة',
-        docIds: new Set(), lines: 0, inQty: 0, outQty: 0, net: 0, value: 0
-      });
-    }
-    const g = groups.get(key);
+  const detail = lines.map((r) => {
+    const first = !seenDocs.has(r.docId);
+    seenDocs.add(r.docId);
     const sign = r.docKind === 'adjustment' ? int(r.lineSign)
       : (DOC_KINDS[r.docKind] ? DOC_KINDS[r.docKind].sign : 0);
     const pieces = int(r.pieces);
-    g.docIds.add(r.docId); g.lines += 1;
-    if (sign > 0) g.inQty += pieces;
-    else if (sign < 0) g.outQty += pieces;
-    g.net += sign * pieces;
-    if (!seenDocs.has(r.docId)) {
-      seenDocs.add(r.docId);
-      g.value += moneyNum(r.invoiceValue);
-    }
-  }
-  const rows = [...groups.values()].map((g) => ({ ...g, documents: g.docIds.size }))
-    .sort((a, b) => a.category.localeCompare(b.category, 'ar') || a.unit.localeCompare(b.unit, 'ar'));
-  const unitMap = new Map();
-  rows.forEach((r) => {
-    if (!unitMap.has(r.unit)) unitMap.set(r.unit, { unit: r.unit, inQty: 0, outQty: 0, net: 0, value: 0, lines: 0 });
-    const u = unitMap.get(r.unit);
-    u.inQty += r.inQty; u.outQty += r.outQty; u.net += r.net; u.value += r.value; u.lines += r.lines;
+    const inQty = sign > 0 ? pieces : 0;
+    const outQty = sign < 0 ? pieces : 0;
+    const net = sign * pieces;
+    const defect = r.bucket === 'defect';
+    return {
+      docId: r.docId, docFirst: first, docKind: r.docKind,
+      docKindAr: DOC_KINDS[r.docKind] ? DOC_KINDS[r.docKind].ar : r.docKind,
+      docNo: r.docNo, externalNo: r.externalNo || r.docNo,
+      hasExternal: !!String(r.externalNo || '').trim(),
+      docDate: r.docDate,
+      partyName: r.partyName || '—', partyId: r.partyId || null, partyType: r.partyType || '',
+      warehouseName: r.lineWarehouseName || r.warehouseName || '—',
+      itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName,
+      baseUnit: r.unit || 'حبة', perCarton: r.perCarton, perBag: r.perBag,
+      unitLabel: r.unitLabel, perUnit: r.perUnit,
+      category: r.category || '—', unit: r.unit || 'حبة',
+      bucket: r.bucket, bucketAr: AR_BUCKET[r.bucket] || r.bucket,
+      pieces, inQty, outQty, net,
+      good: defect ? 0 : net, defect: defect ? net : 0,
+      invoiceValue: first ? moneyNum(r.invoiceValue) : null,
+      note: combinedReportNote(r.note, r.docNote, first)
+    };
   });
-  return {
-    report: 'category', kind: 'category', mode: 'detail', title: 'تقرير الفئات',
-    columns: [
+
+  const groups = new Map();
+  detail.forEach((r) => {
+    const key = `${r.category}\u0000${r.unit}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        category: r.category, unit: r.unit, docIds: new Set(), lines: 0,
+        inQty: 0, outQty: 0, net: 0, good: 0, defect: 0, value: 0
+      });
+    }
+    const g = groups.get(key);
+    g.docIds.add(r.docId); g.lines += 1;
+    g.inQty += r.inQty; g.outQty += r.outQty; g.net += r.net;
+    g.good += r.good; g.defect += r.defect;
+    if (r.invoiceValue != null) g.value += r.invoiceValue;
+  });
+  const summary = [...groups.values()].map((g) => ({ ...g, documents: g.docIds.size }))
+    .sort((a, b) => a.category.localeCompare(b.category, 'ar') || a.unit.localeCompare(b.unit, 'ar'));
+
+  const unitMap = new Map();
+  detail.forEach((r) => {
+    if (!unitMap.has(r.unit)) unitMap.set(r.unit, { unit: r.unit, inQty: 0, outQty: 0, net: 0, good: 0, defect: 0, value: 0, lines: 0, documents: 0 });
+    const u = unitMap.get(r.unit);
+    u.inQty += r.inQty; u.outQty += r.outQty; u.net += r.net;
+    u.good += r.good; u.defect += r.defect; u.lines += 1;
+    if (r.invoiceValue != null) u.value += r.invoiceValue;
+  });
+  summary.forEach((g) => { const u = unitMap.get(g.unit); if (u) u.documents += g.documents; });
+
+  const splitCols = split ? [
+    { key: 'good', label: 'سليم (صافي)', num: true, signed: true },
+    { key: 'defect', label: 'تالف (صافي)', num: true, signed: true }
+  ] : [];
+  const columns = mode === 'summary'
+    ? [
       { key: 'category', label: 'الفئة' },
       { key: 'unit', label: 'الوحدة' },
       { key: 'documents', label: 'عدد المستندات', num: true },
       { key: 'lines', label: 'عدد الأسطر', num: true },
       { key: 'inQty', label: 'وارد', num: true },
       { key: 'outQty', label: 'صادر', num: true },
+      { key: 'net', label: 'الصافي', num: true, signed: true },
+      ...splitCols,
       { key: 'value', label: 'قيمة الفواتير', money: true }
-    ],
-    rows,
+    ]
+    : [
+      { key: 'docDate', label: 'التاريخ' },
+      { key: 'itemName', label: 'الصنف', pic: true },
+      { key: 'externalNo', label: 'رقم المستند' },
+      { key: 'docKindAr', label: 'النوع' },
+      { key: 'partyName', label: 'العميل / المورد' },
+      { key: 'category', label: 'الفئة' },
+      { key: 'unit', label: 'الوحدة' },
+      { key: 'bucketAr', label: 'الحالة' },
+      { key: 'inQty', label: 'وارد', num: true },
+      { key: 'outQty', label: 'صادر', num: true },
+      { key: 'net', label: 'الصافي', num: true, signed: true },
+      ...splitCols,
+      { key: 'invoiceValue', label: 'قيمة الفاتورة', num: true, money: true },
+      { key: 'warehouseName', label: 'المخزن' },
+      { key: 'note', label: 'ملاحظة' }
+    ];
+  const rows = mode === 'summary' ? summary : detail;
+  const valueTotal = detail.reduce((a, r) => a + (r.invoiceValue || 0), 0);
+  return {
+    report: 'category', kind: 'category', mode, title: 'تقرير الفئات', columns, rows,
     totals: {
-      rows: rows.length, documents: seenDocs.size,
-      value: rows.reduce((a, r) => a + r.value, 0),
+      rows: rows.length, documents: seenDocs.size, lines: detail.length,
+      inQty: detail.reduce((a, r) => a + r.inQty, 0),
+      outQty: detail.reduce((a, r) => a + r.outQty, 0),
+      net: detail.reduce((a, r) => a + r.net, 0),
+      good: detail.reduce((a, r) => a + r.good, 0),
+      defect: detail.reduce((a, r) => a + r.defect, 0),
+      value: valueTotal,
       byUnit: [...unitMap.values()]
     }
   };
@@ -4875,10 +4947,10 @@ function partyStatementReport(filters = {}, type = filters.kind === 'supplier_st
     report: kind, kind, mode: 'detail', title,
     columns: [
       { key: 'docDate', label: 'التاريخ' },
+      { key: 'itemName', label: 'الصنف', pic: true },
       { key: 'externalNo', label: 'رقم المستند' },
       { key: 'docKindAr', label: 'النوع' },
       { key: 'partyName', label: supplier ? 'المورد' : 'العميل' },
-      { key: 'itemName', label: 'الصنف', pic: true },
       { key: 'baseUnit', label: 'الوحدة' },
       { key: 'warehouseName', label: 'المخزن' },
       { key: 'inQty', label: 'وارد', num: true },
@@ -5002,8 +5074,8 @@ function itemReport(filters = {}) {
 
   let rows = summaryRows;
   let columns = [
-    { key: 'itemCode', label: 'كود الصنف' },
     { key: 'itemName', label: 'الصنف', pic: true },
+    { key: 'itemCode', label: 'كود الصنف' },
     { key: 'baseUnit', label: 'الوحدة' },
     { key: 'warehouseName', label: 'المخزن' },
     { key: 'opening', label: 'افتتاحي', num: true },
@@ -5052,10 +5124,10 @@ function itemReport(filters = {}) {
     });
     columns = [
       { key: 'moveDate', label: 'التاريخ' },
+      { key: 'itemName', label: 'الصنف', pic: true },
       { key: 'externalNo', label: 'رقم المستند' },
       { key: 'docTypeAr', label: 'نوع الحركة' },
       { key: 'partyName', label: 'الطرف' },
-      { key: 'itemName', label: 'الصنف', pic: true },
       { key: 'baseUnit', label: 'الوحدة' },
       { key: 'warehouseName', label: 'المخزن' },
       { key: 'inQty', label: 'وارد', num: true },
@@ -5216,10 +5288,10 @@ function stockFlowReport(filters = {}) {
     ]
     : [
       { key: 'moveDate', label: 'التاريخ' },
+      { key: 'itemName', label: 'الصنف', pic: true },
       { key: 'externalNo', label: 'رقم المستند' },
       { key: 'docTypeAr', label: 'نوع الحركة' },
       { key: 'partyName', label: 'العميل / المورد' },
-      { key: 'itemName', label: 'الصنف', pic: true },
       { key: 'baseUnit', label: 'الوحدة' },
       { key: 'warehouseName', label: 'المخزن' },
       { key: 'bucketAr', label: 'الحالة' },
@@ -5462,10 +5534,10 @@ function customerRawReport(filters = {}) {
   if (byUnit.length === 1 && !incompatibleBatches) Object.assign(totals, byUnit[0]);
 
   const columns = [
-    { key: 'batchNo', label: 'دفعة العميل' },
     { key: 'docDate', label: 'تاريخ الاستلام' },
-    { key: 'partyName', label: 'العميل' },
     { key: 'itemName', label: 'الصنف', pic: true },
+    { key: 'batchNo', label: 'دفعة العميل' },
+    { key: 'partyName', label: 'العميل' },
     { key: 'unitLabel', label: 'الوحدة' },
     { key: 'received', label: 'خام مستلم', num: true },
     { key: 'issued', label: 'صرف للإنتاج', num: true },

@@ -8,6 +8,12 @@ const { el, icon, esc, toast, bindRow, modal, confirmHardDelete } = SamUI;
 
 /** what this round changed — shown on the dashboard so the update is self-documenting */
 const CHANGES = [
+  /* V33 — إصدار 0.18.0: الوضع الداكن وشريط التحديث داخل البرنامج */
+  { t: 'الوضع الداكن الاحترافي: زر «الوضع الداكن / الوضع الفاتح» في شريط العنوان، إطارات وأيقونات متوهجة، ومقدمة دخول شبحية مرعبة بصورتك واسمك وأصواتها الخاصة — والاختيار محفوظ', view: 'settings' },
+  { t: 'شريط التحديث داخل البرنامج: أثناء التحميل يظهر شريط عائم في البرنامج بنسبة مئوية وامتلاء وحجم وسرعة مهما كانت الشاشة التي أنت عليها، وعند التثبيت يتلاشى البرنامج كله بتأثير متوهج ثم يبدأ تثبيت التحديث', view: 'settings' },
+  { t: 'المطبوعات والمعاينة: اسم شركتك أعلى يمين الورقة وشعارها في الوسط، وألوان الورق ثابتة لا تتغير بين الوضعين — والخط وحده يصغر ليناسب خلية الجدول دون أن يخرج عن مربّعه', view: 'reports' },
+  { t: 'أعمدة التقارير قابلة للترتيب والإخفاء وإعادتها للافتراضي، وتقرير الفئات يعرض تفاصيل حقيقية (وارد وصادر سليم وتالف) عند اختيار «تفصيلي»', view: 'reports' },
+  { t: 'النافذة تناسب كل أحجام الشاشات من 1024×768 وأكبر، وأزرار معاينة الطباعة (طباعة / حفظ PDF / إغلاق) تعمل موثوقاً وبزر Escape أيضاً', view: null },
   /* V17.1 — إصدار 0.17.1: صقل التقارير الذكية */
   { t: 'الملخص التنفيذي في التقارير الذكية أصبح أوضح: مؤشرات رئيسية + جملة استنتاج + تنبيهات قصيرة بدل جدول ملخص مزدحم', view: 'reports' },
   { t: 'معاينة/طباعة/PDF التقارير الذكية: صفحة الملخص أصبحت مرتبة وتناسب الورقة (A4/A5) دون JSON للفلاتر ودون تكرار جدول الملخص', view: 'reports' },
@@ -306,14 +312,46 @@ document.addEventListener('click', (e) => {
   window.SamSound.click();
 }, true);
 window.SamSound = {
-  /* V31 — the click: a polished glass-and-wood "tock". Five short layers
-     (glass tink, airy sparkle, warm body, rounded thump, mechanical tick)
-     land within 20ms of each other, so it reads as one crisp, expensive
-     click — and with the master bus it is loud without being harsh. */
+  /* V33 — in dark mode the same actions get eerie "ghost" voices (low moans,
+     whispers, creaks, distant knocks). Light mode keeps the original clean UI. */
+  _dark() { return !!(window.SamTheme && window.SamTheme.isDark()) || document.documentElement.dataset.theme === 'dark'; },
+  _ghostTone(freq, o) {
+    const ctx = audio(); if (!ctx) return;
+    const opt = o || {}; const t0 = ctx.currentTime + (opt.at || 0); const dur = Math.max(0.06, opt.dur || 0.35);
+    const peak = Math.max(0.0001, (opt.gain == null ? 0.06 : opt.gain) * SFX_GAIN * soundLevel());
+    const osc = ctx.createOscillator(); const g = ctx.createGain();
+    osc.type = opt.type || 'sine'; osc.frequency.setValueAtTime(Math.max(25, freq), t0);
+    if (opt.to) osc.frequency.exponentialRampToValueAtTime(Math.max(25, opt.to), t0 + dur);
+    // slow ghost vibrato
+    const lfo = ctx.createOscillator(); const lfg = ctx.createGain();
+    lfo.type = 'sine'; lfo.frequency.value = opt.vib || 4.5; lfg.gain.value = opt.vibDepth || Math.max(2, freq * 0.04);
+    lfo.connect(lfg).connect(osc.frequency);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(opt.attack || 0.08, dur * 0.35));
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g); connectOut(ctx, g, opt.pan); lfo.start(t0); osc.start(t0); lfo.stop(t0 + dur + 0.05); osc.stop(t0 + dur + 0.05);
+  },
+  _whisper(o) {
+    const ctx = audio(); if (!ctx) return;
+    const opt = o || {}; const t0 = ctx.currentTime + (opt.at || 0); const dur = Math.max(0.08, opt.dur || 0.5);
+    const n = ctx.createBufferSource(); if (!soundNoiseBuffer) { soundNoiseBuffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.6), ctx.sampleRate); const d = soundNoiseBuffer.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+    n.buffer = soundNoiseBuffer;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(opt.freq || 900, t0); bp.frequency.exponentialRampToValueAtTime(Math.max(120, opt.to || 320), t0 + dur); bp.Q.value = opt.q || 7;
+    const g = ctx.createGain(); const peak = Math.max(0.0001, (opt.gain == null ? 0.04 : opt.gain) * SFX_GAIN * soundLevel());
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + 0.06); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    n.connect(bp).connect(g); connectOut(ctx, g, opt.pan); n.start(t0); n.stop(t0 + dur + 0.05);
+  },
   click() {
     if (!soundOn()) return;
     try {
-      const j = 0.94 + Math.random() * 0.12;      /* tiny pitch variation: never robotic */
+      if (this._dark()) {
+        // creepy click: hollow knock + whisper tail
+        this._ghostTone(78, { dur: .16, type: 'sine', gain: .12, to: 38, attack: .005, vib: 0, pan: (Math.random() - .5) * .25 });
+        this._ghostTone(156, { dur: .12, type: 'triangle', gain: .035, to: 92, attack: .01, vib: 6, vibDepth: 5, pan: -.1 });
+        this._whisper({ dur: .18, freq: 1400, to: 260, gain: .028, q: 9, pan: .12 });
+        return;
+      }
+      const j = 0.94 + Math.random() * 0.12;
       const pan = (Math.random() - 0.5) * 0.18;
       tone(1760 * j, { dur: .055, type: 'sine', gain: .17, to: 1160 * j, attack: .003, pan });
       tone(3520 * j, { dur: .034, type: 'sine', gain: .06, to: 2340 * j, attack: .002, pan: pan * -1 });
@@ -323,10 +361,18 @@ window.SamSound = {
       noise({ dur: .05, freq: 1400, to: 520, gain: .024, q: .8 });
     } catch (e) { /* sound is optional */ }
   },
-  /** the sound of a screen arriving — softer than a document, still alive */
   page(view) {
     if (!soundOn()) return;
     try {
+      if (this._dark()) {
+        const key = String(view || '');
+        const base = (key === 'settings' || key === 'fiscal') ? 110 : (key === 'reports' || key === 'daily') ? 130.8 : 146.8;
+        this._whisper({ dur: .55, freq: 700, to: 180, gain: .03, q: 6, pan: -.15 });
+        this._ghostTone(base, { dur: .7, type: 'sine', gain: .05, to: base * 0.75, attack: .1, vib: 4.2, vibDepth: 7, pan: -.2 });
+        this._ghostTone(base * 1.5, { dur: .6, type: 'sine', gain: .028, at: .12, to: base * 1.2, attack: .12, vib: 5.2, vibDepth: 6, pan: .2 }); // tritone-ish unease
+        this._ghostTone(base * 2.02, { dur: .45, type: 'triangle', gain: .012, at: .22, to: base * 1.6, attack: .1, vib: 5.8, vibDepth: 4, pan: 0 });
+        return;
+      }
       const key = String(view || '');
       const base = (key === 'settings' || key === 'fiscal') ? 493.88
         : (key === 'reports' || key === 'daily' || key === 'templates') ? 587.33
@@ -341,13 +387,23 @@ window.SamSound = {
   open(kind) {
     if (!soundOn()) return;
     try {
+      if (this._dark()) {
+        const key = DOC_SOUND[kind] ? kind : (DOC_SOUND_ALIAS[kind] || 'default');
+        const bases = { purchase:[110,164.8,146.8], sale:[146.8,110,98], sale_return:[123.5,116.5,98], purchase_return:[98,87.3,73.4],
+          transfer:[130.8,155.6,116.5], prod_receipt:[82.4,123.5,110], prod_issue:[92.5,87.3,69.3], tolling_in:[130.8,196,155.6],
+          gate_in:[174.6,233.1,185], gate_out:[185,138.6,123.5], adjustment:[110,110,146.8], production_report:[130.8,155.6,116.5],
+          waste_report:[73.4,69.3,55], customer_raw:[116.5,138.6,110], default:[110,146.8,130.8] };
+        const seq = bases[key] || bases.default;
+        seq.forEach((f, i) => this._ghostTone(f, { at: i * 0.16, dur: 0.42, type: i === 1 ? 'triangle' : 'sine', gain: 0.05 - i * 0.008, to: f * (i === 2 ? 0.72 : 0.9), vib: 4 + i, vibDepth: 5 + i, pan: i === 0 ? -.2 : i === 1 ? .18 : 0 }));
+        this._whisper({ dur: .55, freq: key === 'gate_out' ? 1600 : 900, to: 180, gain: .03, q: 8, at: .05, pan: .1 });
+        if (/gate|transfer/.test(key)) this._ghostTone(62, { at: .05, dur: .45, type: 'sine', gain: .06, to: 40, vib: 0, attack: .01 });
+        return;
+      }
       const key = DOC_SOUND[kind] ? kind : (DOC_SOUND_ALIAS[kind] || 'default');
       (DOC_SOUND[key] || DOC_SOUND.default).forEach(([f, at, dur, type, gain], i) => {
         tone(f, { at, dur, type, gain, pan: i % 3 === 0 ? -0.16 : i % 3 === 1 ? 0.14 : 0 });
       });
-      /* a warm body under the motif, so the sound has weight */
       tone(key === 'waste_report' ? 98 : 130.81, { dur: .52, type: 'sine', gain: .026, at: .01 });
-      /* the texture of each family: paper, air, or metal */
       if (/purchase|sale|adjustment/.test(key)) {
         noise({ dur: .2, freq: 1900, to: 780, gain: .012, q: .6 });
       }
@@ -359,15 +415,16 @@ window.SamSound = {
       if (key === 'production_report') noise({ dur: .2, freq: 1700, to: 900, gain: .018, q: .7 });
     } catch (e) { /* sound is optional */ }
   },
-  /** the soft flip of paper when any print preview opens */
   paper() {
     if (!soundOn()) return;
     try {
+      if (this._dark()) { this._whisper({ dur: .45, freq: 1200, to: 220, gain: .03, q: 6 }); this._ghostTone(92, { dur: .25, type: 'triangle', gain: .02, to: 70, vib: 5, vibDepth: 3 }); return; }
       noise({ dur: .24, freq: 2100, to: 640, gain: .024, q: .45 });
       tone(660, { dur: .06, type: 'triangle', gain: .018, to: 500, pan: .12 });
     } catch (e) { /* sound is optional */ }
   },
   ok() {
+    if (this._dark()) { this._ghostTone(130.8, { dur: .3, type: 'sine', gain: .05, to: 110, vib: 4, vibDepth: 4 }); this._ghostTone(196, { at: .12, dur: .35, type: 'sine', gain: .035, to: 164.8, vib: 4.5, vibDepth: 4 }); this._whisper({ at: .05, dur: .3, freq: 800, to: 260, gain: .018, q: 5 }); return; }
     tone(523.25, { dur: .12, type: 'sine', gain: .09 });
     tone(783.99, { at: .1, dur: .22, type: 'sine', gain: .09 });
     tone(1046.5, { at: .2, dur: .3, type: 'sine', gain: .055 });
@@ -375,6 +432,7 @@ window.SamSound = {
     tone(2093, { at: .38, dur: .22, type: 'sine', gain: .018, pan: -.18 });
   },
   error() {
+    if (this._dark()) { this._whisper({ dur: .35, freq: 500, to: 120, gain: .045, q: 4, filter: 'lowpass' }); this._ghostTone(73.4, { dur: .5, type: 'sawtooth', gain: .05, to: 55, vib: 6, vibDepth: 8 }); this._ghostTone(69.3, { at: .1, dur: .55, type: 'sine', gain: .04, to: 51.9, vib: 5, vibDepth: 7 }); return; }
     noise({ dur: .16, freq: 320, gain: .03, q: .6, filter: 'lowpass' });
     tone(196, { dur: .18, type: 'sawtooth', gain: .05, to: 146.83 });
     tone(146.83, { at: .12, dur: .3, type: 'sine', gain: .06 });
@@ -772,6 +830,14 @@ document.getElementById('btnRestoreData').addEventListener('click', () => {
 document.getElementById('btnReplayIntro').addEventListener('click', () => {
   if (!SamIntro.play({ force: true })) toast('المقدمة معطّلة لهذا الجهاز — فعّلها من نفس القائمة', 'warn');
 });
+const themeBtn = document.getElementById('btnToggleTheme');
+if (themeBtn) {
+  if (window.SamTheme && SamTheme.syncButtons) SamTheme.syncButtons();
+  themeBtn.addEventListener('click', () => {
+    const dark = window.SamTheme ? SamTheme.toggle() : false;
+    toast(dark ? 'تم تفعيل الوضع الداكن — الأصوات أصبحت مخيفة 👻' : 'تم تفعيل الوضع الفاتح', 'ok');
+  });
+}
 document.getElementById('btnToggleSound').addEventListener('click', (e) => {
   const muted = SamIntro.toggleMute();
   e.currentTarget.textContent = muted ? 'تشغيل صوت المقدمة' : 'كتم صوت المقدمة';

@@ -447,7 +447,7 @@
         ${sectionTitle('i-gear', 'tone-plain', 'العملة وجودة البيانات')}
         <label class="field"><span>العملة</span><input type="text" id="srCurrency" class="input" value="ريال يمني" /></label>
         <div class="sr-check-grid">
-          <label class="sr-check"><input type="checkbox" id="srExcludeCustomerRaw" checked disabled /><span>استبعاد خام العميل والدفعات المرتبطة به (ثابت ومفعّل).</span></label>
+          <div class="sr-check sr-check-fixed" id="srExcludeCustomerRaw"><span class="sr-fixed-badge">ثابت</span><span>استبعاد خام العميل والدفعات المرتبطة به — قاعدة محاسبية مفعّلة دائماً في التقارير الذكية.</span></div>
           <label class="sr-check"><input type="checkbox" id="srCurrentPrice" /><span>استخدام السعر الحالي تقديرياً عند غياب سعر صالح للفترة.</span></label>
           <label class="sr-check"><input type="checkbox" id="srCompareHistory" /><span>مقارنة التالف بالسجل التاريخي للمدد المغلقة.</span></label>
           <label class="sr-check"><input type="checkbox" id="srCompareTargets" /><span>مقارنة التالف بالهدف اليدوي لكل حالة.</span></label>
@@ -550,7 +550,6 @@
       filtersChanged();
       writeStore();
     });
-    ui.excludeCustomerRaw.addEventListener('change', () => { state.excludeCustomerRaw = true; });
     ui.currentPrice.addEventListener('change', () => { state.allowCurrentPriceFallback = ui.currentPrice.checked; filtersChanged(); writeStore(); });
     ui.compareHistory.addEventListener('change', () => { state.compareHistory = ui.compareHistory.checked; filtersChanged(); writeStore(); });
     ui.compareTargets.addEventListener('change', () => { state.compareTargets = ui.compareTargets.checked; filtersChanged(); writeStore(); });
@@ -650,7 +649,6 @@
   function paintPreferences() {
     if (!ui.currency) return;
     ui.currency.value = state.currency;
-    ui.excludeCustomerRaw.checked = true;
     ui.currentPrice.checked = state.allowCurrentPriceFallback;
     ui.compareHistory.checked = state.compareHistory;
     ui.compareTargets.checked = state.compareTargets;
@@ -2462,7 +2460,14 @@
       const total = totals.find((item) => item.key === column.key);
       return `<td>${esc(total ? printValue(column, total.value) : '—')}</td>`;
     }).join('')}</tr></tfoot>` : '';
-    return `<table class="tbl" style="width:100%;table-layout:fixed;font-size:10pt">${colgroup}<thead><tr>${head}</tr></thead><tbody>${rows}${noData}</tbody>${foot}</table>`;
+    const many = columns.length >= 10;
+    const mid = columns.length >= 7;
+    const fs = many ? '7.6pt' : mid ? '8.6pt' : '10pt';
+    const pad = many ? '2px 2px' : mid ? '3px 3px' : '4px 6px';
+    const thStyle = `style="padding:${pad};font-size:${many?'7.2pt':mid?'8pt':'10.5pt'};line-height:1.25;overflow-wrap:break-word;word-break:normal;white-space:normal"`;
+    const tdStyle = `style="padding:${pad};line-height:1.3;overflow-wrap:break-word;word-break:normal;white-space:normal"`;
+    const table = `<table class="tbl" style="width:100%;table-layout:fixed;font-size:${fs}">${colgroup}<thead><tr>${head}</tr></thead><tbody>${rows}${noData}</tbody>${foot}</table>`;
+    return table.replace(/<th>/g, `<th ${thStyle}>`).replace(/<td>/g, `<td ${tdStyle}>`);
   }
 
   function sheetOpts(index = 0, geometry = exportGeometry(), snapshot = { result: state.result, sheets: state.exportSheets }) {
@@ -2493,7 +2498,7 @@
       })),
       bodyHtml: disclosure + (sheet.id === 'summary' ? printSummaryBody(result, sheet, columns) : printTable(sheet, columns)),
       dense: columns.length > 8,
-      landscape: !!geometry.landscape,
+      landscape: !!geometry.landscape || (columns.length > 7 && geometry.paper !== 'a5'),
       paper: geometry.paper === 'a5' ? 'a5' : 'a4',
       footer,
       signatures: [],

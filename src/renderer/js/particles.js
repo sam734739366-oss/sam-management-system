@@ -10,7 +10,9 @@
     cyan: '#7fd8ff',
     gold: '#d9a441',
     goldHot: '#ffe6a8',
-    blue: '#5b83ff'
+    blue: '#5b83ff',
+    violet: '#a78bfa',
+    mist: '#e9d5ff'
   };
 
   function makeSprite(hex, softness) {
@@ -51,10 +53,13 @@
         cyan: makeSprite(PALETTE.cyan),
         gold: makeSprite(PALETTE.gold),
         goldHot: makeSprite(PALETTE.goldHot),
-        blue: makeSprite(PALETTE.blue)
+        blue: makeSprite(PALETTE.blue),
+        violet: makeSprite(PALETTE.violet, 0.6),
+        mist: makeSprite(PALETTE.mist, 0.7)
       };
       this.resize();
-      global.addEventListener('resize', () => this.resize());
+      this._onResize = () => this.resize();
+      global.addEventListener('resize', this._onResize);
     }
 
     resize() {
@@ -95,6 +100,29 @@
       });
     }
 
+    /** V33.6 — one slow rising wisp (the dark intro's haunted drift:
+        no outward blast, the mote curls UP and dissolves) */
+    wisp(x, y, color) {
+      const key = color && this.sprites[color] ? color : 'violet';
+      this.add({
+        x, y,
+        px: x, py: y,
+        vx: (Math.random() - 0.5) * 26,
+        vy: -(16 + Math.random() * 42),
+        g: -6,
+        drag: 0.985,
+        size: 2 + Math.random() * 4.5,
+        life: 0,
+        max: 2.2 + Math.random() * 1.9,
+        sprite: this.sprites[key],
+        tw: Math.random() * 6.28,
+        tws: 1 + Math.random() * 2.4,
+        sway: 12 + Math.random() * 22,
+        swayF: 0.4 + Math.random() * 0.8,
+        streak: false
+      });
+    }
+
     ring(x, y, opts = {}) {
       this.rings.push({
         x, y,
@@ -107,8 +135,9 @@
       });
     }
 
-    setAmbient(rate) {
+    setAmbient(rate, keys) {
       this.ambientRate = rate;
+      this.ambientKeys = Array.isArray(keys) && keys.length ? keys : null;
     }
 
     ambientSpawn(dt) {
@@ -116,7 +145,9 @@
       while (this._acc >= 1) {
         this._acc -= 1;
         const fromBottom = Math.random() < 0.72;
-        const key = Math.random() < 0.34 ? 'gold' : (Math.random() < 0.5 ? 'cyan' : 'water');
+        const key = this.ambientKeys
+          ? this.ambientKeys[Math.floor(Math.random() * this.ambientKeys.length)]
+          : (Math.random() < 0.34 ? 'gold' : (Math.random() < 0.5 ? 'cyan' : 'water'));
         this.add({
           x: Math.random() * this.w,
           y: fromBottom ? this.h + 12 : Math.random() * this.h,
@@ -153,6 +184,7 @@
     stop() {
       if (this._raf) cancelAnimationFrame(this._raf);
       this._raf = 0;
+      if (this._onResize) { global.removeEventListener('resize', this._onResize); this._onResize = null; }
     }
 
     clear() {

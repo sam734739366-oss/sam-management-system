@@ -810,7 +810,10 @@
 /* V7 — the stripes used to run for ever: they were animated in EVERY state,
    so a failed check left a bar that moved on the screen for good. They now
    move only while the file is really downloading. */
-.upd-bar-wrap.busy .upd-fill::after { animation: stripes 1s linear infinite; }
+/* V33.12 — renamed from `.busy`: that class is the global loading pill
+   (theme.css: display:none, fixed at top) — reusing it HID the update
+   bar for the whole download. That was the disappearing-bar bug. */
+.upd-bar-wrap.is-busy .upd-fill::after { animation: stripes 1s linear infinite; }
 /* while the check runs the bar breathes — it must not pretend to be a
    percentage it does not have */
 .upd-bar-wrap.checking .upd-fill { width: 100% !important; animation: breathe 1.3s ease-in-out infinite; }
@@ -818,6 +821,137 @@
 .upd-meta { display: flex; justify-content: space-between; margin-top: 9px; font-size: 12px; font-weight: 600; color: var(--muted-fg); font-variant-numeric: tabular-nums; }
 .upd-bar-wrap.done .upd-fill { background: linear-gradient(90deg, var(--ok), #4ade80); }
 .upd-bar-wrap.err .upd-fill { background: linear-gradient(90deg, var(--bad), #f87171); }
+
+/* ============ V33.12 — the update bar inside the program (HUD) ============
+   A floating card above the status bar that follows the download wherever
+   the user is. Same fill/percent language as the windows above. */
+.upd-hud {
+  display: block; top: auto;
+  position: fixed; inset-inline-start: 50%; bottom: 54px;
+  transform: translateX(50%) translateY(18px);
+  width: min(560px, 94vw);
+  z-index: 9500;
+  opacity: 0; pointer-events: none;
+  transition: opacity .35s var(--ease), transform .35s var(--ease);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-l);
+  padding: 12px 14px;
+}
+.upd-hud.on { opacity: 1; pointer-events: auto; transform: translateX(50%) translateY(0); }
+.upd-hud-row { display: flex; align-items: flex-start; gap: 10px; }
+.upd-hud-ic { flex: none; margin-top: 2px; color: var(--brand); display: grid; place-items: center; }
+.upd-hud-ic svg { width: 24px; height: 24px; }
+.upd-hud-main { flex: 1 1 auto; min-width: 0; }
+.upd-hud-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 7px; }
+.upd-hud-label { font-size: 12.5px; font-weight: 800; color: var(--label-fg); min-width: 0; }
+.upd-hud-pct { font-family: var(--font-display); font-size: 22px; font-weight: 900; color: var(--brand-700); font-variant-numeric: tabular-nums; line-height: 1; }
+.upd-hud-track { height: 14px; }
+.upd-hud-meta { margin-top: 7px; }
+.upd-hud-actions { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.upd-hud-act { white-space: nowrap; }
+.upd-hud-x { border: 0; background: transparent; color: var(--muted-fg); cursor: pointer; font-size: 12px; line-height: 1; padding: 3px 6px; border-radius: 7px; }
+.upd-hud-x:hover { color: var(--ink); background: var(--surface-3); }
+.upd-hud.is-busy .upd-fill::after { animation: stripes 1s linear infinite; }
+.upd-hud.checking .upd-fill { width: 100% !important; animation: breathe 1.3s ease-in-out infinite; }
+.upd-hud.done .upd-fill { background: linear-gradient(90deg, var(--ok), #4ade80); }
+.upd-hud.err .upd-fill { background: linear-gradient(90deg, var(--bad), #f87171); }
+.upd-hud.err .upd-hud-pct { color: var(--bad); }
+html[data-theme="dark"] .upd-hud {
+  background: #101827;
+  border-color: rgba(34, 211, 238, .55);
+  box-shadow: 0 0 0 1px rgba(139, 92, 246, .25), 0 0 26px -4px rgba(34, 211, 238, .55), 0 22px 44px -16px rgba(0, 0, 0, .8);
+}
+html[data-theme="dark"] .upd-hud-pct { color: #67e8f9; text-shadow: 0 0 14px rgba(34, 211, 238, .8); }
+html[data-theme="dark"] .upd-hud .upd-fill { background: linear-gradient(90deg, #7c3aed, #22d3ee 55%, #f59e0b); box-shadow: 0 0 16px -2px rgba(34, 211, 238, .8); }
+/* the V10 light track gradient must not leak into the dark bars */
+html[data-theme="dark"] .upd-track {
+  background: #182238;
+  border-color: rgba(103, 232, 249, .28);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .6);
+}
+html[data-theme="dark"] .upd-bar-wrap { background: #101827; border-color: rgba(103, 232, 249, .3); }
+html[data-theme="dark"] .upd-bar-wrap .upd-fill { background: linear-gradient(90deg, #7c3aed, #22d3ee 55%, #f59e0b); }
+
+/* ============ V33.12 — the install veil: the program dissolves ============
+   At install time every direct child of <body> fades, blurs and shrinks
+   away under this veil; only then does the installer start. The veil
+   itself is exempt from its own fade. */
+html.sam-installing body > * {
+  opacity: 0 !important;
+  filter: blur(16px) saturate(.35) brightness(.55);
+  transform: scale(.965);
+  pointer-events: none !important;
+  transition: opacity 1.9s ease, filter 1.9s ease, transform 1.9s ease;
+}
+html.sam-installing body > .upi-veil { opacity: 1 !important; filter: none; transform: none; pointer-events: auto; }
+.upi-veil {
+  position: fixed; inset: 0; z-index: 9950;
+  display: grid; place-items: center;
+  opacity: 0; pointer-events: none;
+  transition: opacity .9s ease;
+  background:
+    radial-gradient(ellipse 90% 60% at 50% 115%, rgba(20, 184, 166, .35), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 50% -10%, rgba(180, 83, 9, .22), transparent 60%),
+    linear-gradient(180deg, #06302a 0%, #04231f 55%, #021511 100%);
+  overflow: hidden;
+}
+.upi-veil.on { opacity: 1; pointer-events: auto; }
+.upi-veil::before {
+  content: ""; position: absolute; inset: -20%;
+  background:
+    radial-gradient(ellipse 55% 32% at 30% 78%, rgba(94, 234, 212, .14), transparent 70%),
+    radial-gradient(ellipse 45% 28% at 72% 22%, rgba(252, 211, 77, .10), transparent 70%);
+  filter: blur(12px);
+  animation: upiFog 9s ease-in-out infinite alternate;
+}
+@keyframes upiFog { from { transform: translateX(-3%) translateY(1%); } to { transform: translateX(3%) translateY(-2%); } }
+html[data-theme="dark"] .upi-veil {
+  background:
+    radial-gradient(ellipse 90% 60% at 50% 118%, rgba(124, 58, 237, .42), transparent 62%),
+    radial-gradient(ellipse 60% 42% at 50% -8%, rgba(34, 211, 238, .16), transparent 60%),
+    linear-gradient(180deg, #0b0716 0%, #07040f 55%, #030208 100%);
+}
+html[data-theme="dark"] .upi-veil::before {
+  background:
+    radial-gradient(ellipse 55% 32% at 30% 80%, rgba(139, 92, 246, .22), transparent 70%),
+    radial-gradient(ellipse 45% 28% at 72% 20%, rgba(34, 211, 238, .12), transparent 70%);
+}
+.upi-wisps { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.upi-wisps i {
+  position: absolute; bottom: -3vh;
+  width: var(--s, 5px); height: var(--s, 5px); border-radius: 50%;
+  filter: blur(1px); opacity: 0;
+  animation: upiRise var(--t, 3.5s) ease-in infinite;
+  animation-delay: var(--d, 0s);
+  box-shadow: 0 0 12px 2px currentColor;
+}
+@keyframes upiRise {
+  0% { transform: translateY(0) translateX(0) scale(1); opacity: 0; }
+  12% { opacity: .95; }
+  70% { opacity: .5; }
+  100% { transform: translateY(-82vh) translateX(3vw) scale(1.7); opacity: 0; }
+}
+.upi-card { position: relative; z-index: 2; text-align: center; width: min(540px, 88vw); animation: upiIn 1.1s var(--ease) both; }
+@keyframes upiIn { from { opacity: 0; transform: translateY(18px) scale(.97); } to { opacity: 1; transform: none; } }
+.upi-logo { display: grid; place-items: center; margin-bottom: 18px; animation: upiPulse 2.6s ease-in-out infinite; }
+@keyframes upiPulse { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-6px) scale(1.03); } }
+.upi-icon { display: block; width: 104px; height: 104px; border-radius: 24px; border: 1px solid rgba(255, 255, 255, .35); box-shadow: 0 0 44px -6px rgba(20, 184, 166, .75), 0 0 22px -2px rgba(245, 158, 11, .5); }
+.upi-ghost { display: none; width: min(460px, 82vw); height: auto; border-radius: 16px; border: 1px solid rgba(167, 139, 250, .55); box-shadow: 0 0 54px -6px rgba(139, 92, 246, .85), 0 0 28px -4px rgba(34, 211, 238, .7); }
+html[data-theme="dark"] .upi-ghost { display: block; }
+html[data-theme="dark"] .upi-icon { display: none; }
+.upi-card h2 { margin: 0 0 4px; font-size: 27px; font-weight: 900; color: #fff; text-shadow: 0 2px 18px rgba(0, 0, 0, .55); }
+.upi-ver { margin: 0 0 16px; font-size: 15px; font-weight: 800; color: #fcd34d; min-height: 1.4em; }
+html[data-theme="dark"] .upi-ver { color: #67e8f9; text-shadow: 0 0 16px rgba(34, 211, 238, .8); }
+.upi-track { height: 14px; background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .22); }
+.upi-track .upd-fill { background: linear-gradient(90deg, #0d9488, #14b8a6 45%, #f59e0b); box-shadow: 0 0 18px -2px rgba(20, 184, 166, .9); }
+html[data-theme="dark"] .upi-track .upd-fill { background: linear-gradient(90deg, #7c3aed, #22d3ee 55%, #f59e0b); box-shadow: 0 0 18px -2px rgba(34, 211, 238, .9); }
+.upi-sub { margin: 14px 0 0; font-size: 13.5px; font-weight: 700; color: rgba(255, 255, 255, .82); line-height: 1.9; }
+@media (prefers-reduced-motion: reduce) {
+  .upi-wisps, .upi-logo, .upi-veil::before { animation: none !important; }
+  html.sam-installing body > * { transition-duration: .3s; }
+}
 
 /* ---------------- V7: drop a data file on the window ---------------- */
 .drop-veil {
@@ -1421,20 +1555,25 @@
    ===================================================================== */
 /* =====================================================================
    The company of the customer — the masthead of the printed paper
-   The block sits in the middle of the masthead: the logo on the right
-   (the page is RTL) and the name beside it. The block never grows past
-   a third of the page, so the two sides of the masthead always keep
-   their own room and the header never pushes the paper sideways.
+   V33.12: the name sits at the top right, the logo alone in the centre,
+   and the document reference/date stay on the left. Each side keeps
+   its own room so the header never pushes the paper sideways.
    ===================================================================== */
-.m-company {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex: 1 1 auto;
+/* V33.12 — name top-right (first masthead side in RTL), logo centred */
+.m-co-side {
+  flex: 1 1 0;
   min-width: 0;
-  max-width: 33.333%;
-  margin-inline: auto;
+  text-align: start;
+}
+/* both masthead sides share the SAME width, so the centre column —
+   and the logo inside it — sits on the true centre of the paper */
+.sheet .doc-mast .m-side.right { flex: 1 1 0; min-width: 0; }
+.m-logo-center {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  flex: 0 1 auto;
+  min-width: 0;
   padding-inline: 6px;
 }
 .co-logo {
@@ -1451,25 +1590,36 @@
   background: #fff;
   padding: 2px;
 }
-.co-txt { min-width: 0; text-align: center; }
+.co-txt { min-width: 0; text-align: start; }
 .co-name {
   font-size: 15px;
   font-weight: 800;
   color: var(--ink);
   line-height: 1.3;
+  text-align: start;
 }
 .co-sub {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--muted-fg);
   line-height: 1.35;
+  text-align: start;
+}
+.co-prog {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted-fg);
+  line-height: 1.35;
+  margin-top: 1px;
+  text-align: start;
 }
 /* a half sheet (the permit) has a fixed height — the logo takes a
    smaller room there so nothing is pushed out of the paper */
-.sheet.half .m-company { gap: 6px; max-width: 30%; }
+.sheet.half .m-logo-center { padding-inline: 3px; }
 .sheet.half .co-logo { max-width: 100px; max-height: 40px; min-width: 36px; min-height: 22px; }
 .sheet.half .co-name { font-size: 13px; }
 .sheet.half .co-sub { font-size: 10.5px; }
+.sheet.half .co-prog { font-size: 9.5px; }
 
 /* =====================================================================
    V7.2 — EVERY WRITING INSIDE THE BOXES IS IN THE MIDDLE

@@ -22,12 +22,17 @@
   let field = null;
   let timers = [];
   let running = false;
+  let finishing = false;
+  let keyHandler = null;
+
+  const isDark = () => !!(global.SamTheme && global.SamTheme.isDark()) || document.documentElement.dataset.theme === 'dark';
+  const DARK_MOTES = ['violet', 'mist', 'cyan'];
 
   const at = (ms, fn) => timers.push(setTimeout(fn, ms));
   const clear = () => { timers.forEach(clearTimeout); timers = []; };
 
   /* ---------- silhouette sampling: particles inherit the bottle colours ---------- */
-  function sampleBottle(img) {
+  function sampleBottle(img, darkMode) {
     const iw = img.naturalWidth, ih = img.naturalHeight;
     if (!iw || !ih) return [];
     const scale = 90 / iw;
@@ -43,6 +48,9 @@
       for (let x = 0; x < w; x++) {
         const i = (y * w + x) * 4;
         if (d[i + 3] < 130) continue;
+        /* the dark hero is an opaque photo: sample only its bright
+           artwork, not the near-black backdrop */
+        if (darkMode && Math.max(d[i], d[i + 1], d[i + 2]) < 42) continue;
         if (Math.random() > 0.4) continue;
         const r = d[i], b = d[i + 2], gg = d[i + 1];
         const max = Math.max(r, gg, b), min = Math.min(r, gg, b);
@@ -60,14 +68,16 @@
 
   function build() {
     if (overlay) return overlay;
+    const dark = !!(global.SamTheme && global.SamTheme.isDark()) || document.documentElement.dataset.theme === 'dark';
+    const hero = dark ? 'assets/img/sam-ghost-logo.jpg' : 'assets/img/bottle.png';
     overlay = document.createElement('div');
-    overlay.className = 'intro-ov';
+    overlay.className = 'intro-ov' + (dark ? ' ghost' : '');
     overlay.innerHTML = `
       <canvas class="io-fx" id="ioFx"></canvas>
       <div class="io-stage">
         <div class="io-bottle-wrap">
           <div class="io-halo"></div>
-          <img class="io-bottle" id="ioBottle" src="assets/img/bottle.png" alt="" draggable="false" />
+          <img class="io-bottle" id="ioBottle" src="${hero}" data-theme-hero data-light-src="assets/img/bottle.png" data-dark-src="assets/img/sam-ghost-logo.jpg" alt="" draggable="false" />
         </div>
         <div class="io-brand" id="ioBrand">
           <div class="io-name brand-shine shine-ltr">SAM</div>
@@ -86,11 +96,94 @@
   function sound(file, volume, delayMs) {
     try {
       if (localStorage.getItem(MUTE_KEY) === '1') return;
+      const dark = !!(global.SamTheme && global.SamTheme.isDark()) || document.documentElement.dataset.theme === 'dark';
+      if (dark) { ghostSound(file, volume, delayMs); return; }
       const a = new Audio(`assets/sfx/${file}`);
       a.volume = volume;
       if (delayMs) setTimeout(() => a.play().catch(() => {}), delayMs);
       else a.play().catch(() => {});
     } catch (e) { /* audio is never fatal */ }
+  }
+
+  // Dark-mode intro: eerie ghost ambience (no external files).
+  function ghostSound(kind, volume, delayMs) {
+    const run = () => {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        const ctx = new AC();
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        const master = ctx.createGain();
+        master.gain.value = Math.max(0.02, Math.min(0.7, volume || 0.3));
+        master.connect(ctx.destination);
+        const t0 = ctx.currentTime + 0.02;
+        const mkNoise = (dur) => {
+          const b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+          const d = b.getChannelData(0);
+          for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+          const s = ctx.createBufferSource(); s.buffer = b; return s;
+        };
+        // ghostly wind/whisper bed
+        const wind = mkNoise(kind === 'explosion.wav' ? 2.8 : 2.2);
+        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 520; bp.Q.value = 8;
+        const wg = ctx.createGain();
+        wg.gain.setValueAtTime(0.0001, t0);
+        wg.gain.exponentialRampToValueAtTime(kind === 'explosion.wav' ? 0.9 : 0.35, t0 + 0.25);
+        wg.gain.exponentialRampToValueAtTime(0.0001, t0 + (kind === 'explosion.wav' ? 2.4 : 1.8));
+        wind.connect(bp).connect(wg).connect(master);
+        wind.start(t0); wind.stop(t0 + 3);
+        // dissonant moan tones
+        const freqs = kind === 'explosion.wav' ? [70, 93, 111, 147] : [110, 146.8, 174.6, 220];
+        freqs.forEach((f, i) => {
+          const o = ctx.createOscillator(); const g = ctx.createGain();
+          o.type = i % 2 ? 'sawtooth' : 'sine';
+          o.frequency.setValueAtTime(f, t0);
+          o.frequency.exponentialRampToValueAtTime(f * (kind === 'explosion.wav' ? 0.72 : 0.92), t0 + 1.8);
+          // slow vibrato
+          const lfo = ctx.createOscillator(); const lfg = ctx.createGain();
+          lfo.frequency.value = 4 + i; lfg.gain.value = i === 0 ? 8 : 5;
+          lfo.connect(lfg).connect(o.frequency);
+          g.gain.setValueAtTime(0.0001, t0);
+          g.gain.exponentialRampToValueAtTime((kind === 'explosion.wav' ? 0.28 : 0.16) / (i + 1), t0 + 0.18 + i * 0.05);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.2);
+          o.connect(g).connect(master);
+          lfo.start(t0); o.start(t0);
+          lfo.stop(t0 + 2.4); o.stop(t0 + 2.4);
+        });
+        // distant "knock" for explosion
+        if (kind === 'explosion.wav') {
+          [0, 0.22, 0.48].forEach((at, i) => {
+            const o = ctx.createOscillator(); const g = ctx.createGain();
+            o.type = 'sine'; o.frequency.setValueAtTime(90 - i * 12, t0 + at);
+            o.frequency.exponentialRampToValueAtTime(35, t0 + at + 0.2);
+            g.gain.setValueAtTime(0.0001, t0 + at);
+            g.gain.exponentialRampToValueAtTime(0.55 - i * 0.12, t0 + at + 0.01);
+            g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 0.28);
+            o.connect(g).connect(master); o.start(t0 + at); o.stop(t0 + at + 0.35);
+          });
+        }
+        setTimeout(() => { try { ctx.close(); } catch (e) {} }, 3200);
+      } catch (e) { /* audio optional */ }
+    };
+    if (delayMs) setTimeout(run, delayMs); else run();
+  }
+
+  /* V33.6 — dark mode never explodes: the ghost mark sheds slow violet
+     wisps that curl upward and dissolve, like breath in cold air. */
+  function wispTrail(img, pts) {
+    if (!field || typeof field.wisp !== 'function') return;
+    const rect = img.getBoundingClientRect();
+    const budget = 170;
+    const step = Math.max(1, Math.round(pts.length / budget));
+    const keys = ['violet', 'violet', 'mist', 'cyan'];
+    for (let i = 0; i < pts.length; i += step) {
+      const p = pts[i];
+      field.wisp(
+        rect.left + p.nx * rect.width,
+        rect.top + p.ny * rect.height,
+        keys[Math.floor(Math.random() * keys.length)]
+      );
+    }
   }
 
   function burst(img, pts) {
@@ -111,15 +204,18 @@
   }
 
   function finish() {
-    if (!overlay) return;
+    if (!overlay || finishing) return;
+    finishing = true;
+    clear();
+    if (keyHandler) { document.removeEventListener('keydown', keyHandler, true); keyHandler = null; }
     overlay.classList.add('gone');
-    setTimeout(() => {
-      clear();
+    timers.push(setTimeout(() => {
       if (field) { field.stop(); field = null; }
       if (overlay) overlay.remove();
       overlay = null;
+      finishing = false;
       running = false;
-    }, 330);
+    }, 330));
   }
 
   /**
@@ -136,29 +232,39 @@
       if (!seen) return false;
     }
     running = true;
+    finishing = false;
 
     const node = build();
+    const darkNow = isDark();
     const img = node.querySelector('#ioBottle');
     field = new global.SamParticles(node.querySelector('#ioFx'));
     field.start();
-    field.setAmbient(10);
+    field.setAmbient(10, darkNow ? DARK_MOTES : null);
 
     const skip = node.querySelector('#ioSkip');
     skip.addEventListener('click', finish);
-    const onKey = (e) => { if (e.key === 'Escape') { finish(); document.removeEventListener('keydown', onKey, true); } };
+    const onKey = (e) => { if (e.key === 'Escape') finish(); };
+    keyHandler = onKey;
     document.addEventListener('keydown', onKey, true);
-    at(MAX_MS + 900, () => document.removeEventListener('keydown', onKey, true));
+    at(MAX_MS + 900, () => { if (keyHandler === onKey) { document.removeEventListener('keydown', onKey, true); keyHandler = null; } });
 
     const start = () => {
-      const pts = sampleBottle(img);
+      const dark = isDark();
+      const pts = sampleBottle(img, dark);
       img.classList.add('s-in');
       at(420, () => {
-        sound('explosion.wav', 0.3, 0);
-        sound('success.wav', 0.8, 120);
+        sound('explosion.wav', dark ? 0.22 : 0.3, 0);
+        sound('success.wav', dark ? 0.5 : 0.8, 120);
         img.classList.remove('s-in');
         img.classList.add('s-pop');
-        burst(img, pts);
-        field.setAmbient(6);
+        if (dark) {
+          /* haunted reveal: wisps + fog, the image stays on screen */
+          wispTrail(img, pts);
+          field.setAmbient(18, DARK_MOTES);
+        } else {
+          burst(img, pts);
+          field.setAmbient(6);
+        }
         node.querySelector('#ioBrand').classList.add('show');
         at(260, () => node.querySelector('#ioOk').classList.add('show'));
       });

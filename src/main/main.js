@@ -106,11 +106,20 @@ function startupErrorMessage(err, dataDir) {
 }
 
 function createWindow() {
+  /* V33 — the window must fit the screen it is opened on. The owner's
+     screen is 1024×768: the old 1440×900 window with minWidth 1120 was
+     wider than the desktop, so the left edge of every screen was cut off.
+     Size to the work area (capped at 1440×900) and allow 960×620. */
+  const { screen } = require('electron');
+  const area = screen.getPrimaryDisplay().workAreaSize || { width: 1440, height: 900 };
+  const winW = Math.max(960, Math.min(1440, area.width));
+  const winH = Math.max(620, Math.min(900, area.height));
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 1120,
-    minHeight: 680,
+    width: winW,
+    height: winH,
+    minWidth: Math.min(960, area.width),
+    minHeight: Math.min(620, area.height),
+    center: true,
     show: false,
     frame: false,
     backgroundColor: '#f8fafc',
