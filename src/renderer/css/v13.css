@@ -34,7 +34,7 @@ table.tbl > thead > tr > th {
 table.tbl > tbody > tr > td {
   font-size: 13px;
   /* a long word wraps inside its own box instead of widening the column */
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 /* small labels and numbers never wrap onto a second line */
 table.tbl td.num,
@@ -87,8 +87,8 @@ table.tbl td .unit-chip {
    no nowrap), so every warehouse column stays visible on any screen. */
 .stocktake-modal .st-tbl { table-layout: fixed; width: 100%; }
 .stocktake-modal .st-tbl th,
-.stocktake-modal .st-tbl td { padding: 4px 4px; height: 38px; white-space: normal; overflow-wrap: anywhere; }
-.stocktake-modal .st-tbl .st-name { min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; }
+.stocktake-modal .st-tbl td { padding: 4px 4px; height: 38px; white-space: normal; overflow-wrap: break-word; }
+.stocktake-modal .st-tbl .st-name { min-width: 0; max-width: none; white-space: normal; overflow-wrap: break-word; }
 .stocktake-modal .st-tbl .st-name .sub { display: block; font-size: 11px; direction: ltr; text-align: start; }
 .stocktake-modal .st-input { width: 100%; min-width: 0; height: 30px; padding: 2px 3px; text-align: center; font-weight: 700; }
 .stocktake-modal .st-tbl tr.st-filled td { background: var(--brand-050, #eef7f4); }

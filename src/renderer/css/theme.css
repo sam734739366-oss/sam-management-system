@@ -357,7 +357,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
   padding: 7px 9px;
   border-bottom: 1px solid var(--line-strong);
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   line-height: 1.35;
   vertical-align: bottom;
 }
@@ -365,7 +365,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
   padding: var(--pad-cell);
   border-bottom: 1px solid var(--line);
   color: var(--ink);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 /* a number is never broken in two — it keeps its own line */
 .tbl tbody td.num, .tbl tbody td.qty { overflow-wrap: normal; white-space: nowrap; }
@@ -842,7 +842,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 
 .combo-pop {
   position: fixed; z-index: 9600; display: none;
-  max-height: 320px; overflow: auto; padding: 6px;
+  max-width: min(460px, calc(100vw - 24px));
+  max-height: 240px; overflow: auto; padding: 6px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 13px;

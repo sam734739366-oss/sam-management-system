@@ -108,6 +108,8 @@ const API = {
   fiscalYearBalancesExport: (id) => d.fiscalYearBalancesExport(id),
   fiscalViewYear: () => d.fiscalViewYear(),
   setFiscalViewYear: (id) => d.setFiscalViewYear(id),
+  fiscalYearDeleteImpact: (id) => d.fiscalYearDeleteImpact(id),
+  fiscalYearDelete: (id) => d.fiscalYearDelete(id),
   allSettings: () => {
     const rows = d.listSettings ? d.listSettings() : [];
     return rows;
@@ -223,15 +225,25 @@ const PERMS = {
   readyTemplateSave: (a) => ['reports', a[0] && a[0].id ? 'edit' : 'add'],
   readyTemplateDelete: ['reports', 'edit'],
   readyTemplateDuplicate: ['reports', 'add'],
-  fiscalYearsList: ['settings', 'view'],
+  /* fiscal screen is its own permission (admin grants it). Year list/view
+     selection stay available to report viewers because the title-bar year
+     selector is used across reports. */
+  fiscalYearsList: ['reports', 'view'],
   fiscalYearForReports: ['reports', 'view'],
-  fiscalYearSave: ['settings', 'manage'],
-  fiscalStocktakeData: ['settings', 'view'],
-  fiscalStocktakeSave: ['settings', 'manage'],
-  fiscalStocktakeClear: ['settings', 'manage'],
-  fiscalYearBalancesExport: ['settings', 'view'],
-  fiscalYearActivate: ['settings', 'manage'],
-  fiscalYearOpeningBalances: ['settings', 'view'],
+  fiscalViewYear: ['reports', 'view'],
+  setFiscalViewYear: ['reports', 'view'],
+  fiscalYearSave: ['fiscal', 'manage'],
+  fiscalStocktakeData: ['fiscal', 'view'],
+  fiscalStocktakeSave: ['fiscal', 'manage'],
+  fiscalStocktakeClear: ['fiscal', 'manage'],
+  fiscalYearBalancesExport: ['fiscal', 'view'],
+  fiscalYearActivate: ['fiscal', 'manage'],
+  fiscalYearOpeningBalances: ['fiscal', 'view'],
+  fiscalOpeningAt: ['reports', 'view'],
+  fiscalYearRollover: ['fiscal', 'manage'],
+  fiscalRolloverInfo: ['fiscal', 'view'],
+  fiscalYearDeleteImpact: ['fiscal', 'view'],
+  fiscalYearDelete: ['fiscal', 'manage'],
   allSettings: ['settings', 'view'],
   reportQuery: ['reports', 'view'],
   reportFacets: ['reports', 'view'],
@@ -252,7 +264,9 @@ const PERMS = {
 };
 
 module.exports = function registerDbIpc() {
-  require('electron').ipcMain.handle('db:invoke', (_event, name, ...args) => {
+  /* async API ops (rollover, year delete) must be awaited, else the
+     reply carries a Promise and the renderer can never receive it */
+  require('electron').ipcMain.handle('db:invoke', async (_event, name, ...args) => {
     const fn = API[name];
     if (typeof fn !== 'function') {
       return { ok: false, error: `عملية غير معروفة: ${name}` };
@@ -267,7 +281,7 @@ module.exports = function registerDbIpc() {
           error: `لا تملك صلاحية «${session.PERM_LABELS[need[1]] || need[1]}» في «${session.SCREEN_LABELS[need[0]] || need[0]}»`
         };
       }
-      return { ok: true, data: fn(...args) };
+      return { ok: true, data: await fn(...args) };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
     }

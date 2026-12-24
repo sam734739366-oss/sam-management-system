@@ -19,6 +19,7 @@ const SCREEN_LABELS = {
   transactions: 'العمليات',
   production: 'الإنتاج',
   reports: 'التقارير',
+  fiscal: 'السنوات المالية',
   settings: 'الإعدادات'
 };
 const PERM_LABELS = { view: 'عرض', add: 'إضافة', edit: 'تعديل', delete: 'حذف نهائي' };

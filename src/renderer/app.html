@@ -175,8 +175,8 @@
       <div class="side-foot">
         <div class="phase-card">
           <span class="pc-label">إصدار النظام</span>
-          <span class="pc-num">V33</span>
-          <span class="pc-txt">تحديث شامل: ملاءمة كل الشاشات حتى 1024×768 · وضع داكن احترافي · تقارير الفئات بالتفاصيل وترتيب الأعمدة · تحسين طباعة التصاريح والتقارير</span>
+          <span class="pc-num">V34</span>
+          <span class="pc-txt">مستندات منظمة · ترحيل سنوي بسيط بصلاحية مستقلة · تكيف كامل مع كل أحجام الشاشات · تباين داكن أوضح</span>
         </div>
         <div class="shortcut-hint"><b>Ctrl+S</b> حفظ · <b>Ctrl+N</b> جديد · <b>Esc</b> إغلاق</div>
         <div class="wm-tag">SAM 775158678</div>
@@ -711,13 +711,11 @@
         <section class="view" id="v-fiscal">
           <div class="view-head">
             <div>
-              <h2>إدارة السنوات المالية والترحيل</h2>
-              <p class="sub">الترحيل يفتح سنة جديدة برصيد افتتاحي محسوب من حركة المخزون، ويحفظ كل السنة السابقة كما هي دون حذف أو نسخ حركات</p>
+              <h2>السنوات المالية والترحيل السنوي</h2>
+              <p class="sub">سنة نشطة واحدة، وزر واحد لفتح السنة الجديدة بالترحيل. السنة السابقة تبقى كاملة للعرض والتقارير والطباعة</p>
             </div>
             <div class="view-actions">
-              <button type="button" class="btn btn-ghost" id="btnFiscalNext">إعداد السنة التالية</button>
-              <button type="button" class="btn btn-gold" id="btnFiscalRollover"><span class="t3d xs tone-plain"><svg class="ic"><use href="#i-calendar"/></svg></span><span class="btn-txt">ترحيل وفتح سنة جديدة</span></button>
-              <button type="button" class="btn btn-primary" id="btnFiscalSave">حفظ وتفعيل السنة</button>
+              <button type="button" class="btn btn-gold" id="btnFiscalRollover"><span class="t3d xs tone-plain"><svg class="ic"><use href="#i-calendar"/></svg></span><span class="btn-txt">فتح سنة جديدة بالترحيل</span></button>
             </div>
           </div>
 
@@ -735,22 +733,17 @@
 
           <div class="grid-2">
             <div class="card">
-              <div class="card-head"><h3>إعداد الفترة المالية</h3><span class="badge accent">لا تغيّر الحركات</span></div>
+              <div class="card-head"><h3>فتح سنة جديدة (الترحيل السنوي)</h3><span class="badge accent">خطوة واحدة</span></div>
               <div class="card-body">
-                <div class="filters-grid">
-                  <label class="field"><span>اسم السنة</span><input class="input" id="fiscalName" maxlength="60" placeholder="مثال: 2027" /></label>
-                  <label class="field"><span>من تاريخ</span><input class="input" id="fiscalStart" type="date" /></label>
-                  <label class="field"><span>إلى تاريخ</span><input class="input" id="fiscalEnd" type="date" /></label>
-                </div>
-                <label class="field" style="margin-top:12px"><span>طريقة فتح السنة الجديدة</span>
-                  <select class="input" id="fiscalOpeningMode">
-                    <option value="carry">بالأرصدة: ترحيل متبقي كل صنف من السنة السابقة كما هو</option>
-                    <option value="zero">بدون أرصدة: السنة الجديدة تبدأ صفراً ثم تُدخل أرصدة الجرد</option>
-                  </select>
-                </label>
-                <p class="foot-note">«بالأرصدة» ينقل متبقي كل صنف تلقائياً. «بدون أرصدة» يبقي الأصناف وأسماء العملاء والموردين ويفتح السنة برصيد صفر، ثم تُدخل الكميات المقروءة بعد الجرد من زر «إدخال أرصدة الجرد» في جدول السنوات المحفوظة. في الحالتين تبقى السنة السابقة كاملة ويمكن تصدير أرصدتها إلى Excel.</p>
-                <label class="check-row" style="margin-top:12px"><input type="checkbox" id="fiscalActive" checked /><span>تفعيل هذه السنة المالية</span></label>
-                <p class="foot-note">عند تفعيل فترة جديدة تُلغى صفة «نشطة» عن السابقة فقط؛ تبقى مستنداتها وحركاتها كما هي. ويُعاد احتساب رصيد البداية تلقائياً إذا عُدّل مستند تاريخي.</p>
+                <p class="sub" style="margin-top:0">الترحيل يفتح السنة التالية ويجعلها النشطة، وتبقى السنة السابقة كاملة للعرض والتقارير والطباعة دون أي مساس بحركاتها.</p>
+                <button type="button" class="btn btn-gold" id="btnFiscalRolloverMain"><span class="t3d xs tone-plain"><svg class="ic"><use href="#i-calendar"/></svg></span><span class="btn-txt">فتح سنة جديدة بالترحيل…</span></button>
+                <ul class="rollover-list">
+                  <li>معاينة أرصدة نهاية السنة الحالية قبل التنفيذ، ومخزون الشركة ومواد العملاء منفصلان.</li>
+                  <li>اختياران مستقلان: ترحيل أرصدة الشركة أو فتحها صفراً مع إدخال الجرد، وترحيل مواد العملاء أو تصفيرها.</li>
+                  <li>نسخة احتياطية كاملة تلقائية قبل أي ترحيل أو حذف، ولا تنفيذ بدونها.</li>
+                  <li>حذف السنة متاح فقط لأحدث سنة خالية تماماً (مثل سنة مستقبلية فُتحت بالخطأ) ويعيد السابقة نشطة.</li>
+                </ul>
+                <p class="foot-note">لا توجد سنوات مستقبلية جاهزة: السنة النشطة الواحدة هي الحالية، والترحيل هو الطريق الوحيد لفتح التي بعدها.</p>
               </div>
             </div>
             <div class="card">
@@ -771,7 +764,7 @@
             <div class="card-body tight">
               <div class="tbl-wrap">
                 <table class="tbl" id="fiscalYearsTbl">
-                  <thead><tr><th>السنة</th><th>من</th><th>إلى</th><th>الحالة</th><th>الترحيل</th><th>إجراءات</th></tr></thead>
+                  <thead><tr><th>السنة</th><th>الفترة</th><th>الحالة</th><th>طريقة الفتح</th><th>إجراءات</th></tr></thead>
                   <tbody></tbody>
                 </table>
               </div>
@@ -1096,7 +1089,7 @@
   <!-- ===================== status bar ===================== -->
   <footer class="statusbar">
     <span class="sb-item"><b>SAM</b> 775158678</span>
-    <span class="sb-item dim" id="sbPhase">V17 — تحديث شامل: تقارير ذكية · كميات بالوحدات وملاحظات كاملة · سنة مالية وجرد · مخزن افتراضي ذكي · لمعان الاسم والعناوين والأيقونة · أصوات أقوى وشريط مستوى</span>
+    <span class="sb-item dim" id="sbPhase">V34 — مستندات منظمة · ترحيل سنوي بسيط · تكيف كامل مع كل أحجام الشاشات</span>
     <span class="sb-spacer"></span>
     <span class="sb-item dim" id="sbDb">—</span>
     <span class="sb-item dim" id="sbVer">Electron —</span>

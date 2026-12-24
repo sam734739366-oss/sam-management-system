@@ -109,7 +109,7 @@ const VIEW_TITLE = {
  * the daily report is part of «التقارير» — whoever may see the reports
  * may see the daily report, with no new checkbox in the user screen.
  */
-const PERM_SCREEN = { daily: 'reports', templates: 'reports', fiscal: 'settings' };
+const PERM_SCREEN = { daily: 'reports', templates: 'reports' };
 const permScreen = (view) => PERM_SCREEN[view] || view;
 const LOADERS = {
   items: () => window.SamItems && window.SamItems.load(),
@@ -565,6 +565,10 @@ function applyPermissions() {
     const node = document.querySelector(sel);
     if (node) node.style.display = SamSession.can(screen, action) ? '' : 'none';
   });
+  /* V34 — the fiscal year selector is part of the fiscal feature: only the
+     admin's chosen users see it in the title bar, along with the fiscal page. */
+  const yearWrap = document.getElementById('tbYearWrap');
+  if (yearWrap) yearWrap.style.display = SamSession.can('fiscal', 'view') ? '' : 'none';
   if (!SamSession.can('dashboard', 'view')) {
     const next = document.querySelector('.nav-item:not([style*="none"])');
     if (next) go(next.dataset.view);

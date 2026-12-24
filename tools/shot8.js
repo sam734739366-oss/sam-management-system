@@ -294,20 +294,25 @@ app.whenReady().then(async () => {
     active: document.getElementById('v-fiscal').classList.contains('active'),
     years: document.querySelectorAll('#fiscalYearsTbl tbody tr').length,
     openingHasItem: [...document.querySelectorAll('#fiscalOpeningTbl tbody tr')].some(row => row.innerText.includes('أمبولة منفوخة')),
-    manageVisible: getComputedStyle(document.getElementById('btnFiscalSave')).display !== 'none'
+    manageVisible: getComputedStyle(document.getElementById('btnFiscalRollover')).display !== 'none',
+    oldFormGone: !document.getElementById('fiscalName') && !document.getElementById('btnFiscalSave')
   })`);
-  check('financial year screen loads periods and opening balances',
-    fiscalScreen.active && fiscalScreen.years === 2 && fiscalScreen.openingHasItem && fiscalScreen.manageVisible,
+  check('financial year screen loads years and opening balances (V34 simple page)',
+    fiscalScreen.active && fiscalScreen.years === 2 && fiscalScreen.openingHasItem && fiscalScreen.manageVisible && fiscalScreen.oldFormGone,
     fiscalScreen);
-  await js(`document.getElementById('btnFiscalNext').click()`);
-  const fiscalNext = await step('next fiscal period defaults', `({
-    name: document.getElementById('fiscalName').value,
-    start: document.getElementById('fiscalStart').value,
-    end: document.getElementById('fiscalEnd').value
+  await js(`document.getElementById('btnFiscalRollover').click()`);
+  await sleep(800);
+  const fiscalWizard = await step('rollover wizard', `({
+    open: !!document.querySelector('.overlay .modal'),
+    hasPartyChoice: !!document.querySelector('input[name="rollPartyMode"][value="zero"]'),
+    hasItemsChoice: !!document.querySelector('input[name="rollOpeningMode"][value="zero"]'),
+    mentionsNext: (document.querySelector('.overlay .modal-body') || {}).innerText?.includes('2028') || false
   })`);
-  check('next period is prefilled without being saved',
-    fiscalNext.name === '2028' && fiscalNext.start === '2028-01-01' && fiscalNext.end === '2028-12-31',
-    fiscalNext);
+  check('rollover wizard previews with independent company/customer choices',
+    fiscalWizard.open && fiscalWizard.hasPartyChoice && fiscalWizard.hasItemsChoice && fiscalWizard.mentionsNext,
+    fiscalWizard);
+  await js(`(() => { const b = [...document.querySelectorAll('.overlay .modal-foot button')].find(x => x.textContent.includes('إلغاء')); if (b) b.click(); })()`);
+  await sleep(400);
   await js(`document.querySelector('.nav-item[data-view=reports]').click()`);
   await sleep(500);
   await js(`document.querySelectorAll('#drPeriods .dr-chip').forEach(button => { if (button.textContent.trim() === 'السنة المالية') button.click(); })`);

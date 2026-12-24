@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS fiscal_years (
   end_date TEXT NOT NULL,
   is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0,1)),
   opening_mode TEXT NOT NULL DEFAULT 'carry',
+  party_mode TEXT NOT NULL DEFAULT 'carry',
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   CHECK (start_date <= end_date)
@@ -97,6 +98,7 @@ CREATE TABLE IF NOT EXISTS fiscal_rollovers (
   party_count INTEGER NOT NULL DEFAULT 0,
   total_pieces REAL NOT NULL DEFAULT 0,
   opening_json TEXT NOT NULL DEFAULT '[]',
+  party_mode TEXT NOT NULL DEFAULT 'carry',
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
@@ -883,6 +885,7 @@ function init(userDataDir) {
   seedDefaults();
   ensureReadyTemplates();
   ensureFiscalOpeningMode();
+  ensureFiscalPartyMode();
   ensureCurrentFiscalYear();
   return { path: dbPath };
 }
@@ -901,6 +904,25 @@ function ensureFiscalOpeningMode() {
   const rollCols = db.prepare('PRAGMA table_info(fiscal_rollovers)').all().map((c) => c.name);
   if (!rollCols.includes('opening_mode')) {
     db.exec("ALTER TABLE fiscal_rollovers ADD COLUMN opening_mode TEXT NOT NULL DEFAULT 'carry'");
+  }
+}
+
+/**
+ * V34 — customer material may be carried into the new year independently
+ * of the company's own stock: party_mode carry keeps it, zero resets it.
+ * Old databases gain the column; rows created by an old rollover followed
+ * opening_mode, so existing rows are backfilled from opening_mode.
+ */
+function ensureFiscalPartyMode() {
+  const cols = db.prepare('PRAGMA table_info(fiscal_years)').all().map((c) => c.name);
+  if (!cols.includes('party_mode')) {
+    db.exec("ALTER TABLE fiscal_years ADD COLUMN party_mode TEXT NOT NULL DEFAULT 'carry'");
+    db.exec("UPDATE fiscal_years SET party_mode=opening_mode WHERE opening_mode IN ('carry','zero')");
+  }
+  const rollCols = db.prepare('PRAGMA table_info(fiscal_rollovers)').all().map((c) => c.name);
+  if (!rollCols.includes('party_mode')) {
+    db.exec("ALTER TABLE fiscal_rollovers ADD COLUMN party_mode TEXT NOT NULL DEFAULT 'carry'");
+    db.exec("UPDATE fiscal_rollovers SET party_mode=opening_mode WHERE opening_mode IN ('carry','zero')");
   }
 }
 
@@ -1869,7 +1891,7 @@ function gatePass(id) {
  * users — admin (full) and user (restricted per screen + per action)
  * ------------------------------------------------------------------ */
 
-const ALL_SCREENS = ['dashboard', 'items', 'warehouses', 'parties', 'transactions', 'production', 'reports', 'settings'];
+const ALL_SCREENS = ['dashboard', 'items', 'warehouses', 'parties', 'transactions', 'production', 'reports', 'fiscal', 'settings'];
 const ALL_PERMS = ['view', 'add', 'edit', 'delete'];
 
 function rowToUser(r) {
@@ -2372,6 +2394,7 @@ function fiscalYearsList() {
     endDate: row.end_date,
     isActive: !!row.is_active,
     openingMode: row.opening_mode === 'zero' ? 'zero' : 'carry',
+    partyMode: row.party_mode === 'zero' ? 'zero' : 'carry',
     rolledAt: row.rolled_at || null,
     rolloverItems: row.rolloverItems || 0,
     rolloverParties: row.rolloverParties || 0,
@@ -2496,6 +2519,9 @@ async function fiscalYearRollover(payload) {
   const startDate = String(p.startDate || '');
   const endDate = String(p.endDate || '');
   const openingMode = p.openingMode === 'zero' ? 'zero' : 'carry';
+  /* V34 — customer material is chosen independently; when the caller does
+     not say, customer rows follow the company choice (the old behaviour). */
+  const partyMode = (p.partyMode === 'zero' || p.partyMode === 'carry') ? p.partyMode : openingMode;
   const sourceId = p.sourceYearId == null || p.sourceYearId === '' ? null : Number(p.sourceYearId);
   if (!name || name.length > 60) throw new Error('اسم السنة المالية مطلوب وبحد أقصى 60 حرفاً');
   if (!validIsoDate(startDate) || !validIsoDate(endDate) || startDate > endDate) {
@@ -2529,12 +2555,14 @@ async function fiscalYearRollover(payload) {
 
   const parties = new Set(opening.filter((r) => r.isCustomer && r.partyId).map((r) => r.partyId));
   const items = new Set(opening.map((r) => r.itemId));
-  const totalPieces = opening.reduce((sum, r) => sum + Number(r.pieces || 0), 0);
+  const resetRow = (r) => (r.isCustomer ? partyMode === 'zero' : openingMode === 'zero');
+  const retained = opening.filter((r) => !resetRow(r));
+  const keptTotal = retained.reduce((sum, r) => sum + Number(r.pieces || 0), 0);
 
   const tx = db.transaction(() => {
     const inserted = db.prepare(
-      'INSERT INTO fiscal_years(name,start_date,end_date,is_active,opening_mode) VALUES(?,?,?,?,?)'
-    ).run(name, startDate, endDate, 0, openingMode);
+      'INSERT INTO fiscal_years(name,start_date,end_date,is_active,opening_mode,party_mode) VALUES(?,?,?,?,?,?)'
+    ).run(name, startDate, endDate, 0, openingMode, partyMode);
     const yearId = Number(inserted.lastInsertRowid);
     db.prepare('UPDATE fiscal_years SET is_active=0 WHERE is_active=1').run();
     db.prepare('UPDATE fiscal_years SET is_active=1 WHERE id=?').run(yearId);
@@ -2543,33 +2571,33 @@ async function fiscalYearRollover(payload) {
        Nothing is deleted and the previous year is untouched; the customer
        then enters the stocktake on the same day, and the two rows cancel
        out to exactly the counted quantity. */
-    if (openingMode === 'zero' && opening.length) {
+    if (opening.length) {
       const pad = db.prepare(`INSERT INTO stock_moves
         (item_id,warehouse_id,bucket,piece_delta,carton_qty,bag_qty,doc_type,doc_no,party_id,is_customer,note,move_date)
         VALUES(?,?,?,?,0,0,'reset',?,?,?,?,?)`);
       opening.forEach((row) => {
-        if (!Number(row.pieces)) return;
+        if (!resetRow(row) || !Number(row.pieces)) return;
         pad.run(row.itemId, row.warehouseId, row.bucket, -Number(row.pieces),
           `RS-${startDate}`, row.isCustomer ? row.partyId : null, row.isCustomer ? 1 : 0,
           `تصفير بداية السنة — ${name}`, startDate);
       });
     }
     db.prepare(`INSERT INTO fiscal_rollovers
-      (year_id,source_year_id,year_name,start_date,item_count,party_count,total_pieces,opening_json,opening_mode)
-      VALUES(?,?,?,?,?,?,?,?,?)`).run(
+      (year_id,source_year_id,year_name,start_date,item_count,party_count,total_pieces,opening_json,opening_mode,party_mode)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
       yearId, source ? source.id : null, name, startDate,
-      items.size, parties.size, openingMode === 'zero' ? 0 : totalPieces,
-      JSON.stringify(openingMode === 'zero' ? [] : opening), openingMode
+      items.size, parties.size, keptTotal,
+      JSON.stringify(retained), openingMode, partyMode
     );
     setSetting('fiscal.view_year_id', String(yearId));
     return yearId;
   });
   const yearId = tx();
   return {
-    yearId, name, startDate, endDate, openingMode,
+    yearId, name, startDate, endDate, openingMode, partyMode,
     itemCount: items.size, partyCount: parties.size,
-    rowCount: openingMode === 'zero' ? 0 : opening.length,
-    totalPieces: openingMode === 'zero' ? 0 : totalPieces,
+    rowCount: retained.length,
+    totalPieces: keptTotal,
     sourceYear: source ? source.name : null,
     backupPath: backup ? backup.path : null,
     backupSize: backup ? backup.size : 0
@@ -2680,6 +2708,7 @@ function fiscalRolloverInfo(yearId) {
     partyCount: row.party_count,
     totalPieces: row.total_pieces,
     openingMode: row.opening_mode === 'zero' ? 'zero' : 'carry',
+    partyMode: row.party_mode === 'zero' ? 'zero' : (row.opening_mode === 'zero' ? 'zero' : 'carry'),
     createdAt: row.created_at,
     opening
   };
@@ -2698,6 +2727,99 @@ function setFiscalViewYear(id) {
   if (!row) throw new Error('السنة المالية غير موجودة');
   setSetting('fiscal.view_year_id', String(yearId));
   return { id: row.id, name: row.name };
+}
+
+/* =====================================================================
+   V34 — deleting a year opened by mistake (a future/test year with
+   nothing in it). Balances are derived from the one global ledger, so
+   the only rows such a year can own are its own rollover «reset» rows,
+   which are removed again — otherwise the stock would stay zeroed.
+   Anything real in the range blocks the delete, only the newest year
+   can go, and a verified copy is taken first, exactly like a rollover.
+   ===================================================================== */
+function fiscalYearDeleteImpact(id) {
+  const yearId = Number(id);
+  if (!Number.isInteger(yearId) || yearId < 1) throw new Error('معرّف السنة المالية غير صالح');
+  const year = db.prepare('SELECT * FROM fiscal_years WHERE id=?').get(yearId);
+  if (!year) throw new Error('السنة المالية غير موجودة');
+  const inRange = (table, col) => db.prepare(
+    `SELECT COUNT(*) AS n FROM ${table} WHERE date(${col}) BETWEEN date(?) AND date(?)`
+  ).get(year.start_date, year.end_date).n;
+  const counts = {
+    documents: inRange('documents', 'doc_date'),
+    stockMoves: db.prepare(
+      `SELECT COUNT(*) AS n FROM stock_moves WHERE date(move_date) BETWEEN date(?) AND date(?)
+       AND NOT (doc_type='reset' AND doc_no=?)`
+    ).get(year.start_date, year.end_date, `RS-${year.start_date}`).n,
+    prodIssues: inRange('prod_issues', 'doc_date'),
+    prodReceipts: inRange('prod_receipts', 'doc_date'),
+    prodArchive: inRange('prod_archive', 'doc_date'),
+    tolling: inRange('tolling_orders', 'doc_date'),
+    scrap: inRange('scrap_movements', 'created_at'),
+    rolloverChildren: db.prepare('SELECT COUNT(*) AS n FROM fiscal_rollovers WHERE source_year_id=?').get(yearId).n
+  };
+  const reasons = [];
+  const total = db.prepare('SELECT COUNT(*) AS n FROM fiscal_years').get().n;
+  if (total <= 1) reasons.push('لا يمكن حذف السنة المالية الوحيدة المتبقية');
+  const latest = db.prepare('SELECT id FROM fiscal_years ORDER BY start_date DESC, id DESC LIMIT 1').get();
+  if (latest && latest.id !== yearId) reasons.push('يمكن حذف أحدث سنة فقط، والسنوات المحفوظة السابقة لا تحذف');
+  const labels = [
+    ['documents', 'مستندات'], ['stockMoves', 'حركات مخزون'], ['prodIssues', 'صرف إنتاج'],
+    ['prodReceipts', 'استلام إنتاج'], ['prodArchive', 'أرشيف إنتاج'], ['tolling', 'أوامر نفخ للغير'],
+    ['scrap', 'حركات هالك'], ['rolloverChildren', 'سنوات فُتحت بالترحيل من هذه السنة']
+  ];
+  labels.forEach(([key, label]) => {
+    if (counts[key] > 0) reasons.push(`فيها ${label}: ${counts[key]}`);
+  });
+  return {
+    year: {
+      id: year.id, name: year.name, startDate: year.start_date, endDate: year.end_date,
+      isActive: !!year.is_active
+    },
+    deletable: reasons.length === 0,
+    reasons,
+    counts
+  };
+}
+
+async function fiscalYearDelete(id) {
+  const impact = fiscalYearDeleteImpact(id);
+  if (!impact.deletable) {
+    throw new Error(`لا يمكن حذف السنة «${impact.year.name}» — ${impact.reasons.join('؛ ')}`);
+  }
+  let backup = null;
+  if (dbPath) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const backupPath = path.join(path.dirname(dbPath), `sam-before-year-delete-${stamp}.db`);
+    try {
+      backup = await backupTo(backupPath);
+      if (!backup || !backup.size) throw new Error('النسخة فارغة');
+    } catch (e) {
+      throw new Error(`تعذّر أخذ نسخة احتياطية قبل حذف السنة (${e.message}) — لم يُنفَّذ أي تغيير`);
+    }
+  }
+  const startDate = impact.year.startDate;
+  const tx = db.transaction(() => {
+    db.prepare("DELETE FROM stock_moves WHERE doc_type='reset' AND doc_no=? AND date(move_date)=date(?)")
+      .run(`RS-${startDate}`, startDate);
+    db.prepare('DELETE FROM fiscal_rollovers WHERE year_id=?').run(impact.year.id);
+    db.prepare('DELETE FROM fiscal_years WHERE id=?').run(impact.year.id);
+    const predecessor = db.prepare(
+      'SELECT id,name,start_date,end_date FROM fiscal_years ORDER BY start_date DESC, id DESC LIMIT 1'
+    ).get();
+    if (!predecessor) throw new Error('لا توجد سنة سابقة لاستعادتها');
+    db.prepare('UPDATE fiscal_years SET is_active=0 WHERE is_active=1').run();
+    db.prepare("UPDATE fiscal_years SET is_active=1,updated_at=datetime('now','localtime') WHERE id=?").run(predecessor.id);
+    setSetting('fiscal.view_year_id', String(predecessor.id));
+    return predecessor;
+  });
+  const restored = tx();
+  return {
+    deletedYear: impact.year,
+    restoredYear: { id: restored.id, name: restored.name, startDate: restored.start_date, endDate: restored.end_date },
+    backupPath: backup ? backup.path : null,
+    backupSize: backup ? backup.size : 0
+  };
 }
 
 /** every setting of the program, as one map */
@@ -5676,6 +5798,8 @@ module.exports = {
   fiscalYearBalancesExport,
   fiscalViewYear,
   setFiscalViewYear,
+  fiscalYearDeleteImpact,
+  fiscalYearDelete,
   listSettings,
   migrateLegacyProduction,
   fixConvertedDocumentNumbers,

@@ -1443,7 +1443,11 @@
     PIC_MARKS.forEach((m, mark) => {
       if (out.indexOf(mark) < 0) return;      /* a mark of another table */
       const pic = picThumb(m.url, m.size, m.print, m.title);
-      const label = `<b style="font-weight:800;color:#17202f">${esc(m.title)}</b>`;
+      /* V34 — on screen the name follows the theme (dark ink on a dark
+         cell was invisible); on paper it stays dark ink. */
+      const label = m.print
+        ? `<b style="font-weight:800;color:#17202f">${esc(m.title)}</b>`
+        : `<b class="sam-item-name">${esc(m.title)}</b>`;
       const cell = pic
         ? `<span style="display:inline-flex;align-items:center;gap:5px;vertical-align:middle">${pic}${label}</span>`
         : label;
@@ -1477,6 +1481,8 @@
       item: itemCell(l, 16, false, pics),
       bucket: bucketAr(l.bucket),
       dir: isAdj ? (Number(l.sign) === -1 ? 'عجز' : 'زيادة') : '',
+      unit: l.baseUnit || '—',
+      note: l.note || '—',
       pieces: SamDB.fmt(l.pieces),
       wh: l.warehouseName || '—',
       dest: l.destWarehouseName ? `← ${l.destWarehouseName}` : '',
@@ -1485,13 +1491,15 @@
     const html = paintItems(SamUI.tableHtml(
       [
         { key: 'no', label: 'م' },
-        { key: 'item', label: 'الصنف' },
+        { key: 'item', label: 'الصنف', cls: 'dv-item' },
         { key: 'bucket', label: 'الحالة' },
         ...(isAdj ? [{ key: 'dir', label: 'الاتجاه' }] : []),
         { key: 'wh', label: 'المخزن' },
         { key: 'dest', label: 'الوجهة' },
         ...packColsOf(d.lines),
-        { key: 'pieces', label: 'الكمية' }
+        { key: 'unit', label: 'الوحدة', cls: 'dv-unit' },
+        { key: 'note', label: 'ملاحظة', cls: 'dv-note' },
+        { key: 'pieces', label: 'الكمية', cls: 'dv-qty num' }
       ],
       rows,
       SamDB.fmt(d.totalPieces)
@@ -1507,7 +1515,7 @@
     const v = await modal({
       title: `${d.kindAr} — ${d.doc_no}`,
       titleShine: true,
-      width: 'min(900px, calc(100vw - 24px))',
+      width: 'min(1120px, calc(100vw - 20px))',
       body: `<div class="doc-view-head tone-${st.tone}">
           <span class="ed-badge t3d">${SamUI.icon(st.icon)}</span>
           <div><b><span class="ed-name-shine doc-shine">مستند ${esc(d.kindAr)}</span></b><span class="ed-sub">${esc(st.hint)}</span></div>
@@ -1523,7 +1531,7 @@
           ${d.blowing_fee ? `<dt>أجور نفخ</dt><dd>${esc(d.blowing_fee)} ${esc(CURRENCY)}</dd>` : ''}
           ${batch ? `<dt>دفعة العميل</dt><dd class="mono">${esc(batch.doc_no)} — ${esc(batch.partyName)}${batch.rawName ? ` — ${esc(batch.rawName)}` : ''}</dd>` : ''}
           <dt>ملاحظات</dt><dd>${esc(d.notes || '—')}</dd>
-        </dl><div style="margin-top:14px">${html}</div>`,
+        </dl><div class="doc-view-lines" style="margin-top:14px">${html}</div>`,
       actions: [
         { label: 'طباعة المستند', value: 'print', kind: 'btn-primary', icon: 'i-print' },
         ...(NEEDS_PERMIT.includes(d.kind)

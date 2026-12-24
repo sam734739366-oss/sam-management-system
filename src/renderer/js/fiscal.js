@@ -9,7 +9,7 @@
    ===================================================================== */
 (function () {
   const { esc, toast, modal } = SamUI;
-  const state = { years: [], editingId: null, viewYear: null, opening: [] };
+  const state = { years: [], viewYear: null, opening: [], newestImpact: null };
   const byId = (id) => document.getElementById(id);
   const DAY = 24 * 60 * 60 * 1000;
 
@@ -29,28 +29,23 @@
     return { startDate: `${year}-01-01`, endDate: `${year}-12-31`, name: String(year) };
   }
 
+  /* V34 — one active year, one rollover button. There is no period-edit
+     form any more: the next year is opened only by the rollover wizard. */
   function reset() {
-    state.editingId = null;
-    const year = currentCalendarYear();
-    byId('fiscalName').value = year.name;
-    byId('fiscalStart').value = year.startDate;
-    byId('fiscalEnd').value = year.endDate;
-    byId('fiscalActive').checked = true;
-    if (byId('fiscalOpeningMode')) byId('fiscalOpeningMode').value = 'carry';
-    byId('btnFiscalSave').textContent = 'حفظ وتفعيل السنة';
+    state.opening = [];
+    state.newestImpact = null;
   }
 
-  function openingModeValue() {
-    const node = byId('fiscalOpeningMode');
-    return node && node.value === 'zero' ? 'zero' : 'carry';
+  function activeYear() {
+    return state.years.find((year) => year.isActive) || null;
   }
 
   function syncPermissions() {
     const canManage = SamSession.can('settings', 'manage');
-    byId('btnFiscalSave').style.display = canManage ? '' : 'none';
-    byId('btnFiscalNext').style.display = canManage ? '' : 'none';
-    const roll = byId('btnFiscalRollover');
-    if (roll) roll.style.display = canManage ? '' : 'none';
+    ['btnFiscalRollover', 'btnFiscalRolloverMain'].forEach((id) => {
+      const btn = byId(id);
+      if (btn) btn.style.display = canManage ? '' : 'none';
+    });
   }
 
   /* the year selector in the title bar, shared with every screen */
@@ -68,9 +63,11 @@
   }
 
   function paintHero() {
-    const year = state.viewYear;
+    const year = activeYear();
     byId('fiscalCurrentName').textContent = year ? year.name : '—';
-    byId('fiscalCurrentRange').textContent = year ? `${year.startDate} ← ${year.endDate}` : '—';
+    byId('fiscalCurrentRange').innerHTML = year
+      ? `<span dir="ltr">${esc(year.startDate)}</span> إلى <span dir="ltr">${esc(year.endDate)}</span>`
+      : '—';
     byId('fiscalStatItems').textContent = String(new Set(state.opening.map((r) => r.itemId)).size);
     byId('fiscalStatParties').textContent = String(new Set(state.opening.filter((r) => r.isCustomer).map((r) => r.partyId)).size);
     byId('fiscalStatRows').textContent = String(state.opening.length);
@@ -80,7 +77,7 @@
       if (!note) return;
       note.textContent = info
         ? `آخر ترحيل: ${info.createdAt} — من سنة «${info.sourceYearId ? (state.years.find((y) => Number(y.id) === Number(info.sourceYearId)) || {}).name || '—' : 'البداية'}» بعدد ${info.itemCount} صنفاً و${info.partyCount} جهة.`
-        : 'هذه السنة لم تُنشأ بترحيل بعد. الترحيل يفتح سنة جديدة فقط، ولا يمسّ حركة واحدة من السنة السابقة.';
+        : 'زر «فتح سنة جديدة بالترحيل» هو الطريق الوحيد للسنة التالية، ولا يمسّ أي حركة من السنة الحالية.';
     }).catch(() => {});
   }
 
@@ -90,23 +87,29 @@
     body.innerHTML = '';
     byId('fiscalYearCount').textContent = String(state.years.length);
     byId('fiscalYearsEmpty').style.display = state.years.length ? 'none' : '';
-    byId('fiscalYearsEmpty').textContent = state.years.length ? '' : 'لا توجد سنوات مالية محفوظة. أنشئ السنة الحالية.';
+    byId('fiscalYearsEmpty').textContent = state.years.length ? '' : 'لا توجد سنوات مالية محفوظة.';
+    const newestId = state.years.length ? state.years[0].id : null;
     state.years.forEach((year) => {
       const tr = document.createElement('tr');
       const isView = state.viewYear && Number(state.viewYear.id) === Number(year.id);
+      const modeText = !year.rolledAt
+        ? '<span class="sub">سنة بداية</span>'
+        : `<span class="chip ${year.openingMode === 'zero' ? 'tone-warn' : 'tone-ok'}">${year.openingMode === 'zero' ? 'بدون أرصدة' : 'بالأرصدة'}</span>`
+          + (year.partyMode === 'zero' ? ' <span class="chip tone-warn">مواد عملاء مصفرة</span>' : '');
+      const deletable = state.newestImpact && Number(state.newestImpact.year.id) === Number(year.id)
+        && state.newestImpact.deletable;
       tr.innerHTML = `<td><b>${esc(year.name)}</b>${isView ? ' <span class="chip tone-info">المعروضة</span>' : ''}</td>`
-        + `<td>${esc(year.startDate)}</td><td>${esc(year.endDate)}</td>`
-        + `<td>${year.isActive ? '<span class="chip tone-ok">نشطة للترقيم</span>' : '<span class="chip">مغلقة</span>'}</td>`
-        + `<td>${year.rolledAt ? `<span class="chip tone-ok">مرحّلة</span> <span class="sub">${esc(String(year.rolloverItems || 0))} صنفاً</span>`
-          + (year.openingMode === 'zero' ? ' <span class="chip tone-warn">بدون أرصدة</span>' : ' <span class="chip tone-info">بالأرصدة</span>') : '<span class="sub">—</span>'}</td>`
-        + `<td class="fiscal-actions"><button type="button" class="btn btn-sm btn-ghost" data-fiscal-opening="${year.id}">الأرصدة الافتتاحية</button>`
+        + `<td><span dir="ltr">${esc(year.startDate)}</span> ← <span dir="ltr">${esc(year.endDate)}</span></td>`
+        + `<td>${year.isActive ? '<span class="chip tone-ok">نشطة</span>' : '<span class="chip">مغلقة للعرض</span>'}</td>`
+        + `<td>${modeText}</td>`
+        + `<td><div class="fiscal-actions"><button type="button" class="btn btn-sm btn-ghost" data-fiscal-opening="${year.id}">الأرصدة الافتتاحية</button>`
         + (year.rolledAt && year.openingMode === 'zero' && canManage
           ? `<button type="button" class="btn btn-sm btn-primary" data-fiscal-stocktake="${year.id}">إدخال أرصدة الجرد</button>` : '')
         + `<button type="button" class="btn btn-sm btn-ghost" data-fiscal-export="${year.id}">تصدير الأرصدة</button>`
         + (isView ? '' : `<button type="button" class="btn btn-sm btn-ghost" data-fiscal-view="${year.id}">استعراض</button>`)
-        + (canManage && !year.isActive ? `<button type="button" class="btn btn-sm btn-ghost" data-fiscal-activate="${year.id}">تفعيل للترقيم</button>` : '')
-        + (canManage ? `<button type="button" class="btn btn-sm btn-ghost" data-fiscal-edit="${year.id}">تعديل</button>` : '')
-        + '</td>';
+        + (canManage && Number(year.id) === Number(newestId)
+          ? `<button type="button" class="btn btn-sm ${deletable ? 'btn-danger' : 'btn-ghost'}" data-fiscal-delete="${year.id}">حذف السنة</button>` : '')
+        + '</div></td>';
       body.appendChild(tr);
     });
   }
@@ -155,50 +158,29 @@
     }
   }
 
-  function editYear(id) {
-    const year = state.years.find((entry) => entry.id === Number(id));
-    if (!year) return toast('السنة المالية المطلوبة غير موجودة', 'bad');
-    state.editingId = year.id;
-    byId('fiscalName').value = year.name;
-    byId('fiscalStart').value = year.startDate;
-    byId('fiscalEnd').value = year.endDate;
-    byId('fiscalActive').checked = year.isActive;
-    if (byId('fiscalOpeningMode')) byId('fiscalOpeningMode').value = year.openingMode === 'zero' ? 'zero' : 'carry';
-    byId('btnFiscalSave').textContent = 'حفظ التعديلات';
-  }
-
   async function load() {
     try {
       state.years = await SamDB.call('fiscalYearsList');
       state.viewYear = await SamDB.call('fiscalViewYear');
       if (!state.viewYear && state.years.length) state.viewYear = state.years[0];
+      /* V34 — only the newest year can ever be deleted; ask once whether
+         it is empty so the button can say so honestly. */
+      state.newestImpact = null;
+      if (state.years.length && SamSession.can('settings', 'manage')) {
+        try { state.newestImpact = await SamDB.call('fiscalYearDeleteImpact', state.years[0].id); }
+        catch (e) { state.newestImpact = null; }
+      }
       paintYears();
       paintYearSelector();
       syncPermissions();
-      if (state.viewYear) await showOpening(state.viewYear.id);
+      const active = activeYear();
+      if (active) await showOpening(active.id);
+      else if (state.viewYear) await showOpening(state.viewYear.id);
       else { state.opening = []; paintOpening([], ''); paintHero(); }
     } catch (error) {
       toast(`تعذّر تحميل السنوات المالية: ${error.message}`, 'bad');
     }
   }
-
-  byId('btnFiscalSave').addEventListener('click', async () => {
-    try {
-      const id = await SamDB.call('fiscalYearSave', {
-        id: state.editingId,
-        name: byId('fiscalName').value.trim(),
-        startDate: byId('fiscalStart').value,
-        endDate: byId('fiscalEnd').value,
-        isActive: byId('fiscalActive').checked,
-        openingMode: openingModeValue()
-      });
-      state.editingId = id;
-      toast('تم حفظ الفترة المالية. الأرصدة الافتتاحية تُحسب من سجل الحركات دون إنشاء حركات جديدة.', 'ok');
-      await load();
-    } catch (error) {
-      toast(`تعذّر حفظ السنة المالية: ${error.message}`, 'bad');
-    }
-  });
 
   function nextPeriod() {
     const active = state.years.find((year) => year.isActive) || state.viewYear;
@@ -210,64 +192,71 @@
     return { name: firstYear === lastYear ? firstYear : `${firstYear}-${lastYear}`, startDate: start, endDate: end };
   }
 
-  byId('btnFiscalNext').addEventListener('click', () => {
+  /* ---------------- V34 — the rollover wizard ---------------- */
+  async function openRolloverWizard() {
+    const active = activeYear();
+    if (!active) { toast('لا توجد سنة نشطة للترحيل منها', 'bad'); return; }
     const next = nextPeriod();
-    state.editingId = null;
-    byId('fiscalName').value = next.name;
-    byId('fiscalStart').value = next.startDate;
-    byId('fiscalEnd').value = next.endDate;
-    byId('fiscalActive').checked = true;
-    byId('btnFiscalSave').textContent = 'إنشاء وتفعيل السنة التالية';
-  });
+    let opening = [];
+    try { opening = await SamDB.call('fiscalOpeningAt', next.startDate); } catch (e) { opening = []; }
+    const company = opening.filter((r) => !r.isCustomer);
+    const customerRows = opening.filter((r) => r.isCustomer);
+    const preview = {
+      rows: opening.length,
+      items: new Set(company.map((r) => r.itemId)).size,
+      parties: new Set(customerRows.map((r) => r.partyId)).size,
+      custRows: customerRows.length
+    };
 
-  /* ---------------- the rollover itself ---------------- */
-  byId('btnFiscalRollover').addEventListener('click', async () => {
-    const next = nextPeriod();
-    byId('fiscalName').value = next.name;
-    byId('fiscalStart').value = next.startDate;
-    byId('fiscalEnd').value = next.endDate;
-    byId('fiscalActive').checked = true;
-
-    let preview = { rows: 0, items: 0, parties: 0 };
-    try {
-      const opening = await SamDB.call('fiscalOpeningAt', next.startDate);
-      preview = {
-        rows: opening.length,
-        items: new Set(opening.map((r) => r.itemId)).size,
-        parties: new Set(opening.filter((r) => r.isCustomer).map((r) => r.partyId)).size
-      };
-    } catch (e) { /* preview only */ }
-
-    const startMode = openingModeValue();
-    let pickedMode = startMode;
+    let pickedMode = 'carry';
+    let pickedPartyMode = 'carry';
     const onModeChange = (event) => {
-      if (event.target && event.target.name === 'rollOpeningMode') pickedMode = event.target.value === 'zero' ? 'zero' : 'carry';
+      if (!event.target) return;
+      if (event.target.name === 'rollOpeningMode') pickedMode = event.target.value === 'zero' ? 'zero' : 'carry';
+      if (event.target.name === 'rollPartyMode') pickedPartyMode = event.target.value === 'zero' ? 'zero' : 'carry';
     };
     document.addEventListener('change', onModeChange, true);
-    const choice = (value, title, text) => `<label class="roll-mode${startMode === value ? ' on' : ''}" data-mode-card="${value}"
+    const choice = (group, value, title, text) => `<label class="roll-mode${value === 'carry' ? ' on' : ''}" data-mode-card="${group}-${value}"
         style="display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1.5px solid var(--line);border-radius:12px;cursor:pointer;margin-bottom:8px">
-        <input type="radio" name="rollOpeningMode" value="${value}" ${startMode === value ? 'checked' : ''} style="margin-top:3px" />
+        <input type="radio" name="${group}" value="${value}" ${value === 'carry' ? 'checked' : ''} style="margin-top:3px" />
         <span><b style="display:block;margin-bottom:2px">${title}</b><span class="sub">${text}</span></span></label>`;
+    const previewRows = opening.map((row) => `<tr><td><span class="mono">${esc(row.itemCode)}</span> ${esc(row.itemName)}</td>`
+      + `<td>${esc(row.warehouseName)}</td>`
+      + `<td>${row.isCustomer ? `مادة عميل — ${esc(row.partyName || 'غير محدد')}` : 'مخزون الشركة'}</td>`
+      + `<td>${row.bucket === 'defect' ? 'تالف' : 'سليم'}</td>`
+      + `<td class="num">${SamDB.fmt(row.pieces)} ${esc(row.unit)}</td></tr>`).join('');
     const go = await modal({
-      title: 'ترحيل وفتح سنة جديدة',
+      title: 'فتح سنة جديدة بالترحيل',
+      width: 'min(880px, calc(100vw - 24px))',
       body: `<div class="rollover-dialog">
-        <p>سيتم فتح سنة <b>${esc(next.name)}</b> من <b>${esc(next.startDate)}</b> إلى <b>${esc(next.endDate)}</b>.</p>
+        <p>سيتم إغلاق سنة <b>${esc(active.name)}</b> وفتح سنة <b>${esc(next.name)}</b> من <b>${esc(next.startDate)}</b> إلى <b>${esc(next.endDate)}</b> لتصبح النشطة.</p>
         <div class="rollover-grid">
-          <div><span>أصناف بأرصدة افتتاحية</span><b>${SamDB.fmt(preview.items)}</b></div>
-          <div><span>عملاء وجهات</span><b>${SamDB.fmt(preview.parties)}</b></div>
-          <div><span>أسطر افتتاحية</span><b>${SamDB.fmt(preview.rows)}</b></div>
+          <div><span>أصناف الشركة بأرصدة</span><b>${SamDB.fmt(preview.items)}</b></div>
+          <div><span>أسطر مخزون الشركة</span><b>${SamDB.fmt(company.length)}</b></div>
+          <div><span>جهات بمواد عملاء</span><b>${SamDB.fmt(preview.parties)}</b></div>
+          <div><span>أسطر مواد العملاء</span><b>${SamDB.fmt(preview.custRows)}</b></div>
         </div>
-        <b style="display:block;margin:12px 0 6px">اختر طريقة فتح السنة الجديدة</b>
-        ${choice('carry', 'بالأرصدة: ترحيل المتبقي كما هو',
-          'كل صنف يبدأ السنة الجديدة بمتبقيه الحالي المحسوب من سجل الحركات، مثلما كان يحدث سابقاً.')}
-        ${choice('zero', 'بدون أرصدة: بداية صفر ثم إدخال أرصدة الجرد',
-          'تُفتح السنة الجديدة برصيد صفر مع بقاء الأصناف والعملاء والموردين. بعد الجرد تدخل الكميات من زر «إدخال أرصدة الجرد» في جدول السنوات المحفوظة.')}
+        ${opening.length ? `<b style="display:block;margin:12px 0 6px">معاينة الأرصدة المنقولة عند اختيار «بالأرصدة»</b>
+        <div style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:12px"><table class="tbl">
+          <thead><tr><th>الصنف</th><th>المخزن</th><th>الملكية</th><th>الحالة</th><th>الرصيد</th></tr></thead>
+          <tbody>${previewRows}</tbody>
+        </table></div>` : '<p class="sub">لا توجد أرصدة غير صفرية في نهاية السنة الحالية.</p>'}
+        <b style="display:block;margin:12px 0 6px">مخزون الشركة في السنة الجديدة</b>
+        ${choice('rollOpeningMode', 'carry', 'بالأرصدة: ترحيل المتبقي كما هو',
+          'كل صنف يبدأ السنة الجديدة بمتبقيه الحالي المحسوب من سجل الحركات.')}
+        ${choice('rollOpeningMode', 'zero', 'بدون أرصدة: بداية صفر ثم إدخال أرصدة الجرد',
+          'تُفتح السنة الجديدة برصيد صفر، ثم تُدخل الكميات المقروءة بعد الجرد. قبل التصفير يمكنك تصدير أرصدة السنة الحالية من جدول السنوات.')}
+        <b style="display:block;margin:12px 0 6px">مواد العملاء في السنة الجديدة</b>
+        ${choice('rollPartyMode', 'carry', 'بالأرصدة: ترحيل مواد العملاء كما هي',
+          'تبقى مواد كل عميل باسمه كما هي في السنة الجديدة.')}
+        ${choice('rollPartyMode', 'zero', 'تصفير مواد العملاء من بداية السنة',
+          'تُصفَّر مواد العملاء من أول يوم في السنة الجديدة ولا تُدخل بالجرد. اخترها فقط إن كنت ستسلّمها أو تحاسب عليها خارجاً.')}
         <ul class="rollover-list">
           <li>لا تُحذف ولا تُنقل أي حركة أو مستند من السنة السابقة.</li>
           <li>ترقيم المستندات الداخلية يبدأ من ١ في السنة الجديدة.</li>
-          <li>تظل السنة السابقة كاملة وقابلة للاستعراض، ويمكن تصدير أرصدتها إلى Excel.</li>
+          <li>تظل السنة السابقة كاملة وقابلة للاستعراض والطباعة وتصدير أرصدتها إلى Excel.</li>
         </ul>
-        <p class="foot-note">ستُؤخذ نسخة احتياطية كاملة تلقائياً قبل الترحيل. إذا تعذّرت النسخة يتوقف الترحيل دون أي تغيير. ويُحفظ سجل ترحيل دائم.</p>
+        <p class="foot-note">ستُؤخذ نسخة احتياطية كاملة تلقائياً قبل الترحيل. إذا تعذّرت النسخة يتوقف الترحيل دون أي تغيير.</p>
       </div>`,
       actions: [
         { label: 'ترحيل وفتح السنة', value: 'yes', kind: 'btn-primary', icon: 'i-calendar' },
@@ -279,21 +268,27 @@
     const openingMode = pickedMode;
     try {
       const result = await SamDB.call('fiscalYearRollover', {
-        sourceYearId: (state.viewYear || {}).id,
+        sourceYearId: active.id,
         name: next.name,
         startDate: next.startDate,
         endDate: next.endDate,
-        openingMode
+        openingMode,
+        partyMode: pickedPartyMode
       });
       toast(openingMode === 'zero'
-        ? `تم فتح سنة ${result.name} برصيد صفر: ${SamDB.fmt(result.itemCount)} صنفاً و${SamDB.fmt(result.partyCount)} جهة. أدخل الآن أرصدة الجرد من زر «إدخال أرصدة الجرد».`
-        : `تم ترحيل سنة ${result.name}: ${SamDB.fmt(result.itemCount)} صنفاً و${SamDB.fmt(result.partyCount)} جهة برصيد افتتاحي — دون أي تغيير في حركات السنة السابقة.`,
+        ? `تم فتح سنة ${result.name} برصيد صفر للشركة. أدخل الآن أرصدة الجرد.`
+        : `تم ترحيل سنة ${result.name} بأرصدة الشركة${pickedPartyMode === 'zero' ? ' مع تصفير مواد العملاء' : ''} — دون أي تغيير في حركات السنة السابقة.`,
         'ok', 6500);
       await load();
       SamUI.bus.emit();
+      if (openingMode === 'zero') await openStocktake(result.yearId);
     } catch (error) {
       toast(`تعذّر الترحيل: ${error.message}`, 'bad', 6000);
     }
+  }
+  ['btnFiscalRollover', 'btnFiscalRolloverMain'].forEach((id) => {
+    const btn = byId(id);
+    if (btn) btn.addEventListener('click', openRolloverWizard);
   });
 
   /* ---------------- V13 — stocktake entry for a zero-opening year ---------------- */
@@ -443,23 +438,50 @@
 
   byId('fiscalYearsTbl').addEventListener('click', async (event) => {
     const opening = event.target.closest('[data-fiscal-opening]');
-    const activate = event.target.closest('[data-fiscal-activate]');
-    const edit = event.target.closest('[data-fiscal-edit]');
     const view = event.target.closest('[data-fiscal-view]');
     const stocktake = event.target.closest('[data-fiscal-stocktake]');
     const exp = event.target.closest('[data-fiscal-export]');
+    const del = event.target.closest('[data-fiscal-delete]');
     if (stocktake) await openStocktake(stocktake.dataset.fiscalStocktake);
     if (exp) await exportYearBalances(exp.dataset.fiscalExport);
     if (opening) await showOpening(opening.dataset.fiscalOpening);
-    if (edit) editYear(edit.dataset.fiscalEdit);
     if (view) await viewYear(view.dataset.fiscalView);
-    if (activate) {
+    if (del) {
+      const yearId = Number(del.dataset.fiscalDelete);
+      let impact;
       try {
-        await SamDB.call('fiscalYearActivate', Number(activate.dataset.fiscalActivate));
-        toast('تم تفعيل السنة المالية للترقيم. السجلات السابقة باقية ويمكن تعديلها.', 'ok');
-        await load();
+        impact = await SamDB.call('fiscalYearDeleteImpact', yearId);
       } catch (error) {
-        toast(`تعذّر تفعيل السنة المالية: ${error.message}`, 'bad');
+        toast(`تعذّر فحص السنة: ${error.message}`, 'bad');
+        return;
+      }
+      if (!impact.deletable) {
+        await modal({
+          title: `لا يمكن حذف السنة «${impact.year.name}»`,
+          info: true,
+          body: `<p>هذه السنة ليست خالية بعد:</p><ul class="rollover-list">${impact.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+            <p class="foot-note">الحذف متاح فقط لأحدث سنة خالية تماماً من المستندات والحركات، كسنة مستقبلية فُتحت بالخطأ. السنوات ذات البيانات تبقى محفوظة دائماً.</p>`,
+          actions: [{ label: 'فهمت', value: 'ok', kind: 'btn-primary' }]
+        });
+        return;
+      }
+      const sure = await modal({
+        title: 'حذف السنة الخالية',
+        body: `<p>سيتم حذف السنة <b>${esc(impact.year.name)}</b> نهائياً وإعادة السنة السابقة نشطة. لن يتغير أي رصيد ولن تُمس أي مستندات.</p>
+          <p class="foot-note">ستُؤخذ نسخة احتياطية كاملة تلقائياً قبل الحذف، ولا حذف بدونها.</p>`,
+        actions: [
+          { label: 'حذف السنة', value: 'yes', kind: 'btn-danger' },
+          { label: 'رجوع', value: 'cancel', kind: 'btn-ghost' }
+        ]
+      });
+      if (sure !== 'yes') return;
+      try {
+        const out = await SamDB.call('fiscalYearDelete', yearId);
+        toast(`حُذفت السنة ${out.deletedYear.name} وعادت «${out.restoredYear.name}» نشطة. أرصدتك كما هي.`, 'ok', 6000);
+        await load();
+        SamUI.bus.emit();
+      } catch (error) {
+        toast(`تعذّر حذف السنة: ${error.message}`, 'bad', 6000);
       }
     }
   });

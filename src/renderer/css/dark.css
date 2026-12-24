@@ -238,7 +238,9 @@ html[data-theme="dark"] .lc-brand .lc-bottle { max-width: 168px; border-radius: 
 html[data-theme="dark"] [style*="background:#fff"],
 html[data-theme="dark"] [style*="background: #fff"],
 html[data-theme="dark"] [style*="background-color:#fff"],
-html[data-theme="dark"] [style*="background-color: #fff"] { background-color: #151d2e !important; color: #eaf1fb !important; }
+html[data-theme="dark"] [style*="background-color: #fff"],
+html[data-theme="dark"] [style*="background:#f1f5f9"],
+html[data-theme="dark"] [style*="background: #f1f5f9"] { background-color: #151d2e !important; color: #eaf1fb !important; }
 html[data-theme="dark"] .empty { color: var(--muted-fg) !important; }
 html[data-theme="dark"] .muted-note, html[data-theme="dark"] .hint { color: var(--muted-fg) !important; }
 
@@ -780,4 +782,52 @@ html[data-theme="dark"] .intro-ov .io-skip {
   background: #120a20 !important;
   color: #cbb8f5 !important;
   border-color: rgba(192, 132, 252, .35) !important;
+}
+
+/* V34 — remaining hardcoded light panels (smart reports, templates, pills) */
+html[data-theme="dark"] .sr-table-wrap,
+html[data-theme="dark"] .sr-chart,
+html[data-theme="dark"] .sr-svg { background: #151d2e !important; }
+html[data-theme="dark"] #smartReports .sr-periods button,
+html[data-theme="dark"] #smartReports .sr-segments button,
+html[data-theme="dark"] #smartReports .sr-horizons button { background: #1b2740 !important; color: #dbe7f7 !important; }
+html[data-theme="dark"] .tpl-ed-sec,
+html[data-theme="dark"] .tpl-rows-wrap { background: #121a2a !important; color: #e6eef9 !important; }
+html[data-theme="dark"] .busy { background: #151d2e !important; color: #eaf1fb !important; border-color: #33465f !important; }
+html[data-theme="dark"] .period-chip { background: #151d2e !important; color: #dbe7f7 !important; }
+html[data-theme="dark"] .modal h3 { color: #f7fbff !important; }
+html[data-theme="dark"] .modal h3 .doc-shine { --shine-base: #7ff3e7; }
+/* V34 fix — the fiscal hero keeps a hard-coded light gradient in both
+   themes while dark text variables turn light, so its year name and
+   stats vanished. Give it a deep variant with bright ink. */
+html[data-theme="dark"] .fiscal-hero {
+  background:
+    radial-gradient(520px 220px at 100% 0%, rgba(251,191,36,.16), rgba(251,191,36,0) 62%),
+    radial-gradient(620px 260px at 0% 100%, rgba(20,184,166,.22), rgba(20,184,166,0) 66%),
+    linear-gradient(135deg, #182635, #101a24);
+  border-color: #2b3f55;
+}
+html[data-theme="dark"] .fh-stat { background: rgba(13, 22, 36, .78); border-color: #2b3f55; }
+html[data-theme="dark"] .fh-note { background: rgba(13, 22, 36, .6); border-color: #33506e; color: #d7e5f7; }
+html[data-theme="dark"] .fh-cap { color: #c8d7ea; }
+html[data-theme="dark"] .fh-range { color: #d7e5f7; }
+html[data-theme="dark"] .fh-stat span { color: #c8d7ea; }
+html[data-theme="dark"] .fh-stat b { color: #7ff3e7; }
+html[data-theme="dark"] .fh-main b {
+  background: linear-gradient(120deg, #5eead4, #2dd4bf 55%, #fbbf24);
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent !important;
+}
+html[data-theme="dark"] #v-fiscal .view-head h2 { color: #f3f7fb; }
+html[data-theme="dark"] #v-fiscal .view-head .sub { color: #c8d7ea; }
+/* V34.2 — the footer gradients use hard-coded white in theme.css / v11.css.
+   `background-color: transparent` cannot clear a background-image, so the
+   bright silver bar stayed under every modal in dark mode. Replace the whole
+   background with a dark one. */
+html[data-theme="dark"] .modal-foot,
+html[data-theme="dark"] .ed-foot,
+html[data-theme="dark"] .tpl-ed-foot {
+  background: linear-gradient(180deg, #162033, #101827) !important;
+  color: #eaf1fb !important;
+  border-top-color: #2a3852 !important;
 }

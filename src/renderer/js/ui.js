@@ -619,8 +619,8 @@
   }
 
   function tableHtml(cols, rows, totals) {
-    const th = cols.map((c) => `<th style="${c.align === 'start' ? 'text-align:right' : c.align === 'end' ? 'text-align:left' : c.align === 'center' ? 'text-align:center' : ''}">${esc(c.label)}</th>`).join('');
-    const tr = rows.map((r) => `<tr>${cols.map((c) => `<td style="${c.align === 'end' ? 'text-align:left' : c.align === 'center' ? 'text-align:center' : ''}">${esc(r[c.key])}</td>`).join('')}</tr>`).join('');
+    const th = cols.map((c) => `<th class="${esc(c.cls || '')}" style="${c.align === 'start' ? 'text-align:right' : c.align === 'end' ? 'text-align:left' : c.align === 'center' ? 'text-align:center' : ''}">${esc(c.label)}</th>`).join('');
+    const tr = rows.map((r) => `<tr>${cols.map((c) => `<td class="${esc(c.cls || '')}" style="${c.align === 'end' ? 'text-align:left' : c.align === 'center' ? 'text-align:center' : ''}">${esc(r[c.key])}</td>`).join('')}</tr>`).join('');
     const tot = totals
       ? `<tr class="tot-row"><td colspan="${cols.length - 1}">الإجمالي</td><td style="text-align:left">${esc(totals)}</td></tr>`
       : '';
