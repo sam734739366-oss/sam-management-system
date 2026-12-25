@@ -4557,6 +4557,7 @@ const DOC_REPORT_KINDS = [
   { key: 'customer_statement', title: 'كشف حساب العميل', hint: 'مستندات العميل والقيمة والرصيد الجاري' },
   { key: 'supplier_statement', title: 'كشف حساب المورد', hint: 'مستندات المورد والقيمة والرصيد الجاري' },
   { key: 'item_report', title: 'تقرير الصنف', hint: 'افتتاحي · وارد · صادر · متبقي لكل صنف ومخزن' },
+  { key: 'stock_totals', title: 'الإجماليات', hint: 'وارد · صادر · متبقي لكل صنف طوال الفترة' },
   { key: 'total_stock', title: 'متبقي المخزون الكلي', hint: 'رصيد الصنف الإجمالي في كل المخازن مع الكسور' }
 ];
 
@@ -5482,6 +5483,266 @@ function stockFlowReport(filters = {}) {
 }
 
 /* =====================================================================
+   V35 — الإجماليات: one truth for «what entered, what left, what remains»
+   per unit. Every report carries the same bottom box — a sale invoice and
+   the warehouse flow never disagree about a number.
+
+   · units — the item's OWN base unit (علبة، أمبول، غطاء، كيلو جرام…):
+     quantities are pieces of that unit, never mixed across units.
+   · packs — each packing the items actually use (كراتين، أكياس، the
+     custom unit_label): in/out read the whole-pack counts the documents
+     stored; balances convert pieces by that item's pack size.
+   · balance is the stock at the END of the period (opening + everything
+     up to «to»); current is the balance today. They differ only when the
+     period ends before today.
+   ===================================================================== */
+
+/* Which ledger document types feed each report kind's totals box. Kinds
+   missing here (warehouse_flow, category, item_report, stock_totals) read
+   EVERY movement type — they are not about one paper. */
+const STOCK_TOTALS_KIND_DOC_TYPES = {
+  sale: ['sale'],
+  purchase: ['purchase'],
+  sale_return: ['sale_return'],
+  purchase_return: ['purchase_return'],
+  prod_receipt: ['prod_receipt'],
+  prod_issue: ['prod_issue'],
+  tolling_in: ['tolling_in'],
+  customer_statement: ['sale', 'sale_return'],
+  supplier_statement: ['purchase', 'purchase_return']
+};
+
+/* Two scopes over the same ledger:
+   · 'flow'    — the period's in/out: no opening/reset/stocktake unless
+                 asked, restricted to the report's document types, party
+                 and chosen documents.
+   · 'balance' — stock at the end of «to» plus today's stock: EVERY move
+                 type up to that day (opening IS stock), and no party or
+                 document filter — a balance belongs to the item. */
+function stockTotalsScope(filters = {}, mode = 'flow') {
+  const where = []; const params = [];
+  const from = String(filters.dateFrom || '').trim();
+  const to = String(filters.dateTo || '').trim();
+  if (mode === 'flow') {
+    const docTypes = strList(filters.docTypes);
+    /* allMoves (تقرير «الإجماليات»): EVERY ledger row counts as وارد/صادر,
+       opening and stocktake included — its «افتتاحي» column already holds
+       what came before the period, so وارد−صادر=المتبقي always adds up. */
+    if (filters.allMoves !== true) {
+      const openingAllowed = filters.includeOpening === true || docTypes.includes('opening');
+      where.push(openingAllowed
+        ? "m.doc_type NOT IN ('reset','stocktake')"
+        : "m.doc_type NOT IN ('opening','reset','stocktake')");
+    }
+    if (from) { where.push('m.move_date >= ?'); params.push(from); }
+    if (to) { where.push('m.move_date <= ?'); params.push(to); }
+    if (docTypes.length) { where.push(`m.doc_type IN (${holes(docTypes)})`); params.push(...docTypes); }
+    const docIds = idList(filters.docIds);
+    if (docIds.length) { where.push(`m.doc_id IN (${holes(docIds)})`); params.push(...docIds); }
+    const parties = idList(filters.partyId);
+    if (parties.length) { where.push(`m.party_id IN (${holes(parties)})`); params.push(...parties); }
+  }
+  const whs = idList(filters.warehouseId);
+  if (whs.length) { where.push(`m.warehouse_id IN (${holes(whs)})`); params.push(...whs); }
+  const items = idList(filters.itemId);
+  if (items.length) { where.push(`m.item_id IN (${holes(items)})`); params.push(...items); }
+  const cats = strList(filters.category);
+  if (cats.length) { where.push(`IFNULL(i.category,'') IN (${holes(cats)})`); params.push(...cats); }
+  const buckets = Array.isArray(filters.buckets) ? filters.buckets.filter((b) => BUCKETS.includes(b)) : [];
+  if (buckets.length) { where.push(`m.bucket IN (${holes(buckets)})`); params.push(...buckets); }
+  if (filters.includeCustomer !== true) where.push('m.is_customer = 0');
+  return { where, params, from, to };
+}
+
+/* Per-item facts: period in/out (pieces + whole packs), the opening before
+   «from», the balance at «to» and today's balance — one pass per scope. */
+function stockMoveFacts(filters = {}) {
+  const flow = stockTotalsScope(filters, 'flow');
+  const flowSql = flow.where.length ? 'AND ' + flow.where.join(' AND ') : '';
+  const flowRows = db.prepare(
+    `SELECT m.item_id AS itemId, i.code AS itemCode, i.name AS itemName, i.category AS category,
+            i.base_unit AS baseUnit, i.pieces_per_carton AS perCarton, i.pieces_per_bag AS perBag,
+            i.unit_label AS unitLabel, i.unit_pieces AS perUnit,
+            COUNT(*) AS moves,
+            COALESCE(SUM(CASE WHEN m.piece_delta>0 THEN m.piece_delta ELSE 0 END),0) AS inPieces,
+            COALESCE(SUM(CASE WHEN m.piece_delta<0 THEN -m.piece_delta ELSE 0 END),0) AS outPieces,
+            COALESCE(SUM(CASE WHEN m.piece_delta>0 THEN m.carton_qty ELSE 0 END),0) AS inCartons,
+            COALESCE(SUM(CASE WHEN m.piece_delta<0 THEN m.carton_qty ELSE 0 END),0) AS outCartons,
+            COALESCE(SUM(CASE WHEN m.piece_delta>0 THEN m.bag_qty ELSE 0 END),0) AS inBags,
+            COALESCE(SUM(CASE WHEN m.piece_delta<0 THEN m.bag_qty ELSE 0 END),0) AS outBags
+     FROM stock_moves m
+     JOIN items i ON i.id = m.item_id
+     WHERE 1=1 ${flowSql}
+     GROUP BY m.item_id`
+  ).all(...flow.params);
+
+  const bal = stockTotalsScope(filters, 'balance');
+  const balSql = bal.where.length ? 'AND ' + bal.where.join(' AND ') : '';
+  const balRows = db.prepare(
+    `SELECT m.item_id AS itemId, i.code AS itemCode, i.name AS itemName, i.category AS category,
+            i.base_unit AS baseUnit, i.pieces_per_carton AS perCarton, i.pieces_per_bag AS perBag,
+            i.unit_label AS unitLabel, i.unit_pieces AS perUnit,
+            COALESCE(SUM(CASE WHEN m.move_date < ? THEN m.piece_delta ELSE 0 END),0) AS opening,
+            COALESCE(SUM(CASE WHEN ? = '' OR m.move_date <= ? THEN m.piece_delta ELSE 0 END),0) AS balance,
+            COALESCE(SUM(m.piece_delta),0) AS current
+     FROM stock_moves m
+     JOIN items i ON i.id = m.item_id
+     WHERE 1=1 ${balSql}
+     GROUP BY m.item_id`
+  ).all(bal.from, bal.to, bal.to, ...bal.params);
+
+  const facts = new Map();
+  const fact = (id) => {
+    if (!facts.has(id)) facts.set(id, {
+      itemId: id, itemCode: '', itemName: '', category: '', baseUnit: 'حبة',
+      perCarton: 0, perBag: 0, unitLabel: '', perUnit: 0,
+      moves: 0, inP: 0, outP: 0, inC: 0, outC: 0, inB: 0, outB: 0,
+      opening: 0, balance: 0, current: 0
+    });
+    return facts.get(id);
+  };
+  flowRows.forEach((r) => {
+    const f = fact(r.itemId);
+    f.itemCode = r.itemCode; f.itemName = r.itemName; f.category = r.category || '';
+    f.baseUnit = r.baseUnit || 'حبة';
+    f.perCarton = quantityNum(r.perCarton); f.perBag = quantityNum(r.perBag);
+    f.unitLabel = String(r.unitLabel || '').trim(); f.perUnit = quantityNum(r.perUnit);
+    f.moves = int(r.moves);
+    f.inP = quantityNum(r.inPieces); f.outP = quantityNum(r.outPieces);
+    f.inC = quantityNum(r.inCartons); f.outC = quantityNum(r.outCartons);
+    f.inB = quantityNum(r.inBags); f.outB = quantityNum(r.outBags);
+  });
+  /* an item with a balance but no movement in the period still counts —
+     «كم تبقى» is about stock, not only about what moved */
+  balRows.forEach((r) => {
+    const f = fact(r.itemId);
+    f.itemCode = r.itemCode; f.itemName = r.itemName; f.category = r.category || '';
+    f.baseUnit = r.baseUnit || 'حبة';
+    f.perCarton = quantityNum(r.perCarton); f.perBag = quantityNum(r.perBag);
+    f.unitLabel = String(r.unitLabel || '').trim(); f.perUnit = quantityNum(r.perUnit);
+    f.opening = quantityNum(r.opening); f.balance = quantityNum(r.balance); f.current = quantityNum(r.current);
+  });
+  return [...facts.values()];
+}
+
+const q4 = (n) => Math.round(quantityNum(n) * 10000) / 10000;
+
+/* Fold the per-item facts into per-unit totals. Units never mix: each base
+   unit stands alone, and each packing gets its own row. */
+function aggregateStockTotals(facts) {
+  const units = new Map();
+  const cartonItems = []; const bagItems = []; const unitGroups = new Map();
+  facts.forEach((f) => {
+    const u = f.baseUnit || 'حبة';
+    if (!units.has(u)) units.set(u, { unit: u, inQty: 0, outQty: 0, balance: 0, current: 0 });
+    const U = units.get(u);
+    U.inQty += f.inP; U.outQty += f.outP; U.balance += f.balance; U.current += f.current;
+    if (f.perCarton > 0) cartonItems.push(f);
+    if (f.perBag > 0) bagItems.push(f);
+    if (f.unitLabel && f.perUnit > 0) {
+      if (!unitGroups.has(f.unitLabel)) unitGroups.set(f.unitLabel, []);
+      unitGroups.get(f.unitLabel).push(f);
+    }
+  });
+  const unitList = [...units.values()].map((u) => ({
+    unit: u.unit, inQty: q4(u.inQty), outQty: q4(u.outQty),
+    balance: q4(u.balance), current: q4(u.current)
+  }));
+  const packs = [];
+  /* conv(f) returns every figure already expressed in that packing */
+  const packRow = (key, label, list, conv) => {
+    if (!list.length) return;
+    const row = { key, label, inQty: 0, outQty: 0, balance: 0, current: 0 };
+    list.forEach((f) => {
+      const p = conv(f);
+      row.inQty += p.in; row.outQty += p.out;
+      row.balance += p.bal; row.current += p.cur;
+    });
+    row.inQty = q4(row.inQty); row.outQty = q4(row.outQty);
+    row.balance = q4(row.balance); row.current = q4(row.current);
+    packs.push(row);
+  };
+  packRow('cartons', 'كراتين', cartonItems,
+    (f) => ({ in: f.inC, out: f.outC, bal: f.balance / f.perCarton, cur: f.current / f.perCarton }));
+  packRow('bags', 'أكياس', bagItems,
+    (f) => ({ in: f.inB, out: f.outB, bal: f.balance / f.perBag, cur: f.current / f.perBag }));
+  unitGroups.forEach((list, label) => {
+    packRow(`unit:${label}`, label, list,
+      (f) => ({ in: f.inP / f.perUnit, out: f.outP / f.perUnit, bal: f.balance / f.perUnit, cur: f.current / f.perUnit }));
+  });
+  return { units: unitList, packs };
+}
+
+function stockTotals(filters = {}) {
+  const facts = stockMoveFacts(filters);
+  const agg = aggregateStockTotals(facts);
+  const from = String(filters.dateFrom || '').trim();
+  const to = String(filters.dateTo || '').trim();
+  return {
+    from, to,
+    allPeriods: !from && !to,
+    balanceOnly: filters.balanceOnly === true,
+    items: facts.length,
+    units: agg.units,
+    packs: agg.packs
+  };
+}
+
+/* The totals box a report kind carries: document reports count only their
+   own papers, the movement reports count everything, customer_raw is left
+   out because its units are deliberately incompatible. */
+function reportStockTotals(kind, filters = {}) {
+  if (kind === 'customer_raw') return null;
+  if (kind === 'total_stock') {
+    return stockTotals({ ...filters, balanceOnly: true, dateFrom: '', dateTo: '' });
+  }
+  /* «الإجماليات» counts every ledger row so its table and its totals box
+     agree with the افتتاحي+وارد−صادر=المتبقي equation */
+  if (kind === 'stock_totals') return stockTotals({ ...filters, allMoves: true });
+  const docTypes = STOCK_TOTALS_KIND_DOC_TYPES[kind];
+  return stockTotals(docTypes ? { ...filters, docTypes } : filters);
+}
+
+/* «الإجماليات» — the new report: for every item, what entered, what left
+   and what remains across the chosen period. Opening sits in its own
+   column so وارد + افتتاحي − صادر = المتبقي always adds up. */
+function stockTotalsReport(filters = {}) {
+  const facts = stockMoveFacts({ ...filters, allMoves: true });
+  const rows = facts
+    .filter((f) => f.moves || f.opening || f.balance || f.current)
+    .map((f) => ({
+      itemId: f.itemId, itemCode: f.itemCode, itemName: f.itemName,
+      category: f.category || '', baseUnit: f.baseUnit || 'حبة',
+      opening: q4(f.opening), inQty: q4(f.inP), outQty: q4(f.outP),
+      balance: q4(f.balance), current: q4(f.current),
+      perCarton: f.perCarton, perBag: f.perBag,
+      unitLabel: f.unitLabel, perUnit: f.perUnit
+    }))
+    .sort((a, b) => String(a.itemCode).localeCompare(String(b.itemCode))
+      || String(a.itemName).localeCompare(String(b.itemName), 'ar'));
+  const agg = aggregateStockTotals(facts);
+  return {
+    report: 'stock_totals', kind: 'stock_totals', mode: 'detail', title: 'الإجماليات',
+    columns: [
+      { key: 'itemName', label: 'الصنف', pic: true },
+      { key: 'itemCode', label: 'كود الصنف' },
+      { key: 'category', label: 'الفئة' },
+      { key: 'baseUnit', label: 'الوحدة' },
+      { key: 'opening', label: 'افتتاحي', num: true },
+      { key: 'inQty', label: 'وارد', num: true },
+      { key: 'outQty', label: 'صادر', num: true },
+      { key: 'balance', label: 'المتبقي', num: true, signed: true }
+    ],
+    rows,
+    totals: {
+      rows: rows.length,
+      moves: facts.reduce((a, f) => a + f.moves, 0),
+      byUnit: agg.units.map((u) => ({ unit: u.unit, inQty: u.inQty, outQty: u.outQty, balance: u.balance }))
+    }
+  };
+}
+
+/* =====================================================================
    V10 — متابعة خام العميل: one batch, one truth.
 
    The customer owns the material. The report follows the four papers linked
@@ -5877,6 +6138,9 @@ module.exports = {
   stockFlowReport,
   customerRawReport,
   customerRawArchive,
+  stockTotals,
+  reportStockTotals,
+  stockTotalsReport,
   DOC_REPORT_KINDS,
   REPORTS,
   runReport,

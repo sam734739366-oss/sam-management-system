@@ -33,6 +33,7 @@
     customer_statement: { icon: 'i-user', tone: 'tone-sell' },
     supplier_statement: { icon: 'i-truck', tone: 'tone-buy' },
     item_report: { icon: 'i-box', tone: 'tone-produce' },
+    stock_totals: { icon: 'i-scale', tone: 'tone-info' },
     total_stock: { icon: 'i-box', tone: 'tone-ok' }
   };
 
@@ -124,7 +125,8 @@
   const colKey = () => `${state.kind}|${state.mode}`;
   const isCustomerRaw = () => state.kind === 'customer_raw';
   const isTotalStock = () => state.kind === 'total_stock';
-  const isAdvanced = () => ['category', 'customer_statement', 'supplier_statement', 'item_report', 'total_stock'].includes(state.kind);
+  const isStockTotals = () => state.kind === 'stock_totals';
+  const isAdvanced = () => ['category', 'customer_statement', 'supplier_statement', 'item_report', 'stock_totals', 'total_stock'].includes(state.kind);
   const isStatement = () => state.kind === 'customer_statement' || state.kind === 'supplier_statement';
   const isItemReport = () => state.kind === 'item_report';
   const isFlowKind = () => state.kind === 'warehouse_flow';
@@ -242,7 +244,7 @@
     const totalStock = isTotalStock();
     /* V33 — «تقرير الفئات» now has a real detail shape: the mode switch is
        shown for it. Only the fixed-shape reports hide it. */
-    const fixedShape = raw || totalStock || isStatement();
+    const fixedShape = raw || totalStock || isStatement() || isStockTotals();
     const modeSection = document.getElementById('drModeSection');
     const bucketSection = document.getElementById('drBucketsSection');
     const whField = document.getElementById('drWhField');
@@ -302,6 +304,7 @@
       else if (state.kind === 'category') explain.textContent = 'تقرير الفئات: «تفصيلي» يعرض كل سطر مستند بتاريخه وصنفه وفئته ووحدته ووارد/صادر/الصافي، و«ملخّص» يجمع كل فئة ووحدة في سطر واحد. قيمة الفاتورة تظهر مرة واحدة للمستند على أول سطر داخل التقرير، ولا تتكرر بين الفئات. خيار «تفصيل سليم/تالف» يضيف عمودي السليم والتالف الصافيين. انقر على فئة أو صنف أو رقم مستند لفتح تقريره.';
       else if (isStatement()) explain.textContent = 'كشف الحساب يعرض مستندات الطرف بترتيب التاريخ مع الرصيد الافتتاحي المحسوب من مستندات ما قبل الفترة. المبيعات تزيد حساب العميل والمرتجع يخفضه؛ المشتريات تزيد حساب المورد ومرتجعها يخفضه. لا توجد دفعات نقدية غير مسجلة في البرنامج.';
       else if (isItemReport()) explain.textContent = 'تقرير الصنف يعرض الافتتاحي والوارد والصادر والمتبقي لكل صنف ومخزن. الافتتاحي يشمل رصيد البداية وكل الحركات السابقة للفترة، والتفصيلي يعرض الرصيد الجاري بعد كل حركة. الوحدات لا تُجمع معاً.';
+      else if (isStockTotals()) explain.textContent = 'تقرير الإجماليات: لكل صنف كم دخل وكم خرج وكم تبقى خلال الفترة المحددة. «افتتاحي» ما كان قبل الفترة، و«وارد» كل دخول فيها، و«صادر» كل خروج منها، و«المتبقي» الرصيد في آخرها. الوحدات لا تُخلط: كل وحدة تُجمع لوحدها، ومربع الإجماليات أسفل التقرير يفصّل الكراتين والأكياس والوحدات الخاصة.';
       else explain.textContent = '«تفصيلي» يعرض كل صنف داخل كل مستند مع قيمة الفاتورة مرة واحدة للمستند، و«ملخّص» يعرض كل مستند على سطر. الرقم المعروض هو رقمك الخارجي؛ وإن لم يكن للمستند رقم خارجي يظهر رقمه الداخلي ومعه علامة «داخلي». انقر على العميل أو الصنف أو رقم المستند لفتح تقريره.';
     }
   }
@@ -917,6 +920,9 @@
     } else if (isItemReport()) {
       html = card('عدد الصفوف', t.rows, state.mode === 'summary' ? 'صنف / مخزن' : 'حركة', 'docs')
         + card('عدد الحركات', t.moves, 'حركة', 'lines');
+    } else if (isStockTotals()) {
+      html = card('عدد الأصناف', t.rows, 'صنف', 'docs')
+        + card('عدد الحركات', t.moves, 'حركة', 'lines');
     } else if (isTotalStock()) {
       html = card('عدد الأصناف', t.rows, 'صنف', 'docs');
     }
@@ -944,12 +950,30 @@
     return html;
   }
 
+  /* V35 — the shared وارد/صادر/متبقي box: the same payload the paper and
+     Excel read, painted once under every report's own totals. */
+  function stockTotalsHtml() {
+    const st = state.res && state.res.stockTotals;
+    if (!st || !window.SamReportTotals) return '';
+    return SamReportTotals.cardsHtml(st);
+  }
+  function stockTotalsTable() {
+    const st = state.res && state.res.stockTotals;
+    if (!st || !window.SamReportTotals) return '';
+    return SamReportTotals.tableHtml(st);
+  }
+  function stockTotalsMeta() {
+    const st = state.res && state.res.stockTotals;
+    if (!st || !window.SamReportTotals) return [];
+    return SamReportTotals.metaRows(st);
+  }
+
   function totalsHtml() {
     const t = (state.res && state.res.totals) || null;
-    if (!t) return '';
+    if (!t) return stockTotalsHtml();
     const card = (label, value, unit, cls) => `<div class="dr-tot ${cls || ''}">`
       + `<span class="lbl">${esc(label)}</span><b>${SamDB.fmt(SamDB.n(value))}</b><span class="unit">${esc(unit)}</span></div>`;
-    if (isAdvanced()) return advancedTotalsHtml(t);
+    if (isAdvanced()) return advancedTotalsHtml(t) + stockTotalsHtml();
     if (isCustomerRaw()) {
       let html = card('عدد الدفعات', t.batches, 'دفعة', 'docs');
       if (t.incompatibleBatches) {
@@ -995,7 +1019,7 @@
         + (extra.length ? `<small>${esc(extra.join(' · '))}</small>` : '')
         + '</div>';
     });
-    return html;
+    return html + stockTotalsHtml();
   }
 
   /* ---------------- painting ---------------- */
@@ -1005,7 +1029,7 @@
     const cols = activeColumns();
     refs.title.textContent = res.title;
     const countUnit = isCustomerRaw() ? 'دفعة'
-      : isTotalStock() ? 'صنف'
+      : isTotalStock() || isStockTotals() ? 'صنف'
         : state.kind === 'category' ? (state.mode === 'summary' ? 'فئة / وحدة' : 'سطر')
           : isItemReport() ? (state.mode === 'summary' ? 'صنف / مخزن' : 'حركة')
             : state.mode === 'summary' ? 'مستند' : 'سطر';
@@ -1050,6 +1074,10 @@
       ? `<span>الفترة: <b>${esc(per)}</b></span>${batchFilter}<span>الرصيد: <b>تراكمي حتى نهاية الفترة</b></span>`
       : isTotalStock()
         ? `<span>النطاق: <b>إجمالي كل المخازن</b></span>${zeroFilter}`
+        : isStockTotals()
+        ? `<span>الفترة: <b>${esc(per)}</b></span>${docFilter}${batchFilter}`
+          + `<span>الحالات: <b>${esc(state.buckets.map((b) => (BUCKETS.find((x) => x.key === b) || {}).label).join(' + '))}</b></span>`
+          + `<span>عدد الحركات: <b>${SamDB.fmt((state.res.totals && state.res.totals.moves) || 0)}</b></span>${whFilter}`
         : `<span>الفترة: <b>${esc(per)}</b></span>${docFilter}${batchFilter}`
           + `<span>الحالات: <b>${esc(state.buckets.map((b) => (BUCKETS.find((x) => x.key === b) || {}).label).join(' + '))}</b></span>`
           + `<span>الشكل: <b>${state.mode === 'summary' ? 'ملخّص' : 'تفصيلي'}</b></span>${whFilter}`;
@@ -1093,7 +1121,9 @@
   function advancedTotalsTable(t) {
     const goodsSplit = (isTotalStock() || state.kind === 'category') && effectiveMode() === 'goods';
     const inoutSplit = isItemReport() && effectiveMode() === 'inout';
-    if (isStatement()) return '';
+    /* stock_totals prints its own rows; the shared وارد/صادر/متبقي table
+       below carries the per-unit figures instead of a second byUnit table */
+    if (isStatement() || isStockTotals()) return '';
     const rows = (t.byUnit || []).map((u) => {
       if (state.kind === 'category') {
         return `<tr><td>${esc(u.unit)}</td><td>${quantityFmt(u.inQty)}</td><td>${quantityFmt(u.outQty)}</td><td>${quantityFmt(u.net)}</td>`
@@ -1136,6 +1166,12 @@
       { k: state.kind === 'supplier_statement' ? 'مشتريات / له' : 'مبيعات / عليه', v: `${SamDB.fmt(t.debit)} ${CURRENCY}` },
       { k: 'مرتجع / خصم', v: `${SamDB.fmt(t.credit)} ${CURRENCY}` },
       { k: 'الرصيد الختامي', v: `${SamDB.fmt(t.balance)} ${CURRENCY}` }
+    ];
+    if (isStockTotals()) return [
+      { k: 'الفترة', v: per },
+      { k: 'عدد الأصناف', v: SamDB.fmt(t.rows) },
+      { k: 'عدد الحركات', v: SamDB.fmt(t.moves) },
+      { k: 'الإجماليات', v: 'كل وحدة على حدة' }
     ];
     return [
       { k: 'الفترة', v: per },
@@ -1188,6 +1224,7 @@
     }
     if (isAdvanced()) {
       const subtitle = isTotalStock() ? 'رصيد كل صنف في إجمالي المخازن'
+        : isStockTotals() ? 'سطر لكل صنف — افتتاحي · وارد · صادر · متبقي'
         : state.kind === 'category' ? (state.mode === 'summary' ? 'ملخّص — سطر لكل فئة ووحدة' : 'تفصيلي — سطر لكل صنف داخل مستنده')
           : isStatement() ? 'سطر لكل صنف — القيمة مرة واحدة والرصيد جارٍ'
             : state.mode === 'summary' ? 'ملخّص — سطر لكل صنف ومخزن' : 'تفصيلي — كل حركة ورصيدها الجاري';
@@ -1201,7 +1238,7 @@
           <table class="tbl" style="width:100%;table-layout:fixed">
             ${colgroup}<thead>${head}</thead><tbody>${body}</tbody>
           </table>
-          ${advancedTotalsTable(t)}`,
+          ${advancedTotalsTable(t)}${stockTotalsTable()}`,
         dense: false,
         landscape: reportLandscape(cols),
         paper: state.paper,
@@ -1250,7 +1287,7 @@
               : '<th>الوحدة</th><th>الكمية</th><th>كراتين</th><th>أكياس</th>'}</tr></thead>
             <tbody>${unitRows}</tbody>
           </table>
-        </div>`,
+        </div>${stockTotalsTable()}`,
       dense: false,
       landscape: reportLandscape(cols),
       paper: state.paper,
@@ -1292,7 +1329,7 @@
           <table class="tbl" style="width:100%;table-layout:fixed">
             ${colgroup}<thead>${head}</thead><tbody>${body}</tbody>
           </table>
-          ${p === pagesCount - 1 ? advancedTotalsTable(t) : ''}`,
+          ${p === pagesCount - 1 ? advancedTotalsTable(t) + stockTotalsTable() : ''}`,
         footer: `${base.footer} · صفحة ${p + 1} من ${pagesCount}`,
         pageNo: p + 1,
         pageCount: pagesCount
@@ -1393,6 +1430,7 @@
       const meta = [
         ...(isTotalStock() ? [] : [['الفترة', state.period === 'all' ? 'كل الفترات' : `${state.from} ← ${state.to}`]]),
         ['الشكل', isTotalStock() ? 'إجمالي رصيد كل صنف في كل المخازن'
+          : isStockTotals() ? 'سطر لكل صنف — افتتاحي · وارد · صادر · متبقي'
           : state.kind === 'category' ? (state.mode === 'summary' ? 'ملخّص — سطر لكل فئة ووحدة' : 'تفصيلي — سطر لكل صنف داخل مستنده')
             : isStatement() ? 'كشف مستندات — القيمة مرة واحدة والرصيد جارٍ'
               : state.mode === 'summary' ? 'ملخّص صنف/مخزن' : 'تفصيل كل حركة'],
@@ -1407,12 +1445,14 @@
         meta.push(['الرصيد الافتتاحي', `${SamDB.fmt(t.opening)} ${CURRENCY}`]);
         meta.push(['الرصيد الختامي', `${SamDB.fmt(t.balance)} ${CURRENCY}`]);
       } else {
-        meta.push(['عدد الصفوف', SamDB.fmt(t.rows)]);
+        meta.push([isStockTotals() ? 'عدد الأصناف' : 'عدد الصفوف', SamDB.fmt(t.rows)]);
         meta.push(['عدد الحركات', SamDB.fmt(t.moves)]);
       }
       const goodsSplit = isTotalStock() && effectiveMode() === 'goods';
       const inoutSplit = isItemReport() && effectiveMode() === 'inout';
-      (t.byUnit || []).forEach((u) => {
+      /* stock_totals gets its per-unit وارد/صادر/متبقي from the shared box
+         below — a second byUnit list would say the same numbers twice */
+      if (!isStockTotals()) (t.byUnit || []).forEach((u) => {
         if (isTotalStock()) {
           if (goodsSplit) {
             meta.push([`إجمالي سليم ${u.unit}`, quantityFmt(u.good)]);
@@ -1432,6 +1472,7 @@
           meta.push([`متبقي ${u.unit}`, SamDB.fmt(u.balance)]);
         }
       });
+      meta.push(...stockTotalsMeta());
       return {
         fileName: isTotalStock() ? `SAM-${state.kind}-current.xlsx`
           : `SAM-${state.kind}-${state.from || 'all'}-${state.to || 'all'}.xlsx`,
@@ -1476,7 +1517,8 @@
           list.push([`إجمالي ${u.unit} — وارد`, SamDB.fmt(u.inQty)]);
           list.push([`إجمالي ${u.unit} — صادر`, SamDB.fmt(u.outQty)]);
           return list;
-        }, []))
+        }, [])),
+        ...stockTotalsMeta()
       ],
       columns, rows, totals
     };

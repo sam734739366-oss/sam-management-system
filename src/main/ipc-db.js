@@ -123,15 +123,25 @@ const API = {
      «حركة المخازن» reads the ledger instead of the documents, and returns
      the same shape, so one dispatch point serves the whole screen. */
   docReport: (filters) => {
-    if (filters && filters.kind === 'total_stock') return d.totalStockReport(filters);
-    if (filters && filters.kind === 'customer_raw') return d.customerRawReport(filters);
-    if (filters && filters.kind === 'warehouse_flow') return d.stockFlowReport(filters);
-    if (filters && filters.kind === 'category') return d.categoryReport(filters);
-    if (filters && filters.kind === 'customer_statement') return d.partyStatementReport(filters, 'customer');
-    if (filters && filters.kind === 'supplier_statement') return d.partyStatementReport(filters, 'supplier');
-    if (filters && filters.kind === 'item_report') return d.itemReport(filters);
-    return d.docReport(filters || {});
+    const kind = filters && filters.kind;
+    let res;
+    if (kind === 'total_stock') res = d.totalStockReport(filters);
+    else if (kind === 'customer_raw') res = d.customerRawReport(filters);
+    else if (kind === 'warehouse_flow') res = d.stockFlowReport(filters);
+    else if (kind === 'category') res = d.categoryReport(filters);
+    else if (kind === 'stock_totals') res = d.stockTotalsReport(filters);
+    else if (kind === 'customer_statement') res = d.partyStatementReport(filters, 'customer');
+    else if (kind === 'supplier_statement') res = d.partyStatementReport(filters, 'supplier');
+    else if (kind === 'item_report') res = d.itemReport(filters);
+    else res = d.docReport(filters || {});
+    /* V35 — every report carries the same وارد/صادر/متبقي box, computed
+       from the ledger with the report's own scope. One failure never
+       breaks the report itself. */
+    try { res.stockTotals = d.reportStockTotals(kind, filters || {}); }
+    catch (e) { res.stockTotals = null; }
+    return res;
   },
+  stockTotals: (filters) => d.stockTotals(filters || {}),
   customerRawArchive: (filters) => d.customerRawArchive(filters || {}),
   DOC_REPORT_KINDS: () => d.DOC_REPORT_KINDS,
 
@@ -249,6 +259,7 @@ const PERMS = {
   reportFacets: ['reports', 'view'],
   dailyReport: ['reports', 'view'],
   docReport: ['reports', 'view'],
+  stockTotals: ['reports', 'view'],
   customerRawArchive: ['transactions', 'view'],
   DOC_REPORT_KINDS: ['reports', 'view'],
   REPORTS: ['reports', 'view'],

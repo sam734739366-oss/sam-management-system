@@ -86,6 +86,7 @@
     category: [],
     includeOpening: false,
     period: 'today',
+    stockTotals: null,   // V35 — the shared وارد/صادر/متبقي payload
     win: null
   };
 
@@ -523,27 +524,21 @@
     }
   }
 
-  /** a total for every unit that appears — ampoules are never added to covers */
+  /** V35 — the shared وارد/صادر/متبقي box: every unit AND every packing,
+      always all three figures. «رصيد <date>» is the stock at the end of
+      the chosen period; «المتبقي الحالي» is today. */
   function paintUnitTotals(host, layout) {
     if (!host) return;
     const view = layout || reportLayout();
-    const units = (view && view.res.totalsByUnit) || [];
-    if (!units.length) { host.innerHTML = ''; return; }
-    /* V13 — one card per unit, showing ONLY that unit's balance by default.
-       The incoming/outgoing lines appear only when the customer ticks those
-       columns on. No more "كل الوحدات" cards mixing covers with ampoules. */
-    let html = '';
-    units.forEach((u) => {
-      const parts = view.showAsOf ? [`${view.asOfLabel} ${SamDB.fmt(u.balanceAtDate)}`] : [];
-      if (state.showIncoming) parts.push(`وارد ${SamDB.fmt(u.inQty)}`);
-      if (state.showOutgoing) parts.push(`صادر ${SamDB.fmt(u.outQty)}`);
-      if (state.includeOpening) parts.push(`افتتاحي ${SamDB.fmt(u.opening)}`);
-      html += `<div class="dr-tot unit"><span class="lbl">${esc(u.unit)}</span>`
-        + `<b>${SamDB.fmt(SamDB.n(u.balance))}</b><span class="unit">${esc(u.unit)} — متبقي</span>`
-        + (parts.length ? `<small>${parts.join(' · ')}</small>` : '')
-        + '</div>';
+    if (!view || !state.stockTotals || !window.SamReportTotals) {
+      if (host) host.innerHTML = '';
+      return;
+    }
+    host.innerHTML = SamReportTotals.cardsHtml(state.stockTotals, {
+      title: 'الإجماليات — وارد · صادر · متبقي لكل وحدة',
+      balanceHead: view.showAsOf ? view.asOfLabel : 'رصيد الفترة',
+      showCurrent: true
     });
-    host.innerHTML = html;
   }
 
   function initUi() {
@@ -631,24 +626,45 @@
        the report itself is never delayed by them */
     const needsItems = !ref.loaded;
     const itemsReady = needsItems ? loadItems() : null;
+    const allPeriods = state.period === 'all' && !state.from && !state.to;
+    /* V35 — the same وارد/صادر/متبقي box the document reports carry, read
+       from the ledger with the daily report's own filters */
+    const kindList = Array.isArray(state.kind) ? state.kind : (state.kind ? [state.kind] : []);
+    const totalsFilters = {
+      dateFrom: allPeriods ? '' : state.from,
+      dateTo: allPeriods ? '' : state.to,
+      buckets,
+      includeCustomer: state.includeCustomer,
+      docTypes: kindList,
+      partyId: state.partyId || [],
+      itemId: state.itemId || [],
+      category: state.category || [],
+      warehouseId: state.whFilter || [],
+      includeOpening: state.includeOpening
+    };
     let res;
+    let stockTotals = null;
     try {
-      res = await SamDB.call('dailyReport', {
-        dateFrom: state.from,
-        dateTo: state.to,
-        allPeriods: state.period === 'all' && !state.from && !state.to,
-        buckets,
-        includeCustomer: state.includeCustomer,
-        /* V9 — the same filters as the document reports, and the opening
-           stays out of the period's movements unless it is asked for */
-        kind: state.kind || [],
-        partyId: state.partyId || [],
-        itemId: state.itemId || [],
-        category: state.category || [],
-        warehouseId: state.whFilter || [],
-        includeOpening: state.includeOpening
-      });
+      [res, stockTotals] = await Promise.all([
+        SamDB.call('dailyReport', {
+          dateFrom: state.from,
+          dateTo: state.to,
+          allPeriods,
+          buckets,
+          includeCustomer: state.includeCustomer,
+          /* V9 — the same filters as the document reports, and the opening
+             stays out of the period's movements unless it is asked for */
+          kind: state.kind || [],
+          partyId: state.partyId || [],
+          itemId: state.itemId || [],
+          category: state.category || [],
+          warehouseId: state.whFilter || [],
+          includeOpening: state.includeOpening
+        }),
+        SamDB.call('stockTotals', totalsFilters).catch(() => null)
+      ]);
     } catch (e) { return toast(e.message, 'bad'); }
+    state.stockTotals = stockTotals;
 
     state.res = res;
     state.ran = true;
@@ -949,21 +965,15 @@
   }
 
   /* ---------------- the print sheet ---------------- */
-  /** V9 — a total for every unit, on the PAPER too. Ampoules are never
-      added to covers: each unit the customer typed gets its own row. */
+  /** V35 — the same shared box on paper: units AND packings, وارد/صادر/
+      رصيد-التاريخ/المتبقي-الحالي. Ampoules are never added to covers. */
   function unitTotalsBlock(layout) {
-    const units = (layout.res.totalsByUnit || []);
-    if (!units.length) return '';
-    const rows = units.map((u) => {
-      return `<tr><td>${esc(u.unit)}</td>`
-      + movementCells(u, layout, true, false, true)
-      + (state.includeOpening ? `<td>${SamDB.fmt(u.opening)}</td>` : '') + '</tr>';
-    }).join('');
-    return `<div class="dr-unit-summary" style="margin-top:4mm"><b>الإجماليات — كل شيء بوحدته</b>
-      <table class="tbl" style="font-size:9pt">
-        <thead><tr><th>الوحدة</th>${movementHeadCells(layout, true, true)}${state.includeOpening ? '<th>الافتتاحي</th>' : ''}</tr></thead>
-        <tbody>${rows}</tbody>
-      </table></div>`;
+    if (!state.stockTotals || !window.SamReportTotals) return '';
+    return SamReportTotals.tableHtml(state.stockTotals, {
+      title: 'الإجماليات — وارد · صادر · متبقي لكل وحدة',
+      balanceHead: layout && layout.showAsOf ? layout.asOfLabel : 'رصيد الفترة',
+      showCurrent: true
+    });
   }
 
   function sheetOpts() {
@@ -1099,7 +1109,9 @@
         ...(layout.showAsOf ? [[`${layout.scopeLabel} — ${layout.asOfLabel}`, SamDB.fmt(totals.balanceAtDate)]] : []),
         [`إجمالي المتبقي الحالي في ${layout.scopeLabel}`, SamDB.fmt(totals.balance)],
         /* V9 — the same per-unit totals the screen and the paper carry */
-        ...((res.totalsByUnit || []).map((u) => [`إجمالي ${u.unit} — متبقي`, SamDB.fmt(u.balance)]))
+        ...((res.totalsByUnit || []).map((u) => [`إجمالي ${u.unit} — متبقي`, SamDB.fmt(u.balance)])),
+        /* V35 — plus every unit AND packing's وارد/صادر/متبقي */
+        ...(window.SamReportTotals ? SamReportTotals.metaRows(state.stockTotals, { showCurrent: true }) : [])
       ],
       columns,
       rows: data,
