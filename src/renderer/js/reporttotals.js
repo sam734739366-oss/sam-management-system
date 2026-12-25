@@ -65,24 +65,19 @@
     return td.join('');
   }
 
-  /* ---------------- the screen: one wide card inside .dr-totals ---------------- */
+  /* ---------------- the screen: one wide card, a real table inside ----------------
+     A table (not a span grid) keeps the header and every number on the same
+     column lines at any window width — the box stays neat on small screens. */
   function cardsHtml(st, opts) {
     const list = rows(st);
     if (!list.length) return '';
     const o = opts || {};
     const balOnly = st.balanceOnly === true || o.balanceOnly === true;
     const headOpts = Object.assign({}, o, { balanceOnly: balOnly });
-    const head = heads(headOpts).map((h, i) => `<span class="h"${i === 0 ? ' style="text-align:start"' : ''}>${esc(h)}</span>`).join('');
-    const body = list.map((r) => {
-      const cls = r.pack ? ' pack' : '';
-      return `<span${cls ? ` class="${cls.trim()}"` : ''}>${esc(r.label)}</span>`
-        + (balOnly || o.showInOut === false ? ''
-          : `<span class="num">${qty(r.inQty)}</span><span class="num">${qty(r.outQty)}</span>`)
-        + `<span class="num"><b>${qty(r.balance)}</b></span>`
-        + (o.showCurrent ? `<span class="num">${qty(r.current)}</span>` : '');
-    }).join('');
+    const thead = `<thead><tr>${heads(headOpts).map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>`;
+    const body = list.map((r) => `<tr${r.pack ? ' class="pack"' : ''}>${cells(r, headOpts)}</tr>`).join('');
     return `<div class="dr-tot unit dr-stot"><span class="lbl">${esc(o.title || 'الإجماليات — وارد · صادر · متبقي لكل وحدة')}</span>`
-      + `<div class="dr-stot-grid">${head}${body}</div></div>`;
+      + `<table class="dr-stot-tbl">${thead}<tbody>${body}</tbody></table></div>`;
   }
 
   /* ---------------- the paper: a titled table under the report ---------------- */

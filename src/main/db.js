@@ -5537,6 +5537,8 @@ function stockTotalsScope(filters = {}, mode = 'flow') {
     if (from) { where.push('m.move_date >= ?'); params.push(from); }
     if (to) { where.push('m.move_date <= ?'); params.push(to); }
     if (docTypes.length) { where.push(`m.doc_type IN (${holes(docTypes)})`); params.push(...docTypes); }
+    const exclTypes = strList(filters.excludeDocTypes);
+    if (exclTypes.length) { where.push(`m.doc_type NOT IN (${holes(exclTypes)})`); params.push(...exclTypes); }
     const docIds = idList(filters.docIds);
     if (docIds.length) { where.push(`m.doc_id IN (${holes(docIds)})`); params.push(...docIds); }
     const parties = idList(filters.partyId);
@@ -5697,17 +5699,41 @@ function reportStockTotals(kind, filters = {}) {
     return stockTotals({ ...filters, balanceOnly: true, dateFrom: '', dateTo: '' });
   }
   /* «الإجماليات» counts every ledger row so its table and its totals box
-     agree with the افتتاحي+وارد−صادر=المتبقي equation */
-  if (kind === 'stock_totals') return stockTotals({ ...filters, allMoves: true });
+     agree — opening rows live in the report's افتتاحي column instead */
+  if (kind === 'stock_totals') {
+    return stockTotals({ ...filters, allMoves: true, excludeDocTypes: ['opening'] });
+  }
   const docTypes = STOCK_TOTALS_KIND_DOC_TYPES[kind];
   return stockTotals(docTypes ? { ...filters, docTypes } : filters);
 }
 
+/* The opening balances the user typed when each item was created — the
+   doc_type='opening' ledger rows. «الإجماليات» shows THESE in its افتتاحي
+   column (not «balance before the period»), so وارد/صادر exclude opening
+   moves and افتتاحي+وارد−صادر=المتبقي holds for «كل الفترات». */
+function stockOpeningBalances(filters = {}) {
+  const bal = stockTotalsScope(filters, 'balance');
+  const sql = bal.where.length ? ' AND ' + bal.where.join(' AND ') : '';
+  const rows = db.prepare(
+    `SELECT m.item_id AS itemId, COALESCE(SUM(m.piece_delta),0) AS opening
+     FROM stock_moves m
+     JOIN items i ON i.id = m.item_id
+     WHERE m.doc_type='opening'${sql}
+     GROUP BY m.item_id`
+  ).all(...bal.params);
+  const map = new Map();
+  rows.forEach((r) => map.set(r.itemId, quantityNum(r.opening)));
+  return map;
+}
+
 /* «الإجماليات» — the new report: for every item, what entered, what left
-   and what remains across the chosen period. Opening sits in its own
-   column so وارد + افتتاحي − صادر = المتبقي always adds up. */
+   and what remains across the chosen period. «افتتاحي» is the balance the
+   item was created with; وارد/صادر count every other ledger row in the
+   period, so افتتاحي+وارد−صادر=المتبقي adds up over «كل الفترات». */
 function stockTotalsReport(filters = {}) {
-  const facts = stockMoveFacts({ ...filters, allMoves: true });
+  const facts = stockMoveFacts({ ...filters, allMoves: true, excludeDocTypes: ['opening'] });
+  const openings = stockOpeningBalances(filters);
+  facts.forEach((f) => { f.opening = openings.get(f.itemId) || 0; });
   const rows = facts
     .filter((f) => f.moves || f.opening || f.balance || f.current)
     .map((f) => ({

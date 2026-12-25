@@ -96,21 +96,19 @@
 .dr-tot.unit { background: var(--surface-2); }
 .dr-tot.unit::before { background: var(--info, #3b82f6); }
 
-/* V35 — the shared وارد/صادر/متبقي box: one wide card, a mini-grid inside */
+/* V35 — the shared وارد/صادر/متبقي box: one wide card holding a compact
+   table so headers and numbers stay on the same column lines everywhere */
 .dr-stot { grid-column: 1 / -1; }
-.dr-stot-grid {
-  display: grid; grid-template-columns: minmax(90px, 1.2fr) repeat(4, minmax(80px, 1fr));
-  gap: 4px 10px; margin-top: 6px; align-items: center;
-  font-size: 12.5px; font-weight: 700;
+.dr-stot-tbl { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12.5px; }
+.dr-stot-tbl th {
+  font-size: 11.5px; font-weight: 800; color: var(--muted-fg);
+  padding: 3px 8px; border-bottom: 1px solid var(--line, #e4e7ec); text-align: center;
 }
-.dr-stot-grid .h { font-size: 11.5px; font-weight: 800; color: var(--muted-fg); }
-.dr-stot-grid > span { color: var(--label-fg); }
-.dr-stot-grid > span.num { text-align: center; font-variant-numeric: tabular-nums; color: var(--ink); }
-.dr-stot-grid > span.pack { color: var(--muted-fg); font-style: normal; }
-.dr-stot-grid > span b { color: var(--brand-700); }
-@media (max-width: 900px) {
-  .dr-stot-grid { grid-template-columns: minmax(80px, 1.4fr) repeat(2, 1fr); }
-}
+.dr-stot-tbl th:first-child, .dr-stot-tbl td:first-child { text-align: start; }
+.dr-stot-tbl td { padding: 3px 8px; color: var(--label-fg); border-bottom: 1px solid var(--line, #f0f2f5); }
+.dr-stot-tbl td.num { text-align: center; font-variant-numeric: tabular-nums; color: var(--ink); }
+.dr-stot-tbl tr.pack td { color: var(--muted-fg); font-style: normal; }
+.dr-stot-tbl td b { color: var(--brand-700); }
 
 /* ---------------- the table ---------------- */
 #drTbl th.num, #drTbl td.num { text-align: center; font-variant-numeric: tabular-nums; }

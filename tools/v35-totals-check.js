@@ -118,19 +118,19 @@ app.whenReady().then(async () => {
   await sleep(2200);
   const ui = await js(`(() => {
     const stot = document.querySelector('#drTotals .dr-stot');
-    const grid = stot && stot.querySelector('.dr-stot-grid');
-    const rows = grid ? [...grid.children] : [];
-    const heads = rows.slice(0, 4).map(x => x.textContent.trim());
-    const tbl = document.getElementById('drTbl');
+    const tbl = stot && stot.querySelector('.dr-stot-tbl');
+    const heads = tbl ? [...tbl.querySelectorAll('thead th')].map(x => x.textContent.trim()) : [];
+    const bodyRows = tbl ? [...tbl.querySelectorAll('tbody tr')] : [];
+    const main = document.getElementById('drTbl');
     return {
       title: document.getElementById('drTitle').textContent,
       count: document.getElementById('drCount').textContent,
       box: !!stot,
       heads,
-      rowCount: grid ? Math.ceil(rows.length / 4) - 1 : 0,
-      firstDataRow: rows[4] ? rows[4].textContent.trim() : '',
-      colHeaders: tbl ? [...tbl.querySelectorAll('thead th')].map(x => x.textContent.trim()) : [],
-      bodyRows: tbl ? tbl.querySelectorAll('tbody tr').length : 0
+      rowCount: bodyRows.length,
+      firstDataRow: bodyRows[0] ? bodyRows[0].textContent.trim() : '',
+      colHeaders: main ? [...main.querySelectorAll('thead th')].map(x => x.textContent.trim()) : [],
+      bodyRows: main ? main.querySelectorAll('tbody tr').length : 0
     };
   })()`);
   check('الشاشة: تقرير «الإجماليات» يعمل', ui.title === 'الإجماليات' && ui.bodyRows > 0, ui);
@@ -156,10 +156,13 @@ app.whenReady().then(async () => {
   /* the daily report carries it too */
   await js(`document.querySelector('.nav-item[data-view="daily"]').click(); 1`);
   await sleep(1600);
-  const dailyUi = await js(`(() => ({
-    box: !!document.querySelector('#dUnitTotals .dr-stot'),
-    heads: (() => { const g=document.querySelector('#dUnitTotals .dr-stot-grid'); return g ? [...g.children].slice(0,5).map(x=>x.textContent.trim()) : []; })()
-  }))()`);
+  const dailyUi = await js(`(() => {
+    const t = document.querySelector('#dUnitTotals .dr-stot-tbl');
+    return {
+      box: !!document.querySelector('#dUnitTotals .dr-stot'),
+      heads: t ? [...t.querySelectorAll('thead th')].map(x => x.textContent.trim()) : []
+    };
+  })()`);
   check('الشاشة: التقرير اليومي يحمل نفس المربع', dailyUi.box === true, dailyUi);
   await shot('daily-report');
 
