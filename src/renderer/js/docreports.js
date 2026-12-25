@@ -83,7 +83,8 @@
     /* V14 — the unit text lives INSIDE the table's own quantity columns.
        «total» = only the grand total («الإجمالي: 50 كيس + 40 علبة»).
        «goods» = adds سليم/تالف. «inout» = adds صادر/وارد. */
-    unitDetail: 'total'
+    unitDetail: 'total',
+    showOpening: true   // V35.1 — «افتتاحي» column inside the totals box
   };
 
   const ref = { items: [], byId: {}, parties: [], warehouses: [], categories: [] };
@@ -108,6 +109,7 @@
         if (raw.modes && typeof raw.modes === 'object') state.modes = raw.modes;
         if (raw.unitDetail === 'split' || raw.unitDetail === 'goods' || raw.unitDetail === 'inout') state.unitDetail = 'split';
         else state.unitDetail = 'total';
+        if (typeof raw.showOpening === 'boolean') state.showOpening = raw.showOpening;
       }
     } catch (e) { /* a blocked storage never breaks the report */ }
     state.mode = defaultMode(state.kind);
@@ -118,7 +120,7 @@
         kind: state.kind, paper: state.paper, orient: state.orient,
         warehouseMode: state.warehouseMode, includeZero: state.includeZero,
         buckets: state.buckets, cols: state.cols, colOrder: state.colOrder, modes: state.modes,
-        unitDetail: state.unitDetail
+        unitDetail: state.unitDetail, showOpening: state.showOpening
       }));
     } catch (e) { /* ignore */ }
   }
@@ -955,17 +957,19 @@
   function stockTotalsHtml() {
     const st = state.res && state.res.stockTotals;
     if (!st || !window.SamReportTotals) return '';
-    return SamReportTotals.cardsHtml(st);
+    return SamReportTotals.cardsHtml(st, {
+      showOpening: state.showOpening !== false, canToggle: true
+    });
   }
   function stockTotalsTable() {
     const st = state.res && state.res.stockTotals;
     if (!st || !window.SamReportTotals) return '';
-    return SamReportTotals.tableHtml(st);
+    return SamReportTotals.tableHtml(st, { showOpening: state.showOpening !== false });
   }
   function stockTotalsMeta() {
     const st = state.res && state.res.stockTotals;
     if (!st || !window.SamReportTotals) return [];
-    return SamReportTotals.metaRows(st);
+    return SamReportTotals.metaRows(st, { showOpening: state.showOpening !== false });
   }
 
   function totalsHtml() {
@@ -1582,6 +1586,12 @@
     document.getElementById('drNoCols').addEventListener('click', () => setAllCols(false));
     const resetBtn = document.getElementById('drResetCols');
     if (resetBtn) resetBtn.addEventListener('click', resetCols);
+    /* V35.1 — the «إظهار الافتتاحي» checkbox inside the totals box */
+    refs.totals.addEventListener('change', (e) => {
+      if (!e.target.classList || !e.target.classList.contains('dr-stot-open')) return;
+      state.showOpening = e.target.checked === true;
+      writeStore(); paint();
+    });
     refs.tbl.addEventListener('click', (e) => {
       const td = e.target.closest('td[data-drill]');
       if (!td) return;

@@ -5636,8 +5636,9 @@ function aggregateStockTotals(facts) {
   const cartonItems = []; const bagItems = []; const unitGroups = new Map();
   facts.forEach((f) => {
     const u = f.baseUnit || 'حبة';
-    if (!units.has(u)) units.set(u, { unit: u, inQty: 0, outQty: 0, balance: 0, current: 0 });
+    if (!units.has(u)) units.set(u, { unit: u, opening: 0, inQty: 0, outQty: 0, balance: 0, current: 0 });
     const U = units.get(u);
+    U.opening += f.opening || 0;
     U.inQty += f.inP; U.outQty += f.outP; U.balance += f.balance; U.current += f.current;
     if (f.perCarton > 0) cartonItems.push(f);
     if (f.perBag > 0) bagItems.push(f);
@@ -5647,36 +5648,41 @@ function aggregateStockTotals(facts) {
     }
   });
   const unitList = [...units.values()].map((u) => ({
-    unit: u.unit, inQty: q4(u.inQty), outQty: q4(u.outQty),
+    unit: u.unit, opening: q4(u.opening),
+    inQty: q4(u.inQty), outQty: q4(u.outQty),
     balance: q4(u.balance), current: q4(u.current)
   }));
   const packs = [];
   /* conv(f) returns every figure already expressed in that packing */
   const packRow = (key, label, list, conv) => {
     if (!list.length) return;
-    const row = { key, label, inQty: 0, outQty: 0, balance: 0, current: 0 };
+    const row = { key, label, opening: 0, inQty: 0, outQty: 0, balance: 0, current: 0 };
     list.forEach((f) => {
       const p = conv(f);
-      row.inQty += p.in; row.outQty += p.out;
+      row.opening += p.open; row.inQty += p.in; row.outQty += p.out;
       row.balance += p.bal; row.current += p.cur;
     });
-    row.inQty = q4(row.inQty); row.outQty = q4(row.outQty);
+    row.opening = q4(row.opening); row.inQty = q4(row.inQty); row.outQty = q4(row.outQty);
     row.balance = q4(row.balance); row.current = q4(row.current);
     packs.push(row);
   };
   packRow('cartons', 'كراتين', cartonItems,
-    (f) => ({ in: f.inC, out: f.outC, bal: f.balance / f.perCarton, cur: f.current / f.perCarton }));
+    (f) => ({ open: (f.opening || 0) / f.perCarton, in: f.inC, out: f.outC, bal: f.balance / f.perCarton, cur: f.current / f.perCarton }));
   packRow('bags', 'أكياس', bagItems,
-    (f) => ({ in: f.inB, out: f.outB, bal: f.balance / f.perBag, cur: f.current / f.perBag }));
+    (f) => ({ open: (f.opening || 0) / f.perBag, in: f.inB, out: f.outB, bal: f.balance / f.perBag, cur: f.current / f.perBag }));
   unitGroups.forEach((list, label) => {
     packRow(`unit:${label}`, label, list,
-      (f) => ({ in: f.inP / f.perUnit, out: f.outP / f.perUnit, bal: f.balance / f.perUnit, cur: f.current / f.perUnit }));
+      (f) => ({ open: (f.opening || 0) / f.perUnit, in: f.inP / f.perUnit, out: f.outP / f.perUnit, bal: f.balance / f.perUnit, cur: f.current / f.perUnit }));
   });
   return { units: unitList, packs };
 }
 
 function stockTotals(filters = {}) {
   const facts = stockMoveFacts(filters);
+  if (filters.creationOpening === true) {
+    const openings = stockOpeningBalances(filters);
+    facts.forEach((f) => { f.opening = openings.get(f.itemId) || 0; });
+  }
   const agg = aggregateStockTotals(facts);
   const from = String(filters.dateFrom || '').trim();
   const to = String(filters.dateTo || '').trim();
@@ -5701,7 +5707,7 @@ function reportStockTotals(kind, filters = {}) {
   /* «الإجماليات» counts every ledger row so its table and its totals box
      agree — opening rows live in the report's افتتاحي column instead */
   if (kind === 'stock_totals') {
-    return stockTotals({ ...filters, allMoves: true, excludeDocTypes: ['opening'] });
+    return stockTotals({ ...filters, allMoves: true, excludeDocTypes: ['opening'], creationOpening: true });
   }
   const docTypes = STOCK_TOTALS_KIND_DOC_TYPES[kind];
   return stockTotals(docTypes ? { ...filters, docTypes } : filters);

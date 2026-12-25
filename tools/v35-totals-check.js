@@ -134,9 +134,20 @@ app.whenReady().then(async () => {
     };
   })()`);
   check('الشاشة: تقرير «الإجماليات» يعمل', ui.title === 'الإجماليات' && ui.bodyRows > 0, ui);
-  check('الشاشة: مربع الوارد/الصادر/المتبقي ظاهر', ui.box && ui.heads[0] === 'الوحدة' && ui.heads.length === 4, ui.heads);
+  check('الشاشة: مربع الوارد/الصادر/المتبقي ظاهر', ui.box && ui.heads[0] === 'الوحدة'
+    && ui.heads.includes('وارد') && ui.heads.includes('صادر') && ui.heads.includes('المتبقي'), ui.heads);
   check('الشاشة: جدول الإجماليات فيه أعمدة افتتاحي/وارد/صادر/متبقي',
     ui.colHeaders.join('|').includes('افتتاحي') && ui.colHeaders.join('|').includes('المتبقي'), ui.colHeaders);
+  /* the opening column is optional: unticking the box checkbox hides it */
+  await js(`(() => { const c = document.querySelector('#drTotals .dr-stot-open'); if (c) { c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); } return 1; })()`);
+  await sleep(600);
+  const uiNoOpen = await js(`(() => {
+    const t = document.querySelector('#drTotals .dr-stot-tbl');
+    return t ? [...t.querySelectorAll('thead th')].map(x => x.textContent.trim()) : [];
+  })()`);
+  check('الشاشة: إلغاء «إظهار الافتتاحي» يخفي عمود المربع', uiNoOpen.length === 4 && !uiNoOpen.includes('افتتاحي'), uiNoOpen);
+  await js(`(() => { const c = document.querySelector('#drTotals .dr-stot-open'); if (c) { c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); } return 1; })()`);
+  await sleep(600);
   await shot('totals-report');
 
   /* a document report carries the same box */

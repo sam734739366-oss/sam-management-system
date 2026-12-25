@@ -30,23 +30,33 @@
     if (!st) return [];
     const out = (st.units || []).map((u) => ({
       key: `u:${u.unit}`, label: u.unit, pack: false,
-      inQty: u.inQty, outQty: u.outQty, balance: u.balance, current: u.current
+      opening: u.opening, inQty: u.inQty, outQty: u.outQty, balance: u.balance, current: u.current
     }));
     (st.packs || []).forEach((p) => out.push({
       key: p.key, label: p.label, pack: true,
-      inQty: p.inQty, outQty: p.outQty, balance: p.balance, current: p.current
+      opening: p.opening, inQty: p.inQty, outQty: p.outQty, balance: p.balance, current: p.current
     }));
     return out;
+  }
+
+  /* the opening column appears only when the caller asks AND some unit
+     actually carries an opening figure — an all-zero column is noise */
+  function showOpening(list, opts, balOnly) {
+    return opts.showOpening === true && !balOnly
+      && list.some((r) => n(r.opening) !== 0);
   }
 
   /* opts:
      · title        — the bold caption («الإجماليات — وارد · صادر · متبقي…»)
      · balanceOnly  — stock snapshot: hide وارد/صادر
      · balanceHead  — the balance column's header («المتبقي»، «رصيد 2026-…»)
-     · showCurrent  — adds a «المتبقي الحالي» column (the daily report) */
+     · showCurrent  — adds a «المتبقي الحالي» column (the daily report)
+     · showOpening  — adds an «افتتاحي» column before وارد (user's choice)
+     · canToggle    — draws the «إظهار الافتتاحي» checkbox inside the card */
   function heads(opts) {
     const o = opts || {};
     const h = ['الوحدة'];
+    if (o.showOpening === true) h.push('افتتاحي');
     if (!o.balanceOnly && o.showInOut !== false) h.push('وارد', 'صادر');
     h.push(o.balanceHead || 'المتبقي');
     if (o.showCurrent) h.push('المتبقي الحالي');
@@ -57,6 +67,7 @@
     const o = opts || {};
     const td = [];
     td.push(`<td>${esc(r.label)}</td>`);
+    if (o.showOpening === true) td.push(`<td class="num">${qty(r.opening)}</td>`);
     if (!o.balanceOnly && o.showInOut !== false) {
       td.push(`<td class="num">${qty(r.inQty)}</td><td class="num">${qty(r.outQty)}</td>`);
     }
@@ -73,10 +84,17 @@
     if (!list.length) return '';
     const o = opts || {};
     const balOnly = st.balanceOnly === true || o.balanceOnly === true;
-    const headOpts = Object.assign({}, o, { balanceOnly: balOnly });
+    const hasOpen = list.some((r) => n(r.opening) !== 0);
+    const headOpts = Object.assign({}, o, {
+      balanceOnly: balOnly,
+      showOpening: showOpening(list, o, balOnly)
+    });
     const thead = `<thead><tr>${heads(headOpts).map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>`;
     const body = list.map((r) => `<tr${r.pack ? ' class="pack"' : ''}>${cells(r, headOpts)}</tr>`).join('');
-    return `<div class="dr-tot unit dr-stot"><span class="lbl">${esc(o.title || 'الإجماليات — وارد · صادر · متبقي لكل وحدة')}</span>`
+    const toggle = o.canToggle === true && hasOpen
+      ? `<label class="dr-stot-openchk"><input type="checkbox" class="dr-stot-open"${headOpts.showOpening ? ' checked' : ''}> إظهار الافتتاحي</label>`
+      : '';
+    return `<div class="dr-tot unit dr-stot"><span class="lbl">${esc(o.title || 'الإجماليات — وارد · صادر · متبقي لكل وحدة')}${toggle}</span>`
       + `<table class="dr-stot-tbl">${thead}<tbody>${body}</tbody></table></div>`;
   }
 
@@ -86,7 +104,10 @@
     if (!list.length) return '';
     const o = opts || {};
     const balOnly = st.balanceOnly === true || o.balanceOnly === true;
-    const headOpts = Object.assign({}, o, { balanceOnly: balOnly });
+    const headOpts = Object.assign({}, o, {
+      balanceOnly: balOnly,
+      showOpening: showOpening(list, o, balOnly)
+    });
     const thead = `<thead><tr>${heads(headOpts).map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>`;
     const body = list.map((r) => `<tr${r.pack ? ' class="pack"' : ''}>${cells(r, headOpts)}</tr>`).join('');
     return `<div class="dr-unit-summary" style="margin-top:4mm"><b>${esc(o.title || 'الإجماليات — وارد · صادر · متبقي لكل وحدة')}</b>`
@@ -99,8 +120,10 @@
     if (!list.length) return [];
     const o = opts || {};
     const balOnly = st.balanceOnly === true || o.balanceOnly === true;
+    const withOpen = showOpening(list, o, balOnly);
     const out = [];
     list.forEach((r) => {
+      if (withOpen) out.push([`إجمالي افتتاحي ${r.label}`, qty(r.opening)]);
       if (!balOnly && o.showInOut !== false) {
         out.push([`إجمالي وارد ${r.label}`, qty(r.inQty)]);
         out.push([`إجمالي صادر ${r.label}`, qty(r.outQty)]);

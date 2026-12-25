@@ -109,6 +109,12 @@
 .dr-stot-tbl td.num { text-align: center; font-variant-numeric: tabular-nums; color: var(--ink); }
 .dr-stot-tbl tr.pack td { color: var(--muted-fg); font-style: normal; }
 .dr-stot-tbl td b { color: var(--brand-700); }
+.dr-stot-openchk {
+  display: inline-flex; align-items: center; gap: 5px; margin-inline-start: 10px;
+  font-size: 11.5px; font-weight: 700; color: var(--muted-fg); cursor: pointer;
+  vertical-align: middle;
+}
+.dr-stot-openchk input { accent-color: var(--brand); cursor: pointer; }
 
 /* ---------------- the table ---------------- */
 #drTbl th.num, #drTbl td.num { text-align: center; font-variant-numeric: tabular-nums; }

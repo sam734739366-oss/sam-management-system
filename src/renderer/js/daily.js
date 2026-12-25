@@ -42,13 +42,14 @@
     /* V13 — the default is the GRAND TOTAL ONLY: incoming/outgoing columns
        (and with them the per-unit breakdown) appear only when the customer
        ticks them. */
-    const fallback = { showIncoming: false, showOutgoing: false, warehouseMode: 'detail' };
+    const fallback = { showIncoming: false, showOutgoing: false, warehouseMode: 'detail', showOpening: true };
     try {
       const saved = JSON.parse(window.localStorage.getItem(OPTIONS_KEY) || 'null');
       if (!saved || typeof saved !== 'object') return fallback;
       return {
         showIncoming: saved.showIncoming === true,
         showOutgoing: saved.showOutgoing === true,
+        showOpening: saved.showOpening !== false,
         warehouseMode: saved.warehouseMode === 'aggregate' || (!saved.warehouseMode && saved.itemTotalOnly === true)
           ? 'aggregate' : 'detail'
       };
@@ -59,6 +60,7 @@
       window.localStorage.setItem(OPTIONS_KEY, JSON.stringify({
         showIncoming: state.showIncoming,
         showOutgoing: state.showOutgoing,
+        showOpening: state.showOpening,
         warehouseMode: state.warehouseMode
       }));
     } catch (e) { /* a blocked storage never breaks the report */ }
@@ -75,6 +77,7 @@
     showGrand: true,     // the total of ALL the warehouses beside them
     showIncoming: initialOptions.showIncoming,
     showOutgoing: initialOptions.showOutgoing,
+    showOpening: initialOptions.showOpening,
     warehouseMode: initialOptions.warehouseMode,
     from: SamUI.today(),
     to: SamUI.today(),
@@ -537,7 +540,9 @@
     host.innerHTML = SamReportTotals.cardsHtml(state.stockTotals, {
       title: 'الإجماليات — وارد · صادر · متبقي لكل وحدة',
       balanceHead: view.showAsOf ? view.asOfLabel : 'رصيد الفترة',
-      showCurrent: true
+      showCurrent: true,
+      showOpening: state.showOpening !== false,
+      canToggle: true
     });
   }
 
@@ -972,7 +977,8 @@
     return SamReportTotals.tableHtml(state.stockTotals, {
       title: 'الإجماليات — وارد · صادر · متبقي لكل وحدة',
       balanceHead: layout && layout.showAsOf ? layout.asOfLabel : 'رصيد الفترة',
-      showCurrent: true
+      showCurrent: true,
+      showOpening: state.showOpening !== false
     });
   }
 
@@ -1111,7 +1117,7 @@
         /* V9 — the same per-unit totals the screen and the paper carry */
         ...((res.totalsByUnit || []).map((u) => [`إجمالي ${u.unit} — متبقي`, SamDB.fmt(u.balance)])),
         /* V35 — plus every unit AND packing's وارد/صادر/متبقي */
-        ...(window.SamReportTotals ? SamReportTotals.metaRows(state.stockTotals, { showCurrent: true }) : [])
+        ...(window.SamReportTotals ? SamReportTotals.metaRows(state.stockTotals, { showCurrent: true, showOpening: state.showOpening !== false }) : [])
       ],
       columns,
       rows: data,
@@ -1309,6 +1315,17 @@
   document.getElementById('dIncludeCustomer').addEventListener('change', async (e) => {
     state.includeCustomer = e.target.checked;
     await run();
+  });
+
+  /* V35.1 — «إظهار الافتتاحي» inside the shared totals box, main view
+     and report window alike (the choice is remembered) */
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (!t || !t.classList || !t.classList.contains('dr-stot-open')) return;
+    if (!t.closest('#dUnitTotals, #dwUnitTotals')) return;
+    state.showOpening = t.checked === true;
+    writeDailyOptions();
+    if (state.res) paint();
   });
 
   const btnWin = document.getElementById('btnDailyWindow');
