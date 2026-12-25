@@ -227,16 +227,17 @@
       // one list at a time — the old one goes away with the new one
       if (openCombo && openCombo !== this) openCombo.closeList();
       const r = this.input.getBoundingClientRect();
-      /* V34.2 — a searchable list follows its field but never grows wider
-         than the field or taller than a short laptop screen. */
-      const popW = Math.max(200, Math.min(r.width, 460, window.innerWidth - r.left - 8));
+      /* V34.3 — a list below a narrow filter field must stay wide enough for
+         full Arabic item names (no letter-by-letter stacking), while keeping
+         its right edge with the field in RTL and never leaving the screen. */
+      const popW = Math.min(Math.max(r.width, 360), 480, window.innerWidth - 16);
       this.pop.style.width = `${popW}px`;
       this.pop.style.minWidth = `${popW}px`;
       // keep the list on screen when the field sits near the bottom edge
       const spaceBelow = window.innerHeight - r.bottom;
       const spaceAbove = r.top;
       const flip = spaceBelow < 240 && spaceAbove > spaceBelow;
-      this.pop.style.left = `${r.left}px`;
+      this.pop.style.left = `${Math.max(8, Math.min(r.right - popW, window.innerWidth - popW - 8))}px`;
       this.pop.style.maxHeight = `${Math.max(160, Math.min(240, flip ? spaceAbove - 16 : spaceBelow - 16))}px`;
       this.pop.style.top = flip ? 'auto' : `${r.bottom + 6}px`;
       this.pop.style.bottom = flip ? `${window.innerHeight - r.top + 6}px` : 'auto';

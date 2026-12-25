@@ -842,7 +842,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 
 .combo-pop {
   position: fixed; z-index: 9600; display: none;
-  max-width: min(460px, calc(100vw - 24px));
+  max-width: min(480px, calc(100vw - 16px));
   max-height: 240px; overflow: auto; padding: 6px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -855,7 +855,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
   padding: 6px 9px; border-radius: 7px; cursor: pointer; font-size: var(--fs-lg);
 }
 .combo-opt .code { font-weight: 800; color: var(--brand); font-size: var(--fs-md); direction: ltr; flex: none; min-width: 40px; }
-.combo-opt .label { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+/* V34.3 — break only between words, never inside an Arabic word: the old
+   `anywhere` turned long item names into a vertical tower of single letters
+   when the filter box was narrow. */
+.combo-opt .label { font-weight: 700; color: var(--ink); overflow-wrap: break-word; word-break: normal; min-width: 0; }
 .combo-opt .sub { margin-inline-start: auto; font-size: var(--fs-sm); color: var(--muted-fg); font-weight: 600; white-space: nowrap; }
 .combo-opt:hover, .combo-opt.active { background: var(--brand-050); }
 .combo-opt.active .label { color: var(--brand-700); }

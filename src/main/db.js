@@ -3666,12 +3666,20 @@ function dailyReport(filters = {}) {
   const today = db.prepare("SELECT date('now','localtime') AS d").get().d;
   /* V7 — the report takes a PERIOD, not a single day. The old single date
      still works: it becomes a period of one day. */
+  /* V34.5 — «كل الفترات» is an explicit choice, not an empty date that
+     silently becomes today. Old callers that omit both dates still get today. */
+  const allPeriods = filters.allPeriods === true;
   let from = (filters.dateFrom || '').trim();
   let to = (filters.dateTo || '').trim();
   const one = (filters.date || '').trim();
-  if (!from && !to) { from = one || today; to = one || today; }
-  if (!from) from = to;
-  if (!to) to = from;
+  if (!allPeriods) {
+    if (!from && !to) { from = one || today; to = one || today; }
+    if (!from) from = to;
+    if (!to) to = from;
+  } else {
+    from = '';
+    to = '';
+  }
   const wanted = Array.isArray(filters.buckets) && filters.buckets.length
     ? filters.buckets.filter((b) => BUCKETS.includes(b)) : ['good'];
   const buckets = wanted.length ? wanted : BUCKETS.slice();
@@ -3706,14 +3714,16 @@ function dailyReport(filters = {}) {
   const catParams = cats.slice();
   const extraSql = extra.length ? 'AND ' + extra.join(' AND ') : '';
 
+  const dateWhere = allPeriods ? '1=1' : 'm.move_date BETWEEN ? AND ?';
+  const dateParams = allPeriods ? [] : [from, to];
   const moves = db.prepare(`
     SELECT m.item_id AS itemId, m.warehouse_id AS warehouseId,
            SUM(CASE WHEN m.piece_delta>0 THEN m.piece_delta ELSE 0 END) AS inQty,
            SUM(CASE WHEN m.piece_delta<0 THEN -m.piece_delta ELSE 0 END) AS outQty
     FROM stock_moves m JOIN items i ON i.id = m.item_id
-    WHERE m.move_date BETWEEN ? AND ? AND m.bucket IN (${ph}) ${custWhere} ${openWhere} ${extraSql} ${catWhere}
+    WHERE ${dateWhere} AND m.bucket IN (${ph}) ${custWhere} ${openWhere} ${extraSql} ${catWhere}
     GROUP BY m.item_id, m.warehouse_id
-  `).all(from, to, ...buckets, ...extraParams, ...catParams);
+  `).all(...dateParams, ...buckets, ...extraParams, ...catParams);
 
   const bal = db.prepare(`
     SELECT m.item_id AS itemId, m.warehouse_id AS warehouseId,
@@ -3722,6 +3732,18 @@ function dailyReport(filters = {}) {
     WHERE m.bucket IN (${ph}) ${custWhere} ${extraSql} ${catWhere}
     GROUP BY m.item_id, m.warehouse_id
   `).all(...buckets, ...extraParams, ...catParams);
+
+  /* V34.5 — the balance AS IT STOOD at the end of the chosen date, kept
+     beside the live current balance (`bal`). «كل الفترات» has no date cut,
+     so its as-of balance is the live one and the extra column stays hidden. */
+  const asOfDate = allPeriods ? '' : to;
+  const balAtDate = db.prepare(`
+    SELECT m.item_id AS itemId, m.warehouse_id AS warehouseId,
+           SUM(m.piece_delta) AS balanceAtDate
+    FROM stock_moves m JOIN items i ON i.id = m.item_id
+    WHERE m.bucket IN (${ph}) ${custWhere} ${asOfDate ? 'AND m.move_date <= ?' : ''} ${extraSql} ${catWhere}
+    GROUP BY m.item_id, m.warehouse_id
+  `).all(...buckets, ...(asOfDate ? [asOfDate] : []), ...extraParams, ...catParams);
 
   /* the opening, kept apart so it can be shown on request without ever
      being mixed into the period's own movements */
@@ -3735,6 +3757,7 @@ function dailyReport(filters = {}) {
 
   const mvMap = {}; moves.forEach((r) => (mvMap[`${r.itemId}:${r.warehouseId}`] = r));
   const balMap = {}; bal.forEach((r) => (balMap[`${r.itemId}:${r.warehouseId}`] = r.balance));
+  const balAtMap = {}; balAtDate.forEach((r) => (balAtMap[`${r.itemId}:${r.warehouseId}`] = r.balanceAtDate));
   const openMap = {}; openRows.forEach((r) => (openMap[`${r.itemId}:${r.warehouseId}`] = r.opening));
 
   const allWhs = listWarehouses().map((w) => ({ id: w.id, code: w.code, name: w.name, location: w.location || '' }));
@@ -3747,27 +3770,31 @@ function dailyReport(filters = {}) {
      ORDER BY code`
   ).all(...itemIds, ...catParams);
 
-  const warehouseTotals = {}; whs.forEach((w) => (warehouseTotals[w.id] = { inQty: 0, outQty: 0, balance: 0, opening: 0 }));
-  const grand = { inQty: 0, outQty: 0, balance: 0, opening: 0 };
+  const warehouseTotals = {}; whs.forEach((w) => (warehouseTotals[w.id] = { inQty: 0, outQty: 0, balance: 0, balanceAtDate: 0, opening: 0 }));
+  const grand = { inQty: 0, outQty: 0, balance: 0, balanceAtDate: 0, opening: 0 };
 
   const rows = items.map((it) => {
-    const cells = {}; let totalIn = 0, totalOut = 0, totalBalance = 0, totalOpening = 0;
+    const cells = {}; let totalIn = 0, totalOut = 0, totalBalance = 0, totalBalanceAtDate = 0, totalOpening = 0;
     for (const w of whs) {
       const mv = mvMap[`${it.id}:${w.id}`] || { inQty: 0, outQty: 0 };
       const balance = balMap[`${it.id}:${w.id}`] || 0;
+      const balanceAtDate = balAtMap[`${it.id}:${w.id}`] || 0;
       const opening = openMap[`${it.id}:${w.id}`] || 0;
-      cells[w.id] = { inQty: mv.inQty, outQty: mv.outQty, balance, opening };
-      totalIn += mv.inQty; totalOut += mv.outQty; totalBalance += balance; totalOpening += opening;
+      cells[w.id] = { inQty: mv.inQty, outQty: mv.outQty, balance, balanceAtDate, opening };
+      totalIn += mv.inQty; totalOut += mv.outQty; totalBalance += balance; totalBalanceAtDate += balanceAtDate;
+      totalOpening += opening;
       warehouseTotals[w.id].inQty += mv.inQty;
       warehouseTotals[w.id].outQty += mv.outQty;
       warehouseTotals[w.id].balance += balance;
+      warehouseTotals[w.id].balanceAtDate += balanceAtDate;
       warehouseTotals[w.id].opening += opening;
     }
-    grand.inQty += totalIn; grand.outQty += totalOut; grand.balance += totalBalance; grand.opening += totalOpening;
+    grand.inQty += totalIn; grand.outQty += totalOut; grand.balance += totalBalance;
+    grand.balanceAtDate += totalBalanceAtDate; grand.opening += totalOpening;
     return {
       itemId: it.id, itemCode: it.code, itemName: it.name, baseUnit: it.base_unit, category: it.category,
       perCarton: it.perCarton, perBag: it.perBag, unitLabel: it.unitLabel, perUnit: it.perUnit,
-      cells, totalIn, totalOut, totalBalance, totalOpening
+      cells, totalIn, totalOut, totalBalance, totalBalanceAtDate, totalOpening
     };
   });
 
@@ -3776,19 +3803,27 @@ function dailyReport(filters = {}) {
   const unitMap = {};
   rows.forEach((r) => {
     const u = r.baseUnit || 'حبة';
-    if (!unitMap[u]) unitMap[u] = { unit: u, inQty: 0, outQty: 0, balance: 0, opening: 0, items: 0, itemDetails: [] };
+    if (!unitMap[u]) unitMap[u] = { unit: u, inQty: 0, outQty: 0, balance: 0, balanceAtDate: 0, opening: 0, items: 0, itemDetails: [] };
     unitMap[u].inQty += r.totalIn; unitMap[u].outQty += r.totalOut;
-    unitMap[u].balance += r.totalBalance; unitMap[u].opening += r.totalOpening;
+    unitMap[u].balance += r.totalBalance; unitMap[u].balanceAtDate += r.totalBalanceAtDate;
+    unitMap[u].opening += r.totalOpening;
     unitMap[u].items += 1;
     unitMap[u].itemDetails.push({
       itemId: r.itemId, itemName: r.itemName, baseUnit: u,
       perCarton: r.perCarton, perBag: r.perBag, unitLabel: r.unitLabel, perUnit: r.perUnit,
-      inQty: r.totalIn, outQty: r.totalOut, balance: r.totalBalance, opening: r.totalOpening
+      inQty: r.totalIn, outQty: r.totalOut, balance: r.totalBalance,
+      balanceAtDate: r.totalBalanceAtDate, opening: r.totalOpening
     });
   });
   const totalsByUnit = Object.values(unitMap);
 
-  return { date: to, from, to, period: from === to ? 'day' : 'range', buckets, bucketLabels: buckets.map((b) => AR_BUCKET[b]), warehouses: whs, rows, warehouseTotals, grand, totalsByUnit, includeOpening: filters.includeOpening === true };
+  return {
+    date: to || today, from, to, asOfDate,
+    period: allPeriods ? 'all' : (from === to ? 'day' : 'range'),
+    buckets, bucketLabels: buckets.map((b) => AR_BUCKET[b]), warehouses: whs,
+    rows, warehouseTotals, grand, totalsByUnit,
+    includeOpening: filters.includeOpening === true
+  };
 }
 
 /* ------------------------------------------------------------------ *

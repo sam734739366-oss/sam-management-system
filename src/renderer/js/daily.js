@@ -534,7 +534,7 @@
        columns on. No more "كل الوحدات" cards mixing covers with ampoules. */
     let html = '';
     units.forEach((u) => {
-      const parts = [];
+      const parts = view.showAsOf ? [`${view.asOfLabel} ${SamDB.fmt(u.balanceAtDate)}`] : [];
       if (state.showIncoming) parts.push(`وارد ${SamDB.fmt(u.inQty)}`);
       if (state.showOutgoing) parts.push(`صادر ${SamDB.fmt(u.outQty)}`);
       if (state.includeOpening) parts.push(`افتتاحي ${SamDB.fmt(u.opening)}`);
@@ -568,6 +568,8 @@
       if (!fromEl.value) fromEl.value = state.from;
       fromEl.addEventListener('change', () => {
         state.from = fromEl.value || state.from;
+        state.period = 'custom';
+        paintDailyPeriods();
         run();
       });
     }
@@ -575,6 +577,8 @@
       if (!toEl.value) toEl.value = state.to;
       toEl.addEventListener('change', () => {
         state.to = toEl.value || state.to;
+        state.period = 'custom';
+        paintDailyPeriods();
         run();
       });
     }
@@ -632,6 +636,7 @@
       res = await SamDB.call('dailyReport', {
         dateFrom: state.from,
         dateTo: state.to,
+        allPeriods: state.period === 'all' && !state.from && !state.to,
         buckets,
         includeCustomer: state.includeCustomer,
         /* V9 — the same filters as the document reports, and the opening
@@ -684,6 +689,7 @@
   /** the period in one line: «2026-11-01 → 2026-11-13» or just the day */
   function periodLabel(res) {
     if (!res) return '';
+    if (res.period === 'all') return 'كل الفترات';
     const from = res.from || res.date;
     const to = res.to || res.date;
     return from === to ? from : `${from} → ${to}`;
@@ -735,14 +741,17 @@
     const res = state.res;
     if (!res) return null;
     const whs = shownWarehouses();
-    const totals = { inQty: 0, outQty: 0, balance: 0, opening: 0 };
+    const totals = { inQty: 0, outQty: 0, balance: 0, balanceAtDate: 0, opening: 0 };
     whs.forEach((w) => {
       const values = res.warehouseTotals[w.id] || {};
       MOVEMENTS.forEach((m) => { totals[m.key] += SamDB.n(values[m.key]); });
+      totals.balanceAtDate += SamDB.n(values.balanceAtDate);
       totals.opening += SamDB.n(values.opening);
     });
     const perWarehouse = effectiveWarehouseMode() === 'detail';
     const kinds = packKinds();
+    const asOfDate = res.asOfDate || '';
+    const asOf = asOfDate || res.to || res.date;
     return {
       res,
       whs,
@@ -753,17 +762,35 @@
       withGrand: perWarehouse ? state.showGrand : true,
       grandLabel: grandWarehouseLabel(),
       scopeLabel: warehouseScopeLabel(),
+      showAsOf: !!asOfDate,
+      asOfLabel: asOfDate ? `رصيد ${asOfDate}` : 'الرصيد حتى الآن',
       movements: activeMovements(),
       totals
     };
   }
 
-  function movementCells(values, layout, print, grand) {
+  /** The as-of-date balance sits immediately BEFORE the current «المتبقي». */
+  function asOfCell(values, print, bold) {
+    const v = SamDB.n(values.balanceAtDate);
+    const num = SamDB.fmt(v);
+    return `<td class="num qty${v < 0 ? ' minus' : ''}">${bold && !print ? `<b>${num}</b>` : num}</td>`;
+  }
+  function movementHeadCells(layout, total, print) {
+    return layout.movements.map((m) => {
+      const width = print ? '' : ` style="width:${total ? 104 : 96}px"`;
+      const th = `<th${width}>${total ? m.totalLabel : m.label}</th>`;
+      return total && m.key === 'balance' && layout.showAsOf
+        ? `<th${width}>${esc(layout.asOfLabel)}</th>${th}` : th;
+    }).join('');
+  }
+
+  function movementCells(values, layout, print, grand, withAsOf) {
     return layout.movements.map((m) => {
       const value = SamDB.n(values[m.key]);
       if (m.key === 'balance') {
         const number = SamDB.fmt(value);
-        return `<td class="num qty${value < 0 ? ' minus' : ''}">${grand && !print ? `<b>${number}</b>` : number}</td>`;
+        return ((grand || withAsOf) && layout.showAsOf ? asOfCell(values, print, false) : '')
+          + `<td class="num qty${value < 0 ? ' minus' : ''}">${grand && !print ? `<b>${number}</b>` : number}</td>`;
       }
       const tone = m.key === 'inQty' ? 'plus' : 'minus';
       return `<td class="num ${value ? `qty ${tone}` : 'dim'}">${!print && !value ? '—' : SamDB.fmt(value)}</td>`;
@@ -781,19 +808,16 @@
   function tableHead(layout, print) {
     const packCols = layout.packsOn ? layout.kinds.length : 0;
     const whSpan = layout.movements.length + packCols;
+    const grandExtra = layout.showAsOf && layout.movements.some((m) => m.key === 'balance') ? 1 : 0;
     const itemStyle = print ? ' style="width:132px"' : ' style="min-width:170px"';
     const unitStyle = print ? '' : ' style="width:74px"';
     const head1 = `<th rowspan="2"${itemStyle}>الصنف</th><th rowspan="2"${unitStyle}>الوحدة</th>`
       + (layout.perWarehouse ? layout.whs.map((w) => `<th colspan="${whSpan}" class="grp">${esc(w.name)}${!print && w.location ? ` — ${esc(w.location)}` : ''}</th>`).join('') : '')
-      + (layout.withGrand ? `<th colspan="${layout.movements.length}" class="grp">${esc(layout.grandLabel)}</th>` : '')
+      + (layout.withGrand ? `<th colspan="${layout.movements.length + grandExtra}" class="grp">${esc(layout.grandLabel)}</th>` : '')
       + (layout.packsOn ? `<th colspan="${layout.kinds.length}" class="grp">الكراتين والأكياس</th>` : '');
-    const movementHead = (total) => layout.movements.map((m) => {
-      const width = print ? '' : ` style="width:${total ? 104 : 96}px"`;
-      return `<th${width}>${total ? m.totalLabel : m.label}</th>`;
-    }).join('');
     const packsHead = () => layout.packsOn ? layout.kinds.map((k) => `<th${print ? '' : ' style="width:118px"'}>${esc(k.label)}</th>`).join('') : '';
-    const head2 = (layout.perWarehouse ? layout.whs.map(() => movementHead(false) + packsHead()).join('') : '')
-      + (layout.withGrand ? movementHead(true) : '') + packsHead();
+    const head2 = (layout.perWarehouse ? layout.whs.map(() => movementHeadCells(layout, false, print) + packsHead()).join('') : '')
+      + (layout.withGrand ? movementHeadCells(layout, true, print) : '') + packsHead();
     return { head1, head2 };
   }
 
@@ -804,7 +828,7 @@
         const values = r.cells[w.id] || {};
         return movementCells(values, layout, print, false) + packCells(item, values.balance, layout);
       }).join('') : '';
-      const grandValues = { inQty: r.totalIn, outQty: r.totalOut, balance: r.totalBalance };
+      const grandValues = { inQty: r.totalIn, outQty: r.totalOut, balance: r.totalBalance, balanceAtDate: r.totalBalanceAtDate };
       const grand = layout.withGrand ? movementCells(grandValues, layout, print, true) : '';
       const unit = print ? esc(r.baseUnit) : `<span class="unit-chip">${esc(r.baseUnit)}</span>`;
       return `<tr><td class="sam-item-cell">${itemCellHtml(r, print ? PIC_PRINT : PIC_SCREEN, print)}</td>`
@@ -816,12 +840,12 @@
     const sums = layout.perWarehouse ? layout.whs.map((w) => {
       const values = resValues(layout.res, w.id);
       return `<tr><td><b>${esc(w.name)}</b>${!print && w.location ? ` <span class="dim">— ${esc(w.location)}</span>` : ''}</td>`
-        + movementCells(values, layout, print, false) + '</tr>';
+        + movementCells(values, layout, print, false, true) + '</tr>';
     }).join('') : '';
     const grand = `<tr class="tot-row"><td><b>${esc(layout.grandLabel)}</b></td>`
-      + layout.movements.map((m) => `<td class="num"><b>${SamDB.fmt(layout.totals[m.key])}</b></td>`).join('') + '</tr>';
+      + movementCells(layout.totals, layout, print, true) + '</tr>';
     return `<thead><tr><th>${layout.perWarehouse ? 'المخزن' : 'الإجمالي'}</th>`
-      + layout.movements.map((m) => `<th>${m.label}</th>`).join('') + '</tr></thead>'
+      + movementHeadCells(layout, true, print) + '</tr></thead>'
       + `<tbody>${sums}${grand}</tbody>`;
   }
 
@@ -830,7 +854,8 @@
   }
 
   function emptyHint(layout) {
-    const parts = ['غيّر الفترة أو أظهر كل الأصناف. «المتبقي» يحسب من كل الحركات السابقة'];
+    const parts = ['غيّر الفترة أو أظهر كل الأصناف. «المتبقي» يحسب من كل الحركات'];
+    if (layout && layout.showAsOf) parts.push(`و«${layout.asOfLabel}» من الحركات حتى نهاية التاريخ المختار`);
     if (state.showIncoming) parts.push('و«وارد الفترة» من حركات الفترة فقط');
     if (state.showOutgoing) parts.push('و«صادر الفترة» من حركات الفترة فقط');
     return parts.join('، ') + '.';
@@ -852,7 +877,9 @@
     if (summaryTitle) summaryTitle.textContent = layout && !layout.perWarehouse ? 'إجمالي المخازن' : 'ملخص المخازن وإجماليها';
     const note = document.querySelector('#v-daily > .foot-note');
     if (note) {
-      const parts = ['«المتبقي» رصيد الصنف في المخزن بعد كل الحركات'];
+      const parts = [layout && layout.showAsOf
+        ? `«${layout.asOfLabel}» هو إجمالي ما كان متبقياً في المخازن حتى نهاية التاريخ المختار، و«المتبقي» هو الرصيد الحالي بعد كل الحركات`
+        : '«المتبقي» رصيد الصنف بعد كل الحركات'];
       if (state.showIncoming) parts.push('«وارد الفترة» من حركات الفترة فقط');
       if (state.showOutgoing) parts.push('«صادر الفترة» من حركات الفترة فقط');
       parts.push(layout && layout.perWarehouse ? `المجموع في أسفل كل مخزن، والصف الأخير هو ${layout.grandLabel}` : `كل صنف يظهر مرة واحدة بإجمالي ${warehouseScopeLabel()}`);
@@ -888,7 +915,7 @@
     if (t.kpis) {
       const balance = `<div class="kpi gold tone-produce"><span class="t3d tone-produce"><svg class="ic"><use href="#i-archive-box"/></svg></span>
         <span class="k-top">إجمالي المتبقي في ${esc(layout.scopeLabel)}</span><span class="k-val">${SamDB.fmt(totals.balance)}</span>
-        <span class="k-note">${esc(state.whFilter ? 'المخزن المختار' : `${layout.whs.length} مخازن`)} · ${esc(periodLabel(res))}</span></div>`;
+        <span class="k-note">${layout.showAsOf ? `${esc(layout.asOfLabel)}: ${SamDB.fmt(totals.balanceAtDate)} · ` : ''}المتبقي الحالي ${SamDB.fmt(totals.balance)}</span></div>`;
       const incoming = state.showIncoming ? `<div class="kpi tone-gin"><span class="t3d tone-gin"><svg class="ic"><use href="#i-in"/></svg></span>
         <span class="k-top">وارد الفترة</span><span class="k-val">${SamDB.fmt(totals.inQty)}</span>
         <span class="k-note">وارد من ${esc(periodLabel(res))}</span></div>` : '';
@@ -903,7 +930,8 @@
 
     if (t.foot) {
       t.foot.innerHTML = `<span>عدد الأصناف: <b>${SamDB.fmt(rows.length)}</b></span>`
-        + `<span>إجمالي المتبقي: <b class="big">${SamDB.fmt(totals.balance)}</b></span>`
+        + (layout.showAsOf ? `<span>${esc(layout.asOfLabel)}: <b>${SamDB.fmt(totals.balanceAtDate)}</b></span>` : '')
+        + `<span>إجمالي المتبقي الحالي: <b class="big">${SamDB.fmt(totals.balance)}</b></span>`
         + (state.showIncoming ? `<span>وارد الفترة: <b>${SamDB.fmt(totals.inQty)}</b></span>` : '')
         + (state.showOutgoing ? `<span>صادر الفترة: <b>${SamDB.fmt(totals.outQty)}</b></span>` : '')
         + `<span class="dim">الوحدة: ${esc([...new Set(rows.map((r) => r.baseUnit))].join(' / ') || '—')}</span>`
@@ -928,12 +956,12 @@
     if (!units.length) return '';
     const rows = units.map((u) => {
       return `<tr><td>${esc(u.unit)}</td>`
-      + layout.movements.map((m) => `<td>${SamDB.fmt(u[m.key])}</td>`).join('')
+      + movementCells(u, layout, true, false, true)
       + (state.includeOpening ? `<td>${SamDB.fmt(u.opening)}</td>` : '') + '</tr>';
     }).join('');
     return `<div class="dr-unit-summary" style="margin-top:4mm"><b>الإجماليات — كل شيء بوحدته</b>
       <table class="tbl" style="font-size:9pt">
-        <thead><tr><th>الوحدة</th>${layout.movements.map((m) => `<th>${m.label}</th>`).join('')}${state.includeOpening ? '<th>الافتتاحي</th>' : ''}</tr></thead>
+        <thead><tr><th>الوحدة</th>${movementHeadCells(layout, true, true)}${state.includeOpening ? '<th>الافتتاحي</th>' : ''}</tr></thead>
         <tbody>${rows}</tbody>
       </table></div>`;
   }
@@ -947,13 +975,14 @@
     return {
       title: 'التقرير اليومي',
       subtitle: `${labels} ${layout.perWarehouse ? 'كل مخزن' : 'لكل صنف'} — ${periodLabel(res)}`,
-      docRef: `DR-${res.from || res.date}`,
+      docRef: `DR-${res.period === 'all' ? 'all' : (res.from || res.date)}`,
       docRefLabel: 'رقم التقرير',
       head: [
         { k: 'الفترة', v: periodLabel(res) },
         { k: 'الحالات', v: (res.bucketLabels || []).join(' + ') },
         { k: 'عدد الأصناف', v: SamDB.fmt(rows.length) },
-        { k: 'إجمالي المتبقي', v: SamDB.fmt(totals.balance) }
+        ...(layout.showAsOf ? [{ k: layout.asOfLabel, v: SamDB.fmt(totals.balanceAtDate) }] : []),
+        { k: 'إجمالي المتبقي الحالي', v: SamDB.fmt(totals.balance) }
       ],
       bodyHtml: `
         <table class="tbl" style="font-size:8.5pt;width:100%;table-layout:fixed">
@@ -982,7 +1011,7 @@
     const node = SamUI.sheet(sheetOpts());
     const r = await SamUI.exportPdf(node, {
       landscape: true,
-      fileName: `SAM-Daily-${state.res.from || state.res.date}.pdf`
+      fileName: `SAM-Daily-${state.res.period === 'all' ? 'all' : (state.res.from || state.res.date)}.pdf`
     });
     if (r && r.ok) toast(`تم حفظ الملف: ${r.path}`, 'ok', 5200);
     else if (r && !r.canceled) toast(r.error || 'تعذّر حفظ الملف', 'bad');
@@ -1012,9 +1041,14 @@
         header: `${w.name} — ${k.label}`, key: `w${w.id}pack_${k.key}`
       }));
     });
-    if (layout.withGrand) layout.movements.forEach((m) => columns.push({
-      header: `${layout.scopeLabel} — ${m.totalLabel}`, key: totalKey[m.key], num: true, fmt: '#,##0'
-    }));
+    if (layout.withGrand) layout.movements.forEach((m) => {
+      if (m.key === 'balance' && layout.showAsOf) columns.push({
+        header: `${layout.scopeLabel} — ${layout.asOfLabel}`, key: 'allBalanceAtDate', num: true, fmt: '#,##0'
+      });
+      columns.push({
+        header: `${layout.scopeLabel} — ${m.totalLabel}`, key: totalKey[m.key], num: true, fmt: '#,##0'
+      });
+    });
     if (layout.packsOn) layout.kinds.forEach((k) => columns.push({
       header: `الكراتين والأكياس — ${k.label}`, key: `pack_${k.key}`
     }));
@@ -1030,6 +1064,7 @@
         });
       });
       if (layout.withGrand) layout.movements.forEach((m) => {
+        if (m.key === 'balance') values.allBalanceAtDate = SamDB.n(r.totalBalanceAtDate);
         values[totalKey[m.key]] = SamDB.n(m.key === 'inQty' ? r.totalIn : m.key === 'outQty' ? r.totalOut : r.totalBalance);
       });
       if (layout.packsOn) layout.kinds.forEach((k) => {
@@ -1043,12 +1078,15 @@
       const warehouse = resValues(res, w.id);
       layout.movements.forEach((m) => excelTotals.push({ key: `w${w.id}${suffix[m.key]}`, value: SamDB.n(warehouse[m.key]) }));
     });
-    if (layout.withGrand) layout.movements.forEach((m) => {
-      excelTotals.push({ key: totalKey[m.key], value: totals[m.key] });
-    });
+    if (layout.withGrand) {
+      if (layout.showAsOf) excelTotals.push({ key: 'allBalanceAtDate', value: totals.balanceAtDate });
+      layout.movements.forEach((m) => {
+        excelTotals.push({ key: totalKey[m.key], value: totals[m.key] });
+      });
+    }
 
     return {
-      fileName: `SAM-Daily-${res.from || res.date}.xlsx`,
+      fileName: `SAM-Daily-${res.period === 'all' ? 'all' : (res.from || res.date)}.xlsx`,
       sheetName: 'التقرير اليومي',
       title: 'التقرير اليومي',
       subtitle: `SAM Management System — ${SamUI.WATERMARK}`,
@@ -1058,7 +1096,8 @@
         ['المخازن', layout.whs.map((w) => w.name).join(' · ')],
         ['طريقة العرض', layout.perWarehouse ? 'تفصيل كل مخزن' : 'إجمالي المخازن'],
         ['عدد الأصناف', SamDB.fmt(rows.length)],
-        [`إجمالي المتبقي في ${layout.scopeLabel}`, SamDB.fmt(totals.balance)],
+        ...(layout.showAsOf ? [[`${layout.scopeLabel} — ${layout.asOfLabel}`, SamDB.fmt(totals.balanceAtDate)]] : []),
+        [`إجمالي المتبقي الحالي في ${layout.scopeLabel}`, SamDB.fmt(totals.balance)],
         /* V9 — the same per-unit totals the screen and the paper carry */
         ...((res.totalsByUnit || []).map((u) => [`إجمالي ${u.unit} — متبقي`, SamDB.fmt(u.balance)]))
       ],
@@ -1180,6 +1219,7 @@
       fromEl.value = state.from;
       fromEl.addEventListener('change', () => {
         state.from = fromEl.value || SamUI.today();
+        state.period = 'custom';
         run();
       });
     }
@@ -1187,6 +1227,7 @@
       toEl.value = state.to;
       toEl.addEventListener('change', () => {
         state.to = toEl.value || SamUI.today();
+        state.period = 'custom';
         run();
       });
     }
@@ -1241,10 +1282,12 @@
   document.getElementById('btnTodayDaily').addEventListener('click', async () => {
     state.from = SamUI.today();
     state.to = SamUI.today();
+    state.period = 'today';
     const fromEl = document.getElementById('dFrom');
     const toEl = document.getElementById('dTo');
     if (fromEl) fromEl.value = state.from;
     if (toEl) toEl.value = state.to;
+    paintDailyPeriods();
     await run();
   });
   document.getElementById('dAllItems').addEventListener('change', (e) => {

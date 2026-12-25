@@ -97,9 +97,11 @@ table.tbl td .cell-main,
    px budget with the item as the remainder — the widest column — and
    delete is only a small button. Hidden kind columns (dest/sign) give
    their share back automatically under fixed layout. */
-.modal.editor .ed-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.modal.editor .ed-body { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
 .editor .ed-grid, .editor .ed-sec, .editor .totals-bar, .editor .row-add, .editor .foot-note { flex: none; }
-.modal.editor .lines-wrap { flex: 1 1 auto; min-height: 160px; overflow: auto; max-width: 100%; min-width: 0; }
+/* V34.4 — the lines box shows 6 full lines then scrolls; documents.js sets
+   the exact height from the current row height, 280px is the light fallback. */
+.modal.editor .lines-wrap { flex: 0 0 280px; height: 280px; min-height: 0; overflow: auto; max-width: 100%; min-width: 0; }
 .editor .lines-tbl { min-width: 0; width: 100%; table-layout: fixed; }
 .editor .lines-tbl th, .editor .lines-tbl td { padding: 4px 3px; font-size: 12px; white-space: normal; overflow-wrap: break-word; }
 .editor .lines-tbl .combo-input, .editor .lines-tbl select, .editor .lines-tbl input { min-width: 0; width: 100%; font-size: 12px; }
@@ -269,11 +271,16 @@ html[data-theme="dark"] .input[readonly] { background: #121b2b !important; color
   .tbl-wrap, .tbl-wrap.tall { max-height: none; }
 }
 @media (max-height: 820px) {
-  .editor .ed-head { padding: 8px 14px; }
+  .editor .ed-head { padding: 7px 14px; gap: 6px; }
   .editor .ed-badge { width: 36px; height: 36px; }
-  .editor .ed-grid { gap: 6px 10px; }
-  .editor .lines-wrap { flex-basis: 170px; }
-  .editor .ed-cell .input, .editor .ed-cell select, .editor .ed-cell .combo-input { min-height: 30px; }
+  .editor .ed-grid { gap: 5px 10px; }
+  .editor .ed-sec { margin: 7px 0 4px; padding-top: 6px; }
+  .editor .lines-wrap { flex-basis: 280px; }
+  .editor .ed-cell .input, .editor .ed-cell select, .editor .ed-cell .combo-input { min-height: 28px; }
+  .editor .totals-bar { margin-top: 5px; padding: 5px 12px; }
+  .editor .row-add { margin-top: 4px; }
+  .editor .foot-note { margin-top: 3px; line-height: 1.4; }
+  .editor .modal-foot { padding: 7px 14px 8px; }
 }
 @media (max-height: 640px) {
   .editor .ed-head { padding: 6px 12px; }

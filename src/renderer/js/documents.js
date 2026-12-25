@@ -582,6 +582,23 @@
     const linesWrap = el('div', 'lines-wrap');
     linesWrap.appendChild(linesTbl);
     body.appendChild(linesWrap);
+    /* V34.4 — the lines box shows 6 full lines at the CURRENT row height
+       (41px in an empty document, 55px once the pack reading appears) and
+       scrolls only from line 7. The rows themselves are never resized. */
+    function fitLinesBox() {
+      try {
+        const head = linesTbl.querySelector('thead');
+        const row = linesBody.querySelector('tr');
+        if (!head || !row || !row.isConnected) return;
+        const headH = head.getBoundingClientRect().height;
+        const rowH = row.getBoundingClientRect().height;
+        if (rowH < 20) return;
+        const h = Math.ceil(headH + 6 * rowH) + 4;
+        linesWrap.style.flex = '0 0 auto';
+        linesWrap.style.height = h + 'px';
+        linesWrap.style.maxHeight = h + 'px';
+      } catch (e) { /* a measurement must never break the editor */ }
+    }
 
     const totals = el('div', 'totals-bar');
     body.appendChild(totals);
@@ -662,6 +679,7 @@
       lines.forEach((l) => renderPackCells(l));
       /* the quantity still decides — every line keeps its own truth */
       lines.forEach((l) => applyQuantity(l, SamDB.n(l.piecesEl.value), 'pieces'));
+      fitLinesBox();
     }
     /** the pack boxes of one line — only the units of ITS item */
     function renderPackCells(l) {
@@ -971,6 +989,7 @@
         tr.remove();
         syncPackColumns();
         recomputeTotals();
+        fitLinesBox();
       });
 
       const piecesCell = el('td', 'qty-c');
@@ -1001,6 +1020,7 @@
       syncPackColumns();
       renderSign(l);
       recomputeTotals();
+      fitLinesBox();
       setUnit(l);
       if (data) refreshAvail(l);
       return l;
@@ -1298,6 +1318,7 @@
       if (closed) return;
       closed = true;
       document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', fitLinesBox);
       if (pop) pop();
       ov.remove();
       resolve(val);
@@ -1342,6 +1363,10 @@
 
     document.body.appendChild(ov);
     document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', fitLinesBox);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => { if (ov.isConnected) fitLinesBox(); }).catch(() => {});
+    }
     pop = SamUI.pushKeys({
       save: () => submit('save'),
       print: () => (doc ? printInvoice(doc.id) : submit('print'))
@@ -1352,6 +1377,7 @@
     else addLine();
     syncKindVisibility();
     recomputeTotals();
+    fitLinesBox();
 
     return promise;
   }
