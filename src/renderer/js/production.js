@@ -952,9 +952,10 @@
     );
     printPreview({
       kind: 'tolling_in',
-      /* one permit = half an A4 sheet (A5 landscape) */
-      half: true,
-      title: 'تصريح دخول خامة عميل',
+      /* every permit prints on its own A5 landscape sheet */
+      paper: 'a5',
+      landscape: true,
+      title: 'تصريح دخول استلام خام عميل',
       subtitle: 'خامة العميل — الكميات فقط',
       docRef: t.doc_no,
       docRefLabel: 'رقم الدفعة',
@@ -969,7 +970,7 @@
           <b>المادة ملك العميل</b> — تدخل المخزن ولا تُصرف إلا بسند «صرف خام إلى الإنتاج».
           ${t.note ? `<br><b>ملاحظات:</b> ${esc(t.note)}` : ''}
         </p>`,
-      footer: 'SAM Management System — تصريح دخول خامة عميل',
+      footer: 'SAM Management System — تصريح دخول استلام خام عميل',
       /* the gate guard and the warehouse keeper — the driver never signs here */
       kind: 'tolling_in'
     });
