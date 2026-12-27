@@ -1702,7 +1702,7 @@
       }));
       const total = g.lines.reduce((a, l) => a + SamDB.n(l.pieces), 0);
       const cols = [
-        { key: 'no', label: 'م', align: 'center' },
+        { key: 'no', label: 'م', align: 'center', cls: 'col-no' },
         { key: 'item', label: 'الصنف' },
         { key: 'unit', label: 'الوحدة', align: 'center' },
         ...packColsOf(g.lines),
@@ -1801,6 +1801,10 @@
     printPreview({
       title: `${label} (${pages.length})`,
       pages,
+      /* the signature kind of the permit itself — without it the title
+         «تصاريح خروج فاتورة» would be guessed as an INVOICE and inherit
+         the invoice's (empty) signature choice instead of the gate one */
+      kind: pages[0] && pages[0].kind,
       /* every permit prints on its own A5 landscape sheet — one permit,
          one page, nothing shared and nothing cut */
       paper: 'a5',

@@ -648,8 +648,15 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .sheet.permit-doc:not(.half) .sig .line { height: 8mm; }
 .sheet.permit-doc:not(.half) .sig .line[style] { height: 5mm !important; }
 .sheet.permit-doc:not(.half) .doc-foot { font-size: 8pt; }
+/* the permit table sizes itself by content (the global fixed layout made
+   every column equally wide, so «م» took the room of the item name); the
+   row number is a sliver and the item name takes what is left */
+.sheet.permit-doc:not(.half) table.tbl { table-layout: auto; }
 .sheet.permit-doc:not(.half) table.tbl th,
-.sheet.permit-doc:not(.half) table.tbl td { font-size: 9pt !important; padding: 3px 5px !important; line-height: 1.3 !important; }
+.sheet.permit-doc:not(.half) table.tbl td { font-size: 8pt !important; padding: 2px 4px !important; line-height: 1.3 !important; }
+.sheet.permit-doc:not(.half) table.tbl th { font-weight: 800 !important; }
+.sheet.permit-doc:not(.half) table.tbl td { font-weight: 600 !important; }
+.sheet.permit-doc:not(.half) table.tbl .col-no { width: 10mm; max-width: 10mm; padding-inline: 1px !important; font-size: 7.5pt !important; }
 
 /* multi-page documents (gate/transfer permits): one sheet per warehouse,
    stacked in the preview. The printed page breaks live in app.css. */
