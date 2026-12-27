@@ -874,7 +874,7 @@
          so a long permit gets a full page instead of tiny A5 fragments. */
       const checkPromoteA4 = () => {
         if (!promoteA4 || paper !== 'a5') return;
-        const over = [...built.querySelectorAll('.sheet')].some((s) => s.offsetHeight > A5_PAGE_PX + 2);
+        const over = [...built.querySelectorAll('.sheet')].some((s) => s.offsetHeight > A5_PAGE_PX);
         if (!over) return;
         paper = 'a4';
         land = false;
