@@ -72,6 +72,14 @@
   const isExternal = (kind) => !['transfer', 'prod_receipt', 'prod_issue', 'gate_in', 'gate_out', 'adjustment'].includes(kind);
   /** the kinds that leave the warehouse and therefore need an exit permit */
   const NEEDS_PERMIT = ['sale', 'transfer', 'prod_receipt', 'prod_issue', 'gate_out', 'tolling_in'];
+  /** the name that follows «تصريح خروج» on the printed permit — the name of
+      the document the goods leave on (تصريح خروج فاتورة، تصريح خروج صرف خام…) */
+  const PERMIT_DOC_NAME = {
+    sale: 'فاتورة',
+    prod_issue: 'صرف خام للإنتاج',
+    prod_receipt: 'استلام إنتاج تام',
+    gate_out: 'إذن خروج'
+  };
   /** the kinds whose lines must each name their own warehouse */
   const PER_LINE_WH = ['prod_receipt', 'prod_issue', 'gate_in', 'gate_out', 'adjustment'];
   /** the kind whose lines carry their own direction */
@@ -1733,13 +1741,14 @@
               : isGateIn
                 ? 'صرح بدخول الكميات المذكورة من هذا المورّد إلى المخزن أعلاه، ويمنع إدخال أي بضاعة غير مذكورة.'
                 : 'صرح بخروج الكميات المذكورة من هذا المخزن فقط إلى العميل أعلاه، ويمنع الخروج بأي بضاعة غير مذكورة.';
+      /* every exit permit is named «تصريح خروج» + the document it belongs
+         to — تصريح خروج فاتورة، تصريح خروج صرف خام، تصريح خروج استلام إنتاج */
+      const exitName = PERMIT_DOC_NAME[d.kind] || d.kindAr || 'للبوابة';
       return {
         title: isTransfer ? 'تصريح انتقال بين المخازن'
-          : isProd ? 'تصريح خروج إنتاج'
-            : isProdIssue ? 'تصريح توريد إنتاج'
-              : isGateOut ? 'تصريح خروج من المصنع'
-                : isGateIn ? 'تصريح دخول من البوابة'
-                  : 'تصريح خروج للبوابة',
+          : isGateIn ? 'تصريح دخول من البوابة'
+            : isTolling ? 'تصريح دخول خامة عميل'
+              : `تصريح خروج ${exitName}`,
         subtitle: `مرفق بمستند ${d.kindAr || ''} رقم ${d.doc_no} — تصريح ${gi + 1} من ${count}`,
         docRef: `GP-${d.doc_no}-${gi + 1}`,
         docRefLabel: 'رقم التصريح',
@@ -1785,12 +1794,11 @@
     const pics = await preparePics(d.lines);
     const pages = permitPages(d, pics);
     if (!pages.length) return toast('لا توجد أصناف في المستند', 'warn');
+    const exitName = PERMIT_DOC_NAME[d.kind];
     const label = d.kind === 'transfer' ? 'تصاريح انتقال'
-      : d.kind === 'prod_receipt' ? 'تصريح خروج إنتاج'
-        : d.kind === 'prod_issue' ? 'تصريح توريد إنتاج'
-          : d.kind === 'gate_out' ? 'تصريح خروج من المصنع'
-            : d.kind === 'tolling_in' ? 'تصريح دخول خامة عميل'
-              : 'تصاريح خروج';
+      : d.kind === 'tolling_in' ? 'تصاريح دخول خامة عميل'
+        : exitName ? `تصاريح خروج ${exitName}`
+          : 'تصاريح خروج';
     printPreview({
       title: `${label} (${pages.length})`,
       pages,
