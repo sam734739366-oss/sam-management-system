@@ -658,6 +658,26 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .sheet.permit-doc:not(.half) table.tbl td { font-weight: 600 !important; }
 .sheet.permit-doc:not(.half) table.tbl .col-no { width: 10mm; max-width: 10mm; padding-inline: 1px !important; font-size: 7.5pt !important; }
 
+/* V36 — the permit on A5 landscape must fit ONE sheet (148mm tall): a
+   normal permit that spills even 2mm pushes its signature footer onto a
+   second page. Everything above the table is tightened so a short permit
+   stays whole; a genuinely long one is re-laid on A4 portrait by ui.js. */
+.sheet.permit-doc.a5.landscape { padding: 3mm !important; }
+.sheet.permit-doc.a5.landscape .doc-mast .co-logo { max-width: 24mm; max-height: 10mm; }
+.sheet.permit-doc.a5.landscape .doc-mast .m-brand .b-name { font-size: 11pt; }
+.sheet.permit-doc.a5.landscape .doc-mast .m-brand .b-sub { font-size: 7.5pt; }
+.sheet.permit-doc.a5.landscape .doc-title { margin-top: 1mm; padding-top: .5mm; }
+.sheet.permit-doc.a5.landscape .doc-title h1 { font-size: 12pt; }
+.sheet.permit-doc.a5.landscape .doc-title .t-sub { font-size: 8.5pt; }
+.sheet.permit-doc.a5.landscape .doc-meta { gap: 0 4mm; margin: 1mm 0 1.5mm; font-size: 8.5pt; }
+.sheet.permit-doc.a5.landscape .doc-meta .m-k { font-size: 8pt; }
+.sheet.permit-doc.a5.landscape .doc-note { font-size: 8pt; line-height: 1.45; margin-bottom: 1mm; }
+.sheet.permit-doc.a5.landscape .sig-band { margin: 1.5mm 2mm 1mm; gap: 4mm; }
+.sheet.permit-doc.a5.landscape .sig { font-size: 8.5pt; }
+.sheet.permit-doc.a5.landscape .sig .line { height: 6mm; }
+.sheet.permit-doc.a5.landscape .sig .line[style] { height: 4mm !important; }
+.sheet.permit-doc.a5.landscape .doc-foot { font-size: 7.5pt; padding: 1mm 1.5mm; }
+
 /* multi-page documents (gate/transfer permits): one sheet per warehouse,
    stacked in the preview. The printed page breaks live in app.css. */
 .pv-pages { display: flex; flex-direction: column; gap: 18px; align-items: center; }

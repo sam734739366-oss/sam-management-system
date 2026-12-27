@@ -643,10 +643,15 @@
     opts = opts || {};
     const pages = (Array.isArray(opts.pages) && opts.pages.length) ? opts.pages : [opts];
     const half = !!opts.half;
-    const land = !!opts.landscape;
+    let land = !!opts.landscape;
     /* V9 — the paper the customer chose: A4 (the default) or A5 */
-    const paper = opts.paper === 'a5' ? 'a5' : 'a4';
-    const paperLabel = `${paper === 'a5' ? 'A5' : 'A4'}${land ? ' عرضي' : ''}`;
+    let paper = opts.paper === 'a5' ? 'a5' : 'a4';
+    /* V36 — a permit that does not fit ONE A5 landscape sheet is re-laid on
+       A4 portrait (opts.promoteA4): long content gets a full page instead of
+       fragmenting over several tiny A5 pages. */
+    const promoteA4 = !!opts.promoteA4 && !half;
+    const A5_PAGE_PX = Math.round(148 * 96 / 25.4); // A5 landscape height in CSS px
+    const paperLabel = () => `${paper === 'a5' ? 'A5' : 'A4'}${land ? ' عرضي' : ''}`;
 
     /* ---- the signature footer of THIS print ----------------------------
        The names come from the system: the user's own choice for the kind
@@ -718,7 +723,7 @@
         const useHalf = half && grp.half;
         const frame = el('div', `pv-frame${land ? ' land' : ''}${paper === 'a5' ? ' a5' : ''}`);
         const cap = el('div', 'pv-cap');
-        cap.innerHTML = `<b>صفحة ${gi + 1}</b> من ${groups.length} — ${paperLabel}` +
+        cap.innerHTML = `<b>صفحة ${gi + 1}</b> من ${groups.length} — ${paperLabel()}` +
           (useHalf ? ' — تصريحان بنصف ورقة' : '');
         frame.appendChild(cap);
 
@@ -751,7 +756,7 @@
       const ov = el('div', 'pv no-print');
       const bar = el('div', 'pv-bar');
       bar.innerHTML = `<span class="t">معاينة قبل الطباعة</span>
-        <span class="pv-note">${esc(opts.title || '')} — ${paperLabel}${pageCount > 1 ? ` — ${pageCount} صفحات` : ''}</span>
+        <span class="pv-note">${esc(opts.title || '')} — ${paperLabel()}${pageCount > 1 ? ` — ${pageCount} صفحات` : ''}</span>
         <span class="pv-fidelity" title="المعاينة بمقاس الورقة الحقيقي — ما تراه هنا هو ما سيُطبع">مطابق للمطبوع</span>`;
 
       /* zoom: the preview is scaled to fit the window, and the user can
@@ -864,14 +869,33 @@
       };
       markOverflow();
 
+      /* V36 — one permit per A5 landscape sheet: when a permit's sheet is
+         taller than one A5 page, the whole print is rebuilt on A4 portrait,
+         so a long permit gets a full page instead of tiny A5 fragments. */
+      const checkPromoteA4 = () => {
+        if (!promoteA4 || paper !== 'a5') return;
+        const over = [...built.querySelectorAll('.sheet')].some((s) => s.offsetHeight > A5_PAGE_PX + 2);
+        if (!over) return;
+        paper = 'a4';
+        land = false;
+        built = buildPreview();
+        scroll.replaceChildren(built);
+        fitCells(built);
+        syncNote();
+        fitHalves();
+        markOverflow();
+        applyZoom();
+        fit();
+      };
+
       const syncNote = () => {
         const note = ov.querySelector('.pv-note');
-        if (note) note.textContent = `${opts.title || ''} — ${paperLabel}${pageCount > 1 ? ` — ${pageCount} صفحات` : ''}`;
+        if (note) note.textContent = `${opts.title || ''} — ${paperLabel()}${pageCount > 1 ? ` — ${pageCount} صفحات` : ''}`;
       };
 
       let recheckToken = 0;
       const schedulePermitRecheck = () => {
-        if (!half) return;
+        if (!half && !promoteA4) return;
         const token = ++recheckToken;
         const root = built;
         (async () => {
@@ -883,6 +907,7 @@
           })));
           if (token !== recheckToken || root !== built || !ov.isConnected) return;
           ensurePermitsFit();
+          checkPromoteA4();
         })();
       };
       scroll.addEventListener('load', schedulePermitRecheck, true);
@@ -929,6 +954,7 @@
       };
       fit();
       ensurePermitsFit();
+      checkPromoteA4();
       schedulePermitRecheck();
       global.addEventListener('resize', fit);
 

@@ -1806,9 +1806,12 @@
          the invoice's (empty) signature choice instead of the gate one */
       kind: pages[0] && pages[0].kind,
       /* every permit prints on its own A5 landscape sheet — one permit,
-         one page, nothing shared and nothing cut */
+         one page, nothing shared and nothing cut; a permit taller than one
+         A5 sheet is promoted to a full A4 portrait page instead of
+         fragmenting over several tiny pages */
       paper: 'a5',
-      landscape: true
+      landscape: true,
+      promoteA4: true
     });
   }
 

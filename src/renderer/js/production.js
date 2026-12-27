@@ -952,9 +952,11 @@
     );
     printPreview({
       kind: 'tolling_in',
-      /* every permit prints on its own A5 landscape sheet */
+      /* every permit prints on its own A5 landscape sheet; a permit taller
+         than one A5 sheet is promoted to a full A4 portrait page */
       paper: 'a5',
       landscape: true,
+      promoteA4: true,
       title: 'تصريح دخول استلام خام عميل',
       subtitle: 'خامة العميل — الكميات فقط',
       docRef: t.doc_no,
