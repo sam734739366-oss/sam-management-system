@@ -1753,6 +1753,9 @@
           ${tableHtml(cols, rows, SamDB.fmt(total))}
           <p class="doc-note" style="margin-top:3mm"><b>إجمالي هذا التصريح:</b> ${SamDB.fmt(total)} · <b>إجمالي المستند:</b> ${SamDB.fmt(d.totalPieces)}</p>`),
         footer: 'SAM Management System — تصريح (كميات فقط)',
+        /* the permit keeps its compact writing even when a long one is
+           promoted from half a sheet to a full A4 page */
+        sheetClass: 'permit-doc',
         /* the footer of a permit comes from the one system — the driver
            signs an EXIT permit, and only an exit permit */
         kind: isTransfer ? 'transfer'

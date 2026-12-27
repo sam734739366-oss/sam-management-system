@@ -842,16 +842,17 @@
          sees exactly what the printer will deliver. When the content does
          not fit the sheet, the preview says so instead of quietly cutting
          a corner off. */
-      const MM = 96 / 25.4;
       const markOverflow = () => {
         const overflowing = [];
         built.querySelectorAll('.print-page').forEach((p, i) => {
-          const isA5 = p.classList.contains('a5');
-          const paperMm = isA5 ? (p.classList.contains('land') ? 148 : 210) : (p.classList.contains('land') ? 210 : 297);
           const sheets = [...p.querySelectorAll('.sheet')];
-          const used = sheets.reduce((a, s) => a + s.offsetHeight, 0);
+          /* a HALF sheet has a fixed height and overflow:hidden — content
+             taller than it is really CUT, so that is the only height the
+             preview must warn about. A full sheet simply runs onto the
+             next page: that is pagination, not clipping. */
+          const clipped = sheets.some((s) => s.classList.contains('half') && s.scrollHeight > s.clientHeight + 2);
           const wide = sheets.some((s) => [...s.querySelectorAll('table')].some((t) => t.scrollWidth > t.clientWidth + 2));
-          if (used > paperMm * MM + 2 || wide) overflowing.push(i + 1);
+          if (clipped || wide) overflowing.push(i + 1);
         });
         if (overflowing.length) {
           built.querySelectorAll('.pv-frame').forEach((f, i) => {
