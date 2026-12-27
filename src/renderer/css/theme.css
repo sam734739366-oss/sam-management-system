@@ -658,6 +658,12 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .sheet.permit-doc:not(.half) table.tbl td { font-weight: 600 !important; }
 .sheet.permit-doc:not(.half) table.tbl .col-no { width: 10mm; max-width: 10mm; padding-inline: 1px !important; font-size: 7.5pt !important; }
 
+/* V36 — the permit is a flex column so margin-top:auto on .sig-band really
+   works: the signature band AND the data footer (.doc-foot, the line under
+   it) are pinned to the bottom of the sheet on A5 and A4 alike. Without
+   flex the auto margin is dead code and the footer floats mid-page. */
+.sheet.permit-doc { display: flex; flex-direction: column; }
+
 /* V36 — the permit on A5 landscape must fit ONE sheet (148mm tall) with
    room for at least 8 item rows: the masthead, title, notes and signature
    band are tightened hard so the table gets the space. A permit taller
@@ -679,7 +685,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .sheet.permit-doc.a5.landscape table.tbl th,
 .sheet.permit-doc.a5.landscape table.tbl td { font-size: 7.5pt !important; padding: 1px 3px !important; line-height: 1.15 !important; height: auto !important; min-height: 0 !important; }
 .sheet.permit-doc.a5.landscape table.tbl thead th { padding-top: 1.5px !important; padding-bottom: 1.5px !important; }
-.sheet.permit-doc.a5.landscape .sig-band { margin: .8mm 1.5mm .5mm; gap: 3mm; }
+.sheet.permit-doc.a5.landscape .sig-band { margin: auto 1.5mm .5mm; gap: 3mm; }
 .sheet.permit-doc.a5.landscape .sig { font-size: 8pt; }
 .sheet.permit-doc.a5.landscape .sig .line { height: 4mm !important; margin-bottom: 1mm; }
 .sheet.permit-doc.a5.landscape .sig .nm { font-size: 8pt; }
