@@ -254,10 +254,15 @@ html[data-theme="dark"] .input[readonly] { background: #121b2b !important; color
 .rollover-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .rollover-dialog th:first-child, .rollover-dialog td:first-child { width: 34%; }
 .doc-view-lines .tbl th, .doc-view-lines .tbl td { padding: 4px 6px; }
+/* V36 — the saved-document table keeps ONE width and fixed columns: the
+   writing wraps inside its own box instead of stretching the row or
+   spilling over the neighbouring cell. */
+.doc-view-lines .tbl { table-layout: fixed; }
+.doc-view-lines .tbl th, .doc-view-lines .tbl td { overflow-wrap: anywhere; word-break: normal; vertical-align: middle; }
 .doc-view-lines .tbl th:nth-child(2), .doc-view-lines .tbl td:nth-child(2) { width: 26%; white-space: normal; overflow-wrap: break-word; }
 .doc-view-lines .dv-item { width: 26%; white-space: normal; overflow-wrap: break-word; }
 .doc-view-lines .dv-note { width: 15%; white-space: normal; overflow-wrap: break-word; }
-.doc-view-lines .dv-unit { width: 7%; white-space: nowrap; }
+.doc-view-lines .dv-unit { width: 7%; white-space: normal; overflow-wrap: anywhere; }
 .doc-view-lines .dv-qty { width: 9%; white-space: nowrap; }
 /* Compact editor inputs: the top fields must not eat the lines table. */
 .editor .ed-cell .input, .editor .ed-cell select, .editor .ed-cell textarea,

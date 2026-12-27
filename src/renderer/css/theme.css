@@ -620,6 +620,17 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .sheet.half.tight .doc-title h1 { font-size: 11.5pt; }
 .sheet.half.tight .doc-meta { font-size: 8.8pt; margin: 2mm 0 2.5mm; }
 
+/* V36 — the signature band hugs the bottom of the paper: the free space
+   goes ABOVE the signatures, so a short permit no longer floats its
+   signature mid-sheet while the footer sits alone at the edge. A sheet
+   without a signature band keeps the old behaviour (footer at the edge). */
+.sheet .sig-band { margin-top: auto; }
+.sheet.half .sig-band,
+.sheet.half.tight .sig-band { margin-top: auto; }
+.sheet:has(.sig-band) .doc-foot { margin-top: 2.5mm; }
+.sheet.half:has(.sig-band) .doc-foot,
+.sheet.half.tight:has(.sig-band) .doc-foot { margin-top: 2mm; }
+
 /* multi-page documents (gate/transfer permits): one sheet per warehouse,
    stacked in the preview. The printed page breaks live in app.css. */
 .pv-pages { display: flex; flex-direction: column; gap: 18px; align-items: center; }

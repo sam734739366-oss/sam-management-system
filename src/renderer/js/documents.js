@@ -1662,6 +1662,7 @@
     const isProdIssue = d.kind === 'prod_issue';
     const isGateOut = d.kind === 'gate_out';
     const isGateIn = d.kind === 'gate_in';
+    const isTolling = d.kind === 'tolling_in';
     const groups = new Map();
     d.lines.forEach((l) => {
       const key = l.warehouse_id || 0;
@@ -1759,7 +1760,11 @@
             : isProdIssue ? 'production_issue'
               : isGateOut ? 'exit_permit'
                 : isGateIn ? 'gate_in'
-                  : 'invoice'
+                  : isTolling ? 'tolling_in'
+                    /* every other permit is an EXIT permit — a sale (or any
+                       outward document) is signed by the keeper, the driver
+                       and the gate guard, never by the invoice names */
+                    : 'exit_permit'
       };
     });
 

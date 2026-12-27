@@ -675,6 +675,17 @@
       sigSet = (explicitSigs || []).map(sigLabel).filter(Boolean);
       sigPool = sigSet.slice();
     }
+    /* a permit ALWAYS carries its signature footer: even when the saved
+       choice of its kind was emptied, the preset of the kind comes back —
+       a gate paper without signatures is not a permit */
+    const PERMIT_SIG_KINDS = {
+      exit_permit: 1, gate_in: 1, transfer: 1,
+      production_receipt: 1, production_issue: 1, tolling_in: 1
+    };
+    if (!sigSet.length && S && PERMIT_SIG_KINDS[sigKind]) {
+      sigSet = (S.presetFor(sigKind) || []).map(sigLabel).filter(Boolean);
+      sigPool = Array.from(new Set([...S.presetFor(sigKind), ...sigPool]));
+    }
 
     /* group the sheets into physical A4 pages */
     const groupCount = half ? Math.ceil(pages.length / 2) : pages.length;
