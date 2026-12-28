@@ -657,6 +657,43 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .sheet.permit-doc:not(.half) table.tbl th { font-weight: 800 !important; }
 .sheet.permit-doc:not(.half) table.tbl td { font-weight: 600 !important; }
 .sheet.permit-doc:not(.half) table.tbl .col-no { width: 10mm; max-width: 10mm; padding-inline: 1px !important; font-size: 7.5pt !important; }
+/* the half sheet needs the same fix: the global fixed layout hands every
+   column an equal share, so «م» was swallowing a sixth of the table —
+   size by content and pin the row number to a sliver */
+.sheet.permit-doc.half table.tbl { table-layout: auto; }
+.sheet.permit-doc.half table.tbl .col-no { width: 9mm; max-width: 9mm; padding-inline: 1px !important; font-size: 7.5pt !important; }
+
+/* V37 — everything ABOVE the items table is compressed so the rows get the
+   room: a 6-line permit measured 182.8mm of natural content on a 148mm
+   sheet and was promoted to a full A4 page. With this chrome the same
+   permit stays on the half sheet, signatures and footer included. */
+.sheet.half.permit-doc { padding: 4mm 6mm 5mm; }
+.sheet.half.permit-doc .doc-mast { gap: 4px; }
+.sheet.half.permit-doc .doc-mast .co-logo { max-width: 16mm; max-height: 7mm; }
+.sheet.half.permit-doc .doc-mast .m-side { font-size: 7pt !important; line-height: 1.35 !important; }
+.sheet.half.permit-doc .doc-mast .m-brand .b-name { font-size: 10pt; }
+.sheet.half.permit-doc .doc-mast .m-brand .b-sub { font-size: 6.5pt; }
+.sheet.half.permit-doc .doc-title { margin-top: 1mm; padding-top: .5mm; }
+.sheet.half.permit-doc .doc-title h1 { font-size: 11pt; }
+.sheet.half.permit-doc .doc-title .t-sub { font-size: 7.5pt; margin-top: 0; }
+.sheet.half.permit-doc .doc-meta { gap: 0 3mm; margin: 1mm 0 1.5mm; font-size: 8pt; }
+.sheet.half.permit-doc .doc-meta .m-k { font-size: 7.5pt; }
+.sheet.half.permit-doc .doc-meta .m-item { gap: 2px; }
+.sheet.half.permit-doc .doc-note { font-size: 7.5pt; line-height: 1.4; margin-bottom: 1mm; }
+.sheet.half.permit-doc .doc-body > *:last-child { margin-bottom: 0; }
+.sheet.half.permit-doc table.tbl th,
+.sheet.half.permit-doc table.tbl td { font-size: 8pt !important; padding: 1.5px 4px !important; line-height: 1.25 !important; height: auto !important; min-height: 0 !important; }
+.sheet.half.permit-doc table.tbl thead th { padding-top: 1.5px !important; padding-bottom: 1.5px !important; }
+.sheet.half.permit-doc .sig-band { margin: 2mm 1.5mm 1mm; gap: 4mm; }
+.sheet.half.permit-doc .sig { font-size: 8pt; }
+.sheet.half.permit-doc .sig .line { height: 5mm !important; }
+.sheet.half.permit-doc .sig .nm { font-size: 8pt; }
+.sheet.half.permit-doc .sig .sp { font-size: 6.5pt; height: 1.5mm; margin-top: .5mm; }
+.sheet.half.permit-doc .doc-foot { font-size: 6.5pt; padding-top: .5mm; }
+/* the company-data footer pins to the bottom of the half sheet too — the
+   generic «2mm under the signatures» rule above outweighs margin-top:auto
+   by specificity, so it needs an equally strong counter-rule */
+.sheet.half.permit-doc:has(.sig-band) .doc-foot { margin-top: auto; }
 
 /* V36 — the permit is a flex column so margin-top:auto works, but ONLY on
    the company-data footer (.doc-foot): the signature band stays directly
