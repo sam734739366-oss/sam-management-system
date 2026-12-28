@@ -1805,13 +1805,13 @@
          «تصاريح خروج فاتورة» would be guessed as an INVOICE and inherit
          the invoice's (empty) signature choice instead of the gate one */
       kind: pages[0] && pages[0].kind,
-      /* every permit prints on its own A5 landscape sheet — one permit,
-         one page, nothing shared and nothing cut; a permit taller than one
-         A5 sheet is promoted to a full A4 portrait page instead of
-         fragmenting over several tiny pages */
-      paper: 'a5',
-      landscape: true,
-      promoteA4: true
+      /* every permit prints on half an A4 PORTRAIT sheet — the geometry
+         that always came out upright on the customer's printer: the paper
+         stays portrait, the permit wears a landscape half-sheet inside it,
+         and two permits share one physical page (cut in half). The A5
+         landscape page asked the printer driver for a paper size/orientation
+         it rotated on output. */
+      half: true
     });
   }
 

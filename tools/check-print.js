@@ -6,7 +6,7 @@
  *      A4 عرضي (842×595 نقطة) وليس عمودياً، فلا يُقصّ ربع الصفحة.
  *   2) يتأكد أن محتوى الورقة لا يفيض أفقياً خارج حدودها.
  *   3) يطبع تقرير اليوم (عرضي) ويتأكد من حجم صفحته.
- *   4) يطبع تصريح خروج ويتأكد أن كل صفحة A5 أفقية (210×148 مم).
+ *   4) يطبع تصريح خروج ويتأكد أن كل صفحة A4 عمودية half-sheet (نصف A4 بالعرض).
  *   5) يتأكد أن مسار الطابعة (webContents.print) يستقبل الاتجاه والمقاس
  *      الصحيحين — فالمسار لا يقرأ CSS في Chromium.
  *
@@ -258,26 +258,25 @@ app.whenReady().then(async () => {
   await js(`(() => { const b=[...document.querySelectorAll('.pv-bar .btn')].find(x=>x.textContent.indexOf('إغلاق')>=0); if(b) b.click(); return 1; })()`);
   await sleep(600);
 
-  /* ---------- 3) تصريح خروج — كل تصريح على ورقة A5 أفقية ---------- */
+  /* ---------- 3) تصريح خروج — نصف ورقة A4 عمودية (المسار المُثبت) ---------- */
   await js(`(async () => { await SamDocs.load(); const d=(await SamDB.call('listDocuments',{kind:'sale'}))[0]; await SamDocs.printPermits(d.id); return 1; })()`);
   await sleep(1800);
   const gp = await js(measure);
   check(!!gp && !gp.error, 'معاينة التصريح تُبنى', gp && gp.error);
-  check(!!gp && /a5/.test(gp.pageClass) && /land/.test(gp.pageClass), 'صفحة المعاينة A5 أفقية', gp ? gp.pageClass : '');
+  check(!!gp && /perm/.test(gp.pageClass) && !/a5|land/.test(gp.pageClass), 'صفحة المعاينة A4 عمودية بنصف ورقة', gp ? gp.pageClass : '');
   const gpt = await js(`(() => { const b=[...document.querySelectorAll('.pv-bar .btn')].find(x=>x.textContent.indexOf('طباعة')>=0); if(b) b.click(); return 1; })()`);
   await sleep(1200);
   const lastPermitPrint = capturedPrintOptions[capturedPrintOptions.length - 1];
   say('خيارات طابعة التصريح: ' + JSON.stringify(lastPermitPrint));
-  check(!!lastPermitPrint && lastPermitPrint.landscape === true && lastPermitPrint.pageSize === 'A5',
-    'الطابعة تستقبل A5 أفقي للتصريح', JSON.stringify(lastPermitPrint));
+  check(!!lastPermitPrint && lastPermitPrint.landscape === false && lastPermitPrint.pageSize === 'A4',
+    'الطابعة تستقبل A4 عمودي للتصريح', JSON.stringify(lastPermitPrint));
   await js(`(() => { const b=[...document.querySelectorAll('.pv-bar .btn')].find(x=>x.textContent.indexOf('حفظ PDF')>=0); if(b) b.click(); return 1; })()`);
   await sleep(2500);
   files = fs.readdirSync(OUT).filter((f) => f.startsWith('export-')).sort();
   file = files.length ? path.join(OUT, files[files.length - 1]) : null;
   boxes = file ? pdfBoxes(file) : [];
   say('حجم صفحة PDF (التصريح): ' + JSON.stringify(boxes));
-  check(boxes.length > 0 && boxes.every((b) => near(b, A5L)), 'كل صفحات PDF التصريح A5 أفقية', JSON.stringify(boxes));
-  check(!boxes.some((b) => near(b, A4P) || near(b, A4L)), 'لا صفحة A4 في تصريح', JSON.stringify(boxes));
+  check(boxes.length > 0 && boxes.every((b) => near(b, A4P)), 'كل صفحات PDF التصريح A4 عمودية', JSON.stringify(boxes));
 
   await js(`(() => { const b=[...document.querySelectorAll('.pv-bar .btn')].find(x=>x.textContent.indexOf('إغلاق')>=0); if(b) b.click(); return 1; })()`);
   await sleep(600);
