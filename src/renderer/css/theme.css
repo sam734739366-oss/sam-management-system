@@ -658,11 +658,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .sheet.permit-doc:not(.half) table.tbl td { font-weight: 600 !important; }
 .sheet.permit-doc:not(.half) table.tbl .col-no { width: 10mm; max-width: 10mm; padding-inline: 1px !important; font-size: 7.5pt !important; }
 
-/* V36 — the permit is a flex column so margin-top:auto on .sig-band really
-   works: the signature band AND the data footer (.doc-foot, the line under
-   it) are pinned to the bottom of the sheet on A5 and A4 alike. Without
-   flex the auto margin is dead code and the footer floats mid-page. */
+/* V36 — the permit is a flex column so margin-top:auto works, but ONLY on
+   the company-data footer (.doc-foot): the signature band stays directly
+   under the items table, and the footer line (company data + print time)
+   is the element pinned to the bottom of the sheet on A5 and A4 alike. */
 .sheet.permit-doc { display: flex; flex-direction: column; }
+.sheet.permit-doc .sig-band { margin-top: 1.5mm; }
+.sheet.permit-doc .doc-foot { margin-top: auto; }
 
 /* V36 — the permit on A5 landscape must fit ONE sheet (148mm tall) with
    room for at least 8 item rows: the masthead, title, notes and signature
@@ -685,12 +687,12 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .sheet.permit-doc.a5.landscape table.tbl th,
 .sheet.permit-doc.a5.landscape table.tbl td { font-size: 7.5pt !important; padding: 1px 3px !important; line-height: 1.15 !important; height: auto !important; min-height: 0 !important; }
 .sheet.permit-doc.a5.landscape table.tbl thead th { padding-top: 1.5px !important; padding-bottom: 1.5px !important; }
-.sheet.permit-doc.a5.landscape .sig-band { margin: auto 1.5mm .5mm; gap: 3mm; }
+.sheet.permit-doc.a5.landscape .sig-band { margin: 1.5mm 1.5mm .5mm; gap: 3mm; }
 .sheet.permit-doc.a5.landscape .sig { font-size: 8pt; }
 .sheet.permit-doc.a5.landscape .sig .line { height: 4mm !important; margin-bottom: 1mm; }
 .sheet.permit-doc.a5.landscape .sig .nm { font-size: 8pt; }
 .sheet.permit-doc.a5.landscape .sig .sp { font-size: 6.5pt; height: 1.5mm; margin-top: .5mm; }
-.sheet.permit-doc.a5.landscape:has(.sig-band) .doc-foot { margin-top: .8mm; }
+.sheet.permit-doc.a5.landscape:has(.sig-band) .doc-foot { margin-top: auto; }
 .sheet.permit-doc.a5.landscape .doc-foot { font-size: 7pt; padding: .8mm 1.5mm; }
 
 /* multi-page documents (gate/transfer permits): one sheet per warehouse,
