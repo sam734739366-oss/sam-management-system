@@ -314,7 +314,21 @@ function wire() {
   if (!au) return;
   au.autoDownload = false;
   au.autoInstallOnAppQuit = true;
-  au.logger = null;
+  /* V37 — the updater used to be mute: when the differential download
+     silently fell back to the full file, or the install failed, nothing
+     was written anywhere. Every line electron-updater says now lands in
+     <userData>/logs/updater.log so the real reason can be read. */
+  try {
+    const fs = require('fs');
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    const logFile = path.join(logDir, 'updater.log');
+    const stamp = () => new Date().toISOString();
+    const line = (level) => (m) => {
+      try { fs.appendFile(logFile, `${stamp()} ${level} ${m}\n`, () => {}); } catch (e) { /* never break the updater */ }
+    };
+    au.logger = { info: line('INFO'), warn: line('WARN'), error: line('ERROR'), debug: () => {} };
+  } catch (e) { /* logging must never break the updater */ }
 
   /* Our own state machine owns the "checking" status — the library must not
      drag the screen back to it while it prepares the download. */
@@ -594,8 +608,18 @@ async function install() {
   }
   /* the last line of defence: copy the database before the app restarts */
   const safety = await safetyBackup();
+  /* Never claim «installing» when the downloaded file is gone — that was
+     the silent dead end: quitAndInstall threw, the error was swallowed,
+     and the screen froze on «جارٍ التثبيت» while nothing was installed. */
+  try {
+    const pending = auHelperFile();
+    if (pending && !require('fs').existsSync(pending)) {
+      return set({ status: 'available', phase: '', percent: 0,
+        message: 'ملف التحديث لم يعد موجودًا — اضغط «تحميل التحديث» مجددًا' });
+    }
+  } catch (e) { /* best-effort check — quitAndInstall still decides */ }
   setImmediate(() => {
-    try { loadAutoUpdater().quitAndInstall(false, true); } catch (e) { /* ignore */ }
+    try { loadAutoUpdater().quitAndInstall(false, true); } catch (e) { set({ status: 'error', phase: '', percent: 0, message: friendly(e) }); }
   });
   return set({
     status: 'installing',
@@ -603,6 +627,15 @@ async function install() {
     percent: 100,
     message: safety ? `${safety} — جارٍ إعادة التشغيل والتثبيت…` : 'جارٍ إعادة التشغيل والتثبيت…'
   });
+}
+
+/* the pending installer path electron-updater is holding, if any */
+function auHelperFile() {
+  try {
+    const au = loadAutoUpdater();
+    const h = au && au.downloadedUpdateHelper;
+    return h && h.file ? h.file : null;
+  } catch (e) { return null; }
 }
 
 function init(getWindowFn) {
