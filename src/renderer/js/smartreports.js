@@ -1877,20 +1877,15 @@
   function basketDetails(row, attribute = 'data-sr-basket') {
     const basket = array(row.basket);
     const id = row.partyId ?? row.id ?? '';
-    const columns = [
-      { key: 'itemName', label: 'الصنف' },
-      { key: 'unit', label: 'الوحدة' },
-      { key: 'netQty', label: 'صافي الكمية', align: 'end' },
-      ...(basket.some((entry) => entry.unitBreakdown)
-        ? [{ key: 'unitBreakdown', label: 'تفصيل الكمية بالوحدات' }]
-        : [])
-    ];
+    /* a plain list, not a nested table: inside a <td> a nested .sr-table-wrap
+       scrolls sideways and reads as clipped. One line per item stays compact
+       and prints the same names the screen shows. */
+    const list = basket.length
+      ? `<ul class="sr-basket-list">${basket.map((entry) => `<li><b>${esc(entry.itemName || entry.itemId)}</b><span>${esc(valueText(entry.netQty))} ${esc(entry.unit || '')}${entry.unitBreakdown ? ` <i>(${esc(entry.unitBreakdown)})</i>` : ''}</span></li>`).join('')}</ul>`
+      : '<p class="sr-muted">لا توجد أصناف في السلة.</p>';
     return `<details class="sr-basket" ${attribute}="${esc(id)}">
       <summary>عرض السلة (${basket.length})</summary>
-      ${basket.length ? htmlTable({
-        columns,
-        rows: basket, className: 'sr-basket-table', empty: 'لا توجد أصناف في السلة.'
-      }) : '<p class="sr-muted">لا توجد أصناف في السلة.</p>'}
+      ${list}
     </details>`;
   }
 
@@ -2108,7 +2103,7 @@
     partyId: { header: 'معرّف العميل', num: true, print: false }, partyName: { header: 'العميل', width: 26 },
     invoices: { header: 'الفواتير', num: true }, distinctItems: { header: 'الأصناف', num: true }, netValue: { header: 'صافي القيمة', num: true, money: true },
     missingValueDocs: { header: 'مستندات بقيمة ناقصة', num: true }, share: { header: 'الحصة', num: true, pct: true },
-    lastPurchase: { header: 'آخر شراء', width: 18 }, topItemName: { header: 'الصنف الأول', width: 22 }, basket: { header: 'السلة', width: 48, print: false },
+    lastPurchase: { header: 'آخر شراء', width: 18 }, topItemName: { header: 'الصنف الأول', width: 22 }, basket: { header: 'السلة', width: 48 },
     section: { header: 'القسم', width: 22 }, rank: { header: 'الترتيب', num: true }, entityType: { header: 'نوع الكيان', width: 14 },
     id: { header: 'المعرّف', num: true, print: false }, name: { header: 'الاسم', width: 28 }, netQty: { header: 'صافي الكمية', num: true },
     itemId: { header: 'معرّف الصنف', num: true, print: false }, itemName: { header: 'الصنف', width: 28 },
@@ -2725,86 +2720,6 @@
     });
   }
 
-  /* V39 — one combined PDF holding the reports the user picks. Each chosen
-     page runs fresh with the CURRENT filters, its sheets join one paper. */
-  async function pdfAll() {
-    if (exportBusy) { toast('يوجد تصدير قيد التنفيذ؛ انتظر اكتماله.', 'warn'); return; }
-    if (!validateDates()) { toast('راجع المدخلات قبل التصدير.', 'warn'); return; }
-    const picked = new Set(TABS.map((tab) => tab.key));
-    const pickerBody = el('div', 'sr-pdf-pick');
-    pickerBody.innerHTML = '<p class="sr-hint" style="margin:0 0 10px">اختر التقارير التي تريدها في الملف المجمّع — كل تقرير يُشغَّل بالمدخلات الحالية:</p>';
-    for (const tab of TABS) {
-      const lab = el('label', 'sr-pdf-pick-row');
-      const box = el('input');
-      box.type = 'checkbox'; box.checked = true;
-      box.addEventListener('change', () => { if (box.checked) picked.add(tab.key); else picked.delete(tab.key); });
-      lab.appendChild(box);
-      lab.appendChild(el('span', '', `${esc(tab.label)}`));
-      pickerBody.appendChild(lab);
-    }
-    const choice = await SamUI.modal({
-      title: 'تصدير كل التقارير في PDF واحد',
-      body: pickerBody,
-      actions: [
-        { label: 'إلغاء', value: 'cancel', kind: 'btn-ghost' },
-        { label: 'تجهيز PDF', value: 'go', kind: 'btn-primary', icon: 'i-download' }
-      ],
-      width: '380px'
-    });
-    if (choice !== 'go' || !picked.size) return;
-    exportBusy = true;
-    setExportProgress('pdf', true);
-    try {
-      const geometry = exportGeometry();
-      const filters = reportFilters();
-      const pages = [];
-      const titles = [];
-      for (const page of picked) {
-        toast(`جارٍ تجهيز «${TABS.find((t) => t.key === page).label}»…`, 'info', 2500);
-        const response = await SamDB.call('smartReportRun', { ...filters, page });
-        const result = response && response.ok === true && response.data ? response.data : response;
-        if (!result || result.page !== page) throw new Error(`تعذّر تجهيز تقرير «${page}»`);
-        const snapshot = deepFreeze(clonePlain(addItemQuantityDetails(result)));
-        const sheets = deepFreeze(deriveExportSheets(snapshot));
-        titles.push(result.title || page);
-        sheets.forEach((sheet, index) => {
-          const opts = sheetOpts(index, geometry, { result: snapshot, sheets });
-          if (opts) pages.push(opts);
-        });
-      }
-      if (!pages.length) throw new Error('لم تُنتج التقارير المختارة أي ورقة صالحة.');
-      const node = paperNode(pages, geometry);
-      const namedPage = geometry.paper === 'a5'
-        ? (geometry.landscape ? 'a5LandSheet' : 'a5Sheet')
-        : (geometry.landscape ? 'landscapeSheet' : '');
-      const pageHosts = namedPage
-        ? [document.documentElement, document.body, document.getElementById('printHost')].filter(Boolean) : [];
-      const previousPages = pageHosts.map((host) => host.style.page);
-      pageHosts.forEach((host) => { host.style.page = namedPage; });
-      let response;
-      try {
-        response = await SamUI.exportPdf(node, {
-          landscape: geometry.landscape,
-          paper: geometry.paper,
-          fileName: `SAM-smart-all-${new Date().toISOString().slice(0, 10)}-${pages.length}-pages.pdf`
-        });
-      } finally {
-        pageHosts.forEach((host, index) => { host.style.page = previousPages[index]; });
-      }
-      if (response && response.ok === true && response.path) {
-        toast(`تم حفظ ملف PDF المجمّع (${titles.join(' + ')}): ${response.path}`, 'ok', 6000);
-        return { ok: true, path: response.path };
-      }
-      if (response && response.canceled) { toast('أُلغي حفظ الملف.', 'warn'); return { ok: false, canceled: true }; }
-      toast(response && response.error ? response.error : 'تعذّر حفظ ملف PDF.', 'bad');
-    } catch (error) {
-      toast('تعذّر تجهيز PDF المجمّع: ' + messageOf(error), 'bad', 6500);
-    } finally {
-      exportBusy = false;
-      setExportProgress('pdf', false);
-    }
-  }
-
   function excel() {
     return serializeExport('excel', async (result, sheets) => {
       if (!sam.app || typeof sam.app.saveXlsx !== 'function') {
@@ -2870,7 +2785,6 @@
       btnSmartRun: run,
       btnSmartPrint: print,
       btnSmartPdf: pdf,
-      btnSmartPdfAll: pdfAll,
       btnSmartExcel: excel
     };
     for (const [id, action] of Object.entries(actions)) {

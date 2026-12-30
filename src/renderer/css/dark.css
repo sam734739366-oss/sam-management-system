@@ -942,3 +942,134 @@ html[data-theme="dark"] .tpl-ed-body {
 }
 html[data-theme="dark"] .tpl-del { background: rgba(248, 113, 113, .12) !important; border-color: rgba(248, 113, 113, .4) !important; color: #fca5a5 !important; }
 html[data-theme="dark"] .tpl-del:hover { background: rgba(248, 113, 113, .22) !important; border-color: #f87171 !important; }
+
+/* ============ V40 — paper is ALWAYS light ============
+   The global dark .tbl rules were leaking into .sheet (print preview and
+   print host): rows rendered dark-on-dark paper. Restore the print
+   palette inside every sheet, in every theme. */
+html[data-theme="dark"] .sheet table.tbl thead th {
+  background: var(--tbl-head-bg, #d8e6f7) !important;
+  color: #000 !important;
+  border-color: var(--tbl-col-line, #a8b7cb) !important;
+}
+html[data-theme="dark"] .sheet table.tbl tbody td,
+html[data-theme="dark"] .sheet table.tbl tfoot td {
+  color: #000 !important;
+  border-color: var(--tbl-row-line, #71839d) !important;
+}
+html[data-theme="dark"] .sheet table.tbl tbody tr:nth-child(odd) td { background: var(--tbl-plain, #ffffff) !important; }
+html[data-theme="dark"] .sheet table.tbl tbody tr:nth-child(even) td { background: var(--tbl-stripe, #edf3fa) !important; }
+html[data-theme="dark"] .sheet table.tbl tbody tr:hover td { background: var(--tbl-stripe, #edf3fa) !important; }
+html[data-theme="dark"] .sheet table.tbl tbody tr.tot-row td,
+html[data-theme="dark"] .sheet table.tbl tfoot tr.tot-row td {
+  background: var(--tbl-head-bg, #d8e6f7) !important;
+  color: #000 !important;
+}
+html[data-theme="dark"] .sheet table.tbl .num { color: #000; }
+html[data-theme="dark"] .sheet table.tbl tbody tr.doc-first > td { border-top-color: var(--tbl-head-line, #475569) !important; }
+html[data-theme="dark"] .sheet table.tbl tbody tr:has(+ .tot-row) > td { border-bottom-color: var(--tbl-head-line, #475569) !important; }
+
+/* ============ V40 — second dark sweep: the inputs side of smart reports ==== */
+html[data-theme="dark"] #smartReports .sr-section,
+html[data-theme="dark"] #smartReports .sr-check,
+html[data-theme="dark"] #smartReports .sr-summary-row,
+html[data-theme="dark"] #smartReports .sr-config-row,
+html[data-theme="dark"] #smartReports .sr-result-head,
+html[data-theme="dark"] #smartReports .sr-result-stamp,
+html[data-theme="dark"] #smartReports .sr-exec,
+html[data-theme="dark"] #smartReports .sr-chart,
+html[data-theme="dark"] #smartReports .sr-profile-manager,
+html[data-theme="dark"] #smartReports .sr-alert,
+html[data-theme="dark"] .sr-modal .sr-role-editor {
+  background: #141d30 !important;
+  border-color: #2a3a55 !important;
+  color: #dbe7f5 !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] #smartReports .sr-profile-manager {
+  background: #101a2c !important;
+}
+html[data-theme="dark"] #smartReports .sr-tabs {
+  background: #101a2c !important;
+  border-color: #2a3a55 !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] #smartReports .sr-tab { color: #b9c9de !important; }
+html[data-theme="dark"] #smartReports .sr-tab.on {
+  background: linear-gradient(180deg, #1d3050, #16233c) !important;
+  color: #8fc7ff !important;
+  border-color: #3f639b !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] #smartReports .sr-head-title p,
+html[data-theme="dark"] #smartReports .sr-result-title p,
+html[data-theme="dark"] #smartReports .sr-exec-title p,
+html[data-theme="dark"] #smartReports .sr-manager-note,
+html[data-theme="dark"] #smartReports .sr-output-placeholder p,
+html[data-theme="dark"] #smartReports .sr-pending p,
+html[data-theme="dark"] #smartReports .sr-check,
+html[data-theme="dark"] #smartReports .sr-summary-row span:last-child,
+html[data-theme="dark"] #smartReports .sr-config-row span:last-child,
+html[data-theme="dark"] .sr-modal .sr-form-note {
+  color: #aebcd2 !important;
+}
+html[data-theme="dark"] #smartReports .sr-alert { color: #dbe7f5 !important; }
+html[data-theme="dark"] #smartReports .sr-alert.tone-ok { background: rgba(34,197,94,.14) !important; color: #86efac !important; border-color: rgba(34,197,94,.3) !important; }
+html[data-theme="dark"] #smartReports .sr-alert.tone-warn { background: rgba(251,191,36,.14) !important; color: #fde68a !important; border-color: rgba(251,191,36,.3) !important; }
+html[data-theme="dark"] #smartReports .sr-alert.tone-adjust { background: rgba(248,113,113,.14) !important; color: #fca5a5 !important; border-color: rgba(248,113,113,.3) !important; }
+html[data-theme="dark"] #smartReports .sr-alert.tone-info { background: rgba(59,130,246,.16) !important; color: #bfdbfe !important; border-color: rgba(96,165,250,.3) !important; }
+html[data-theme="dark"] #smartReports .sr-export-status {
+  background: rgba(59,130,246,.12) !important;
+  border-color: rgba(96,165,250,.3) !important;
+  color: #bfdbfe !important;
+}
+html[data-theme="dark"] #smartReports .sr-export-status::before { border-color: #60a5fa; border-top-color: #bfdbfe; }
+html[data-theme="dark"] #smartReports .sr-run-error {
+  background: linear-gradient(180deg, #1a1420, rgba(248,113,113,.10)) !important;
+  border-color: rgba(248,113,113,.35) !important;
+}
+html[data-theme="dark"] #smartReports .sr-run-error p { color: #fca5a5 !important; }
+html[data-theme="dark"] #smartReports .sr-pending {
+  background: linear-gradient(180deg, #101a2c, rgba(59,130,246,.10)) !important;
+  color: #bfdbfe !important;
+}
+html[data-theme="dark"] #smartReports .sr-estimated { color: #fbbf24 !important; }
+html[data-theme="dark"] #smartReports .sr-date-error,
+html[data-theme="dark"] #smartReports .sr-inline-error { color: #fca5a5 !important; }
+html[data-theme="dark"] .sr-modal .sr-save-progress {
+  background: rgba(59,130,246,.12) !important;
+  border-color: rgba(96,165,250,.3) !important;
+  color: #bfdbfe !important;
+}
+html[data-theme="dark"] .sr-modal .sr-form-error {
+  background: rgba(248,113,113,.12) !important;
+  border-color: rgba(248,113,113,.35) !important;
+  color: #fca5a5 !important;
+}
+html[data-theme="dark"] #smartReports .sr-exec-conclusion {
+  background: rgba(59,130,246,.12) !important;
+  border-color: rgba(96,165,250,.3) !important;
+  color: #bfdbfe !important;
+}
+html[data-theme="dark"] #smartReports .sr-period-note {
+  background: rgba(59,130,246,.12) !important;
+  border-color: rgba(96,165,250,.3) !important;
+  color: #bfdbfe !important;
+}
+html[data-theme="dark"] #smartReports .sr-basket summary,
+html[data-theme="dark"] #smartReports .sr-provenance summary { color: #93c5fd !important; }
+html[data-theme="dark"] #smartReports .sr-basket-list li {
+  background: #18233a !important;
+  border-color: #2a3a55 !important;
+}
+html[data-theme="dark"] #smartReports .sr-basket-list li b { color: #eef5ff !important; }
+html[data-theme="dark"] #smartReports .sr-basket-list li span,
+html[data-theme="dark"] #smartReports .sr-basket-list li i { color: #9fb0c7 !important; }
+/* period/segment/horizon buttons already dark — make their .on state match */
+html[data-theme="dark"] #smartReports .sr-periods button.on,
+html[data-theme="dark"] #smartReports .sr-segments button.on,
+html[data-theme="dark"] #smartReports .sr-horizons button.on {
+  background: rgba(79,209,197,.16) !important;
+  color: #8ff3e8 !important;
+  border-color: rgba(79,209,197,.4) !important;
+}

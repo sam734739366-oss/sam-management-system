@@ -114,7 +114,7 @@
         const ctx = new AC();
         if (ctx.state === 'suspended') ctx.resume().catch(() => {});
         const master = ctx.createGain();
-        master.gain.value = Math.max(0.02, Math.min(0.7, volume || 0.3));
+        master.gain.value = Math.max(0.02, Math.min(1.0, (volume || 0.3) * 1.35));
         master.connect(ctx.destination);
         const t0 = ctx.currentTime + 0.02;
         const mkNoise = (dur) => {
@@ -128,7 +128,7 @@
         const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 520; bp.Q.value = 8;
         const wg = ctx.createGain();
         wg.gain.setValueAtTime(0.0001, t0);
-        wg.gain.exponentialRampToValueAtTime(kind === 'explosion.wav' ? 0.9 : 0.35, t0 + 0.25);
+        wg.gain.exponentialRampToValueAtTime(kind === 'explosion.wav' ? 1.0 : 0.5, t0 + 0.25);
         wg.gain.exponentialRampToValueAtTime(0.0001, t0 + (kind === 'explosion.wav' ? 2.4 : 1.8));
         wind.connect(bp).connect(wg).connect(master);
         wind.start(t0); wind.stop(t0 + 3);
@@ -144,7 +144,7 @@
           lfo.frequency.value = 4 + i; lfg.gain.value = i === 0 ? 8 : 5;
           lfo.connect(lfg).connect(o.frequency);
           g.gain.setValueAtTime(0.0001, t0);
-          g.gain.exponentialRampToValueAtTime((kind === 'explosion.wav' ? 0.28 : 0.16) / (i + 1), t0 + 0.18 + i * 0.05);
+          g.gain.exponentialRampToValueAtTime((kind === 'explosion.wav' ? 0.4 : 0.24) / (i + 1), t0 + 0.18 + i * 0.05);
           g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.2);
           o.connect(g).connect(master);
           lfo.start(t0); o.start(t0);
@@ -157,7 +157,7 @@
             o.type = 'sine'; o.frequency.setValueAtTime(90 - i * 12, t0 + at);
             o.frequency.exponentialRampToValueAtTime(35, t0 + at + 0.2);
             g.gain.setValueAtTime(0.0001, t0 + at);
-            g.gain.exponentialRampToValueAtTime(0.55 - i * 0.12, t0 + at + 0.01);
+            g.gain.exponentialRampToValueAtTime(0.75 - i * 0.15, t0 + at + 0.01);
             g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 0.28);
             o.connect(g).connect(master); o.start(t0 + at); o.stop(t0 + at + 0.35);
           });
@@ -253,8 +253,8 @@
       const pts = sampleBottle(img, dark);
       img.classList.add('s-in');
       at(420, () => {
-        sound('explosion.wav', dark ? 0.34 : 0.42, 0);
-        sound('success.wav', dark ? 0.72 : 0.9, 120);
+        sound('explosion.wav', dark ? 0.5 : 0.42, 0);
+        sound('success.wav', dark ? 0.95 : 0.9, 120);
         img.classList.remove('s-in');
         img.classList.add('s-pop');
         if (dark) {
