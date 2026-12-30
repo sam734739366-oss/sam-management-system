@@ -9,6 +9,8 @@ const { el, icon, esc, toast, bindRow, modal, confirmHardDelete } = SamUI;
 /** what this round changed — shown on the dashboard so the update is self-documenting */
 const CHANGES = [
   /* V38 — استقلالية السنة المالية الجديدة */
+  { t: '«الرصيد الافتتاحي» في بطاقة الصنف صار خاصاً بالسنة المعروضة: في سنة «بدون أرصدة» يعرض رصيد الجرد المُدخل، ولا يظهر رصيد إنشاء الصنف من سنة سابقة أبداً — وتعديله لا يمسّ جرد السنة', view: 'items' },
+  { t: 'تبديل السنة المعروضة (من منتقي الشريط العلوي أو زر «استعراض» في شاشة السنوات) يطلب الآن كلمة مرور المستخدم الحالي — لا يمكن الدخول لسنة سابقة بالخطأ وإدخال بيانات فيها', view: 'fiscal' },
   { t: 'بعد «ترحيل وفتح سنة جديدة» تبدأ السنة الجديدة نظيفة تماماً: شاشة المستندات والإنتاج وحركات لوحة التحكم لا تُظهر أي مستند أو حركة من السنة السابقة', view: 'fiscal' },
   { t: 'الرجوع إلى سنة سابقة يتم من منتقي السنة في شريط العنوان — تعرض مستنداتها وتقاريرها كما كانت، بلا حذف وبلا تغيير في الأرصدة', view: 'fiscal' },
   { t: 'التقارير (اليومي، تقارير المستندات، الذكية) تفتح الآن على «السنة المالية» المعروضة افتراضياً بدل «اليوم» أو «كل الفترات» — و«كل الفترات» يبقى خياراً متاحاً عند الحاجة', view: 'reports' },
@@ -464,6 +466,31 @@ window.SamSound = {
   }
 };
 
+/* ---------------- V38 — switching the viewed year asks for the password ----
+   A stray pick in the title-bar selector could silently drop the user
+   into last year and let him type there by mistake, so every manual year
+   switch — the selector and the fiscal screen's «استعراض» alike — proves
+   the current user's password first. Returns true when the year changed. */
+window.SamRequestYearSwitch = async function (yearId, yearName) {
+  const pw = SamUI.input({ type: 'password', placeholder: 'كلمة المرور', autocomplete: 'current-password' });
+  const body = el('div');
+  body.appendChild(el('p', '', `أنت على وشك عرض سنة «${esc(yearName || '')}». أي بيانات تُدخلها بعد التبديل تُسجَّل في هذه السنة.`));
+  body.appendChild(el('p', 'sub', 'أدخل كلمة مرورك للتأكيد — يمنع هذا التبديل بالخطأ إلى سنة سابقة.'));
+  body.appendChild(pw);
+  const ok = await SamUI.form({
+    title: 'تأكيد تبديل السنة المالية',
+    body,
+    submitLabel: 'تأكيد التبديل',
+    onSubmit: async () => {
+      const res = await sam.auth.verifyPassword(pw.value);
+      if (!res || !res.ok) throw new Error((res && res.error) || 'كلمة المرور غير صحيحة');
+      await SamDB.call('setFiscalViewYear', Number(yearId));
+    }
+  });
+  if (ok) SamUI.bus.emit();
+  return !!ok;
+};
+
 async function refreshFiscalYearSelector() {
   const sel = document.getElementById('tbFiscalYear');
   if (!sel) return;
@@ -480,11 +507,16 @@ async function refreshFiscalYearSelector() {
     });
     sel.onchange = async () => {
       try {
-        await SamDB.call('setFiscalViewYear', Number(sel.value));
-        SamUI.bus.emit();
-        toast(`أصبحت السنة المعروضة: ${(years.find((y) => Number(y.id) === Number(sel.value)) || {}).name || ''}`, 'ok');
-        if (window.SamFiscal) window.SamFiscal.load();
+        const y = years.find((x) => Number(x.id) === Number(sel.value));
+        const switched = await window.SamRequestYearSwitch(Number(sel.value), y ? y.name : '');
+        if (switched) {
+          toast(`أصبحت السنة المعروضة: ${y ? y.name : ''}`, 'ok');
+          if (window.SamFiscal) window.SamFiscal.load();
+        }
       } catch (e) { toast(e.message, 'bad'); }
+      /* rebuild so a cancelled prompt puts the selector back on the
+         year that is really being viewed */
+      refreshFiscalYearSelector();
     };
   } catch (e) { /* the screen still works without a year */ }
 }

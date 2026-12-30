@@ -47,6 +47,8 @@ module.exports = function registerAuthIpc(getWindow) {
 
   ipcMain.handle('auth:changePassword', (_e, oldPw, newPw) => wrap(() => session.changeOwnPassword(oldPw, newPw)));
 
+  ipcMain.handle('auth:verifyPassword', (_e, password) => wrap(() => session.verifyPassword(password)));
+
   ipcMain.handle('app:meta', () => wrap(() => ({
     screens: db.ALL_SCREENS.map((key) => ({ key, label: session.SCREEN_LABELS[key] })),
     perms: db.ALL_PERMS.map((key) => ({ key, label: session.PERM_LABELS[key] }))

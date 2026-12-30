@@ -71,6 +71,16 @@ function login(username, password) {
   return current;
 }
 
+/** the signed-in user proving their password without changing it —
+    the fiscal-year switch asks for it so a stray click can never drop
+    the user into last year and type there by mistake */
+function verifyPassword(password) {
+  if (!current) throw new Error('لا توجد جلسة');
+  const u = db.getUser(current.id);
+  if (!verify(password, u.salt, u.password_hash)) throw new Error('كلمة المرور غير صحيحة');
+  return true;
+}
+
 function logout() { current = null; }
 function currentUser() { return current; }
 
@@ -132,6 +142,7 @@ module.exports = {
   ensureSeed,
   login,
   logout,
+  verifyPassword,
   currentUser,
   can,
   assert,

@@ -148,10 +148,13 @@
   }
 
   async function viewYear(id) {
+    const year = state.years.find((y) => Number(y.id) === Number(id));
     try {
-      await SamDB.call('setFiscalViewYear', Number(id));
+      const switched = window.SamRequestYearSwitch
+        ? await window.SamRequestYearSwitch(Number(id), year ? year.name : '')
+        : (await SamDB.call('setFiscalViewYear', Number(id)), true);
+      if (!switched) return;
       await load();
-      SamUI.bus.emit();
       toast('تم تغيير السنة المعروضة. بيانات كل سنة محفوظة كما هي.', 'ok');
     } catch (error) {
       toast(`تعذّر تغيير السنة: ${error.message}`, 'bad');

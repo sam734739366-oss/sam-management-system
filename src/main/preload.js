@@ -78,6 +78,7 @@ contextBridge.exposeInMainWorld('sam', {
     logout: () => ipcRenderer.invoke('auth:logout'),
     current: () => ipcRenderer.invoke('auth:current'),
     changePassword: (oldPw, newPw) => ipcRenderer.invoke('auth:changePassword', oldPw, newPw),
+    verifyPassword: (password) => ipcRenderer.invoke('auth:verifyPassword', password),
     meta: () => ipcRenderer.invoke('app:meta')
   },
   users: {

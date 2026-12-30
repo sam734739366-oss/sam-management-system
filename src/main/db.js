@@ -1171,7 +1171,7 @@ function addItem(item, balances = []) {
       item.is_active === false ? 0 : 1
     );
     const id = info.lastInsertRowid;
-    writeOpening(id, balances);
+    rewriteYearOpening(id, balances);
     return id;
   });
   const id = tx();
@@ -1196,19 +1196,73 @@ function updateItem(id, item, balances = null) {
       item.is_active === false ? 0 : 1, id
     );
     if (balances) {
-      // opening balances are re-stated as a set: drop the old opening rows, write the new ones
-      db.prepare("DELETE FROM stock_moves WHERE item_id=? AND doc_type='opening'").run(id);
-      writeOpening(id, balances);
+      // opening balances are re-stated as a set — inside the viewed year only
+      rewriteYearOpening(id, balances);
     }
   });
   tx();
   return getItem(id);
 }
 
-function writeOpening(itemId, balances) {
+function localToday() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/**
+ * V38 — opening balances belong to ONE fiscal year, the viewed one:
+ *   · the year's stocktake rows (dated on its first day) are the counted
+ *     opening of a «بدون أرصدة» year and are NEVER touched here;
+ *   · the editable part is written as «opening» rows dated inside the
+ *     year, holding (entered − stocktake) so the year's opening equals
+ *     exactly what the form showed.
+ * Without fiscal years the legacy behaviour stays: every opening row of
+ * the item is replaced.
+ */
+function rewriteYearOpening(itemId, balances) {
+  const scope = viewYearScope();
+  if (!scope) {
+    db.prepare("DELETE FROM stock_moves WHERE item_id=? AND doc_type='opening'").run(itemId);
+    writeOpening(itemId, balances);
+    return;
+  }
+  const today = localToday();
+  const moveDate = today < scope.from ? scope.from : (today > scope.to ? scope.to : today);
+  const stocktake = db.prepare(
+    `SELECT warehouse_id AS w, bucket, SUM(piece_delta) AS q
+     FROM stock_moves WHERE item_id=? AND doc_type='stocktake' AND move_date=?
+     GROUP BY warehouse_id, bucket`
+  ).all(itemId, scope.from);
+  const stMap = {};
+  stocktake.forEach((r) => { (stMap[r.w] = stMap[r.w] || {})[r.bucket] = int(r.q); });
+  const want = {};
+  (balances || []).forEach((b) => {
+    const w = int(b.warehouseId);
+    if (!w) return;
+    BUCKETS.forEach((k) => { const v = int(b[k]); if (v) (want[w] = want[w] || {})[k] = v; });
+  });
+  const whIds = new Set([...Object.keys(stMap).map(Number), ...Object.keys(want).map(Number)]);
+  const deltas = [];
+  whIds.forEach((w) => {
+    const row = { warehouseId: w, good: 0, defect: 0 };
+    let any = false;
+    BUCKETS.forEach((k) => {
+      const d = ((want[w] && want[w][k]) || 0) - ((stMap[w] && stMap[w][k]) || 0);
+      row[k] = d;
+      if (d) any = true;
+    });
+    if (any) deltas.push(row);
+  });
+  db.prepare("DELETE FROM stock_moves WHERE item_id=? AND doc_type='opening' AND move_date BETWEEN ? AND ?")
+    .run(itemId, scope.from, scope.to);
+  writeOpening(itemId, deltas, moveDate);
+}
+
+function writeOpening(itemId, balances, moveDate) {
   const ins = db.prepare(
     `INSERT INTO stock_moves(item_id,warehouse_id,bucket,piece_delta,carton_qty,bag_qty,doc_type,doc_no,note,move_date)
-     VALUES(?,?,?,0,0,0,'opening',?,?,date('now','localtime'))`
+     VALUES(?,?,?,0,0,0,'opening',?,?,COALESCE(?,date('now','localtime')))`
   );
   const upd = db.prepare('UPDATE stock_moves SET piece_delta=? WHERE id=?');
   for (const b of balances || []) {
@@ -1217,19 +1271,27 @@ function writeOpening(itemId, balances) {
     for (const bucket of BUCKETS) {
       const qty = int(b[bucket]);
       if (qty === 0) continue;
-      const info = ins.run(itemId, whId, bucket, 'افتتاحي', 'رصيد افتتاحي');
+      const info = ins.run(itemId, whId, bucket, 'افتتاحي', 'رصيد افتتاحي', moveDate || null);
       upd.run(qty, info.lastInsertRowid);
     }
   }
 }
 
-/** opening balances only (doc_type='opening'), keyed by warehouse id */
-function openingBalances(itemId) {
+/**
+ * opening balances of the VIEWED fiscal year, keyed by warehouse id:
+ * the year's stocktake rows (its counted opening) plus every «opening»
+ * row dated inside it. Older years' openings stay in their own year.
+ */
+function openingBalances(itemId, opts) {
+  const scope = viewYearScope(opts);
+  const where = ["item_id=?", "doc_type IN ('opening','stocktake')"];
+  const params = [itemId];
+  if (scope) { where.push('move_date BETWEEN ? AND ?'); params.push(scope.from, scope.to); }
   const rows = db.prepare(
     `SELECT warehouse_id AS warehouseId, bucket, SUM(piece_delta) AS qty
-     FROM stock_moves WHERE item_id=? AND doc_type='opening'
+     FROM stock_moves WHERE ${where.join(' AND ')}
      GROUP BY warehouse_id, bucket`
-  ).all(itemId);
+  ).all(...params);
   const map = {};
   for (const r of rows) {
     map[r.warehouseId] = map[r.warehouseId] || { good: 0, defect: 0 };
@@ -5191,11 +5253,19 @@ function itemMoveConditions(filters = {}, opening = false) {
     /* V13 — «بدون أرصدة» closes the carried balance with reset rows and
        lifts it with the stocktake, both dated the first day of the year.
        For any period starting on/after that day they are the OPENING of
-       the period, never an in/out movement. */
-    where.push(from
-      ? "(m.doc_type='opening' OR m.move_date < ? OR (m.doc_type IN ('reset','stocktake') AND m.move_date = ?))"
-      : "m.doc_type='opening'");
-    if (from) params.push(from, from);
+       the period, never an in/out movement.
+       V38 — an «opening» row dated AFTER the period's end belongs to a
+       later year: it is not this period's opening and must not leak
+       backwards into earlier years' reports. */
+    const openCond = to ? "(m.doc_type='opening' AND m.move_date <= ?)" : "m.doc_type='opening'";
+    if (from) {
+      where.push(`(${openCond} OR m.move_date < ? OR (m.doc_type IN ('reset','stocktake') AND m.move_date = ?))`);
+      if (to) params.push(to);
+      params.push(from, from);
+    } else {
+      where.push(openCond);
+      if (to) params.push(to);
+    }
   } else {
     where.push("m.doc_type NOT IN ('opening','reset','stocktake')");
     if (from) { where.push('m.move_date >= ?'); params.push(from); }
