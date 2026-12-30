@@ -73,7 +73,7 @@
   ];
 
   const state = {
-    tab: 'production',
+    tab: 'items',
     active: false,
     inputsCollapsed: false,
     loading: false,
@@ -451,9 +451,9 @@
         <label class="field"><span>العملة</span><input type="text" id="srCurrency" class="input" value="ريال يمني" /></label>
         <div class="sr-check-grid">
           <div class="sr-check sr-check-fixed" id="srExcludeCustomerRaw"><span class="sr-fixed-badge">ثابت</span><span>استبعاد خام العميل والدفعات المرتبطة به — قاعدة محاسبية مفعّلة دائماً في التقارير الذكية.</span></div>
-          <label class="sr-check"><input type="checkbox" id="srCurrentPrice" /><span>استخدام السعر الحالي تقديرياً عند غياب سعر صالح للفترة.</span></label>
-          <label class="sr-check"><input type="checkbox" id="srCompareHistory" /><span>مقارنة التالف بالسجل التاريخي للمدد المغلقة.</span></label>
-          <label class="sr-check"><input type="checkbox" id="srCompareTargets" /><span>مقارنة التالف بالهدف اليدوي لكل حالة.</span></label>
+          <label class="sr-check" id="srChkCurrentPrice"><input type="checkbox" id="srCurrentPrice" /><span>استخدام السعر الحالي تقديرياً عند غياب سعر صالح للفترة.</span></label>
+          <label class="sr-check" id="srChkCompareHistory"><input type="checkbox" id="srCompareHistory" /><span>مقارنة التالف بالسجل التاريخي للمدد المغلقة.</span></label>
+          <label class="sr-check" id="srChkCompareTargets"><input type="checkbox" id="srCompareTargets" /><span>مقارنة التالف بالهدف اليدوي لكل حالة.</span></label>
           <label class="sr-check"><input type="checkbox" id="srShowQuality" /><span>إظهار مؤشرات جودة البيانات والتحذيرات.</span></label>
         </div>
         <label class="field sr-span-2"><span>ملاحظة تشغيلية اختيارية</span><textarea id="srNote" class="input" rows="2" placeholder="ملاحظة لا تغيّر الأرقام…"></textarea></label>
@@ -666,16 +666,25 @@
     const plans = false;
     const ready = false;
     const production = false;
+    const baskets = state.tab === 'baskets';
     const hidden = {
       srProfileSection: !production,
       srClosed: !production,
-      srPartySection: state.tab === 'items',
-      srItemSection: state.tab !== 'customers',
+      /* sales tabs keep it lean: the period and warehouses only matter for
+         items/customers; baskets always spans every period and party */
+      srPeriodSection: baskets,
+      srWarehouseSection: baskets,
+      srPartySection: state.tab !== 'customers',
+      srItemSection: state.tab !== 'items',
       srHorizonSection: !plans,
       srRolesSection: !production,
       srPricesSection: !production,
       srTargetsSection: !production,
-      srAllocationSection: !production
+      srAllocationSection: !production,
+      /* production-only toggles stay out of the sales reports */
+      srChkCurrentPrice: !production,
+      srChkCompareHistory: !production,
+      srChkCompareTargets: !production
     };
     for (const [id, hide] of Object.entries(hidden)) {
       const node = document.getElementById(id);

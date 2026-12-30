@@ -1235,42 +1235,53 @@
     else winPaint();
   }
 
-  /* the window's own close control — the same path its ✕/إلغاء buttons take */
+  /* the window's own close control — the same path its ✕/إلغاء buttons take.
+     After the click the chip must repaint: the overlay's removal is what
+     drops it from the bar, and nothing else triggers a repaint. */
   function winClose(rec) {
     const ov = rec.ov;
-    let btn = ov.querySelector('.rw-x, .guide-x, .tpl-ed-x, .updwin-x, [data-close="1"], .pv-bar > button:last-child');
+    let btn = ov.querySelector('.rw-x, .guide-x, .tpl-ed-x, .updwin-x, [data-close="1"]');
     if (!btn) {
-      const foot = ov.querySelector('.modal-foot, .tpl-ed-foot, .updwin-foot');
+      const foot = ov.querySelector('.modal-foot, .tpl-ed-foot, .updwin-foot, .ed-foot, .pv-bar');
       if (foot) {
         const btns = [...foot.querySelectorAll('button')].filter((b) => !b.disabled);
-        btn = [...btns].reverse().find((b) => b.classList.contains('btn-ghost')) || btns[btns.length - 1];
+        btn = btns.reverse().find((b) => /إغلاق|إلغاء|رجوع|close|cancel/i.test(b.textContent))
+          || [...foot.querySelectorAll('button')].reverse().find((b) => b.classList.contains('btn-ghost'))
+          || btns[btns.length - 1];
       }
     }
-    if (btn) { btn.click(); return; }
+    if (btn) { btn.click(); setTimeout(winPaint, 40); return; }
     ov.remove();
     winPaint();
   }
 
-  /* a small «–» rides inside every tracked window's header so the user can
-     send it to the bar without hunting for the chip first */
+  /* Windows-style caption buttons ride inside every tracked window's
+     header: «–» sends it to the taskbar, «✕» closes it for real. */
   function winDecorate(rec) {
     const ov = rec.ov;
-    if (ov.querySelector('.wm-min')) return;
-    const btn = el('button', 'wm-min', icon('i-min'));
-    btn.type = 'button';
-    btn.title = 'تصغير إلى شريط المهام';
-    btn.setAttribute('aria-label', 'تصغير النافذة إلى شريط المهام');
-    btn.addEventListener('click', (e) => { e.stopPropagation(); winSetMin(rec, true); });
+    if (ov.querySelector('.wm-btns')) return;
+    const minBtn = el('button', 'wm-b wm-min', icon('i-min'));
+    minBtn.type = 'button';
+    minBtn.title = 'تصغير إلى شريط المهام';
+    minBtn.setAttribute('aria-label', 'تصغير النافذة إلى شريط المهام');
+    minBtn.addEventListener('click', (e) => { e.stopPropagation(); winSetMin(rec, true); });
+    const clsBtn = el('button', 'wm-b wm-close', icon('i-x'));
+    clsBtn.type = 'button';
+    clsBtn.title = 'إغلاق';
+    clsBtn.setAttribute('aria-label', 'إغلاق النافذة');
+    clsBtn.addEventListener('click', (e) => { e.stopPropagation(); winClose(rec); });
+    const grp = el('span', 'wm-btns');
+    grp.append(minBtn, clsBtn);
     const host = ov.querySelector('.rw-head, .guide-top, .tpl-ed-head, .ed-head, .updwin-head, .pk-head, .modal > h3');
     if (host) {
       if (host.tagName === 'H3') host.classList.add('wm-h');
-      host.appendChild(btn);
+      host.appendChild(grp);
       return;
     }
     const bar = ov.querySelector('.pv-bar');
     if (bar) {
-      btn.classList.add('wm-min-bar');
-      bar.insertBefore(btn, bar.firstChild);
+      grp.classList.add('wm-btns-bar');
+      bar.appendChild(grp);
     }
   }
 

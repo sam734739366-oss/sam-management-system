@@ -831,3 +831,114 @@ html[data-theme="dark"] .tpl-ed-foot {
   color: #eaf1fb !important;
   border-top-color: #2a3852 !important;
 }
+
+/* ============ V39 — the whole smart-reports workspace goes dark ============
+   smartreports.css is a light-only theme: white panels, navy text, pale
+   table rows. dark.css had only blackened a few wrappers, which left dark
+   text on dark surfaces (invisible). Re-skin the entire workspace. */
+html[data-theme="dark"] #smartReports,
+html[data-theme="dark"] .sr-modal {
+  --sr-navy: #eaf1fb;
+  --sr-canvas: #101a2c;
+  --sr-line: #2a3a55;
+  --sr-soft-blue: rgba(59, 130, 246, .16);
+  --sr-soft-green: rgba(34, 197, 94, .14);
+  --sr-soft-amber: rgba(251, 191, 36, .14);
+  --sr-soft-red: rgba(248, 113, 113, .14);
+  color: #dbe7f5;
+}
+html[data-theme="dark"] #smartReports .sr-head,
+html[data-theme="dark"] #smartReports .sr-panel,
+html[data-theme="dark"] #smartReports .sr-result-section,
+html[data-theme="dark"] #smartReports .sr-quality,
+html[data-theme="dark"] #smartReports .sr-provenance,
+html[data-theme="dark"] #smartReports .sr-kpi,
+html[data-theme="dark"] #smartReports .sr-horizon-card,
+html[data-theme="dark"] #smartReports .sr-action-card,
+html[data-theme="dark"] #smartReports .sr-quality-item,
+html[data-theme="dark"] #smartReports .sr-ranking-list li,
+html[data-theme="dark"] #smartReports .sr-empty,
+html[data-theme="dark"] #smartReports .sr-period-note,
+html[data-theme="dark"] #smartReports .sr-exec-conclusion,
+html[data-theme="dark"] #smartReports .sr-panel-head {
+  background: #141d30 !important;
+  border-color: #2a3a55 !important;
+  color: #dbe7f5 !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] #smartReports .sr-panel-head {
+  background: #182238 !important;
+}
+html[data-theme="dark"] #smartReports .sr-head {
+  background: linear-gradient(135deg, #16233c, #101a2c) !important;
+}
+html[data-theme="dark"] #smartReports .sr-hint,
+html[data-theme="dark"] #smartReports .sr-muted,
+html[data-theme="dark"] #smartReports .sr-kpi-label,
+html[data-theme="dark"] #smartReports .sr-kpi-unit,
+html[data-theme="dark"] #smartReports .sr-horizon-card span,
+html[data-theme="dark"] #smartReports .sr-horizon-card small,
+html[data-theme="dark"] #smartReports .sr-scenario-grid span,
+html[data-theme="dark"] #smartReports .sr-unit-title,
+html[data-theme="dark"] #smartReports .sr-ranking-list li span,
+html[data-theme="dark"] #smartReports .sr-quality-item p,
+html[data-theme="dark"] #smartReports .sr-action-card p,
+html[data-theme="dark"] #smartReports .sr-action-card small,
+html[data-theme="dark"] #smartReports .sr-provenance,
+html[data-theme="dark"] #smartReports .sr-period-note,
+html[data-theme="dark"] #smartReports .sr-table-empty,
+html[data-theme="dark"] #smartReports .sr-exec-alerts li,
+html[data-theme="dark"] #smartReports .sr-form-note {
+  color: #aebcd2 !important;
+}
+html[data-theme="dark"] #smartReports .sr-kpi-value,
+html[data-theme="dark"] #smartReports .sr-horizon-card strong,
+html[data-theme="dark"] #smartReports .sr-scenario-grid b,
+html[data-theme="dark"] #smartReports .sr-action-card b,
+html[data-theme="dark"] #smartReports .sr-quality-item b,
+html[data-theme="dark"] #smartReports .sr-empty,
+html[data-theme="dark"] #smartReports .sr-ranking-list li {
+  color: #eef5ff !important;
+}
+/* tables: dark wrap + light ink + subtle row zebra */
+html[data-theme="dark"] #smartReports .sr-table-wrap { background: #101a2c !important; }
+html[data-theme="dark"] #smartReports .sr-table { color: #dbe7f5 !important; }
+html[data-theme="dark"] #smartReports .sr-table th {
+  background: #1b2740 !important;
+  color: #eaf1fb !important;
+}
+html[data-theme="dark"] #smartReports .sr-table th,
+html[data-theme="dark"] #smartReports .sr-table td { border-bottom-color: #26344e !important; }
+html[data-theme="dark"] #smartReports .sr-table tbody tr:nth-child(even) { background: #16233c !important; }
+html[data-theme="dark"] #smartReports .sr-table tbody tr:hover { background: #1d2c47 !important; }
+html[data-theme="dark"] #smartReports .sr-unavailable { color: #fbbf24 !important; }
+html[data-theme="dark"] #smartReports .sr-basket summary,
+html[data-theme="dark"] #smartReports .sr-provenance summary { color: #93c5fd !important; }
+/* charts: dark canvas + light caption/legend/svg ink */
+html[data-theme="dark"] #smartReports .sr-chart figcaption { color: #eaf1fb !important; }
+html[data-theme="dark"] #smartReports .sr-chart-legend { color: #c8d7ea !important; }
+html[data-theme="dark"] #smartReports .sr-svg text { fill: #c8d7ea !important; }
+html[data-theme="dark"] #smartReports .sr-svg .sr-empty-text { fill: #8fa1b8 !important; }
+/* badges that carry no tone class */
+html[data-theme="dark"] #smartReports .sr-badge {
+  background: rgba(255, 255, 255, .06) !important;
+  border-color: #33465f !important;
+  color: #dbe7f5 !important;
+}
+/* KPI tone values need a brighter voice on dark cards */
+html[data-theme="dark"] #smartReports .sr-kpi.tone-ok .sr-kpi-value { color: #4ade80 !important; }
+html[data-theme="dark"] #smartReports .sr-kpi.tone-warn .sr-kpi-value { color: #fbbf24 !important; }
+html[data-theme="dark"] #smartReports .sr-kpi.tone-adjust .sr-kpi-value { color: #f87171 !important; }
+html[data-theme="dark"] #smartReports .sr-kpi.tone-info .sr-kpi-value { color: #60a5fa !important; }
+/* the print-modal (.sr-modal) fields sit on the shared modal surface —
+   keep its inner notes readable too */
+html[data-theme="dark"] .sr-modal .sr-form-note,
+html[data-theme="dark"] .sr-modal .sr-hint,
+html[data-theme="dark"] .sr-modal .sr-muted { color: #aebcd2 !important; }
+
+/* template editor body keeps a hard-coded mint gradient in light mode */
+html[data-theme="dark"] .tpl-ed-body {
+  background: linear-gradient(180deg, #101a2c 0%, #0d1524 100%) !important;
+}
+html[data-theme="dark"] .tpl-del { background: rgba(248, 113, 113, .12) !important; border-color: rgba(248, 113, 113, .4) !important; color: #fca5a5 !important; }
+html[data-theme="dark"] .tpl-del:hover { background: rgba(248, 113, 113, .22) !important; border-color: #f87171 !important; }
