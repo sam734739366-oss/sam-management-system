@@ -8,6 +8,11 @@ const { el, icon, esc, toast, bindRow, modal, confirmHardDelete } = SamUI;
 
 /** what this round changed — shown on the dashboard so the update is self-documenting */
 const CHANGES = [
+  /* V38 — استقلالية السنة المالية الجديدة */
+  { t: 'بعد «ترحيل وفتح سنة جديدة» تبدأ السنة الجديدة نظيفة تماماً: شاشة المستندات والإنتاج وحركات لوحة التحكم لا تُظهر أي مستند أو حركة من السنة السابقة', view: 'fiscal' },
+  { t: 'الرجوع إلى سنة سابقة يتم من منتقي السنة في شريط العنوان — تعرض مستنداتها وتقاريرها كما كانت، بلا حذف وبلا تغيير في الأرصدة', view: 'fiscal' },
+  { t: 'التقارير (اليومي، تقارير المستندات، الذكية) تفتح الآن على «السنة المالية» المعروضة افتراضياً بدل «اليوم» أو «كل الفترات» — و«كل الفترات» يبقى خياراً متاحاً عند الحاجة', view: 'reports' },
+  { t: 'دفعات النفخ للغير التي ما زال فيها خام أو منتج مستحق تظهر دائماً حتى لو بدأت في سنة سابقة — عمل جارٍ لا يُخفى', view: 'production' },
   /* V37 — إصدار 0.21.2: استقرار التصاريح والمحدِّث */
   { t: 'التصاريح تُطبع على نصف ورقة A4 عمودية — الورقة تبقى عمودية فلا يدور المحتوى عند الطابعة أبداً، ويُقتطع نصفها لكل تصريح', view: 'transactions' },
   { t: 'خانة الرقم «م» صارت ضئيلة (~9مم) وعمود الصنف يأخذ المساحة المتبقية — لم تعد تأكل سدس الجدول', view: 'transactions' },
@@ -920,7 +925,12 @@ function tickClock() {
   /* the company of the customer — its name and its logo on the papers */
   try { if (window.SamCompany) await SamCompany.load(); } catch (e) { /* no settings yet */ }
   await refreshFiscalYearSelector();
-  SamUI.bus.on(() => refreshFiscalYearSelector());
+  SamUI.bus.on(() => {
+    refreshFiscalYearSelector();
+    /* V38 — the dashboard counters and the recent-moves list are scoped to
+       the viewed year, so they repaint the moment the year changes */
+    if (currentView === 'dashboard') loadDashboard();
+  });
   fillSysInfo();
   tickClock();
   setInterval(tickClock, 1000);

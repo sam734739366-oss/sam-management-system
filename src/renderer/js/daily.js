@@ -1286,8 +1286,10 @@
       toast(`تعذّر تحميل نطاق السنة المالية: ${error.message}`, 'warn');
     }
     initUi();
-    if (!state.from) state.from = SamUI.today();
-    if (!state.to) state.to = SamUI.today();
+    /* V38 — the report opens on the viewed fiscal year, not on today: the
+       new year starts clean and «اليوم» stays one chip away */
+    if (state.fiscalYear) applyDailyPeriod('fiscal');
+    else { if (!state.from) state.from = SamUI.today(); if (!state.to) state.to = SamUI.today(); }
     /* the pack sizes live on the items — they are read again every time the
        screen is opened, so a new bag size shows up at once */
     ref.loaded = false;

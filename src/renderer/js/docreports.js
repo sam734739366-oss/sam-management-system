@@ -79,7 +79,7 @@
     modes: {},         // per kind → 'detail' | 'summary'
     res: null,
     ran: false,
-    period: 'all',
+    period: 'fiscal',
     /* V14 — the unit text lives INSIDE the table's own quantity columns.
        «total» = only the grand total («الإجمالي: 50 كيس + 40 علبة»).
        «goods» = adds سليم/تالف. «inout» = adds صادر/وارد. */
@@ -1660,7 +1660,9 @@
     }
     initCombos();
     wire();
-    applyPeriod(state.period === 'custom' ? 'today' : state.period);
+    /* V38 — default to the viewed fiscal year; fall back to today only when
+       no fiscal year exists at all */
+    applyPeriod(state.period === 'custom' ? 'today' : (state.period === 'fiscal' && !state.fiscalYear ? 'today' : state.period));
     paintSpecial(); paintKinds(); paintMode(); paintPaper(); paintBuckets();
     await run();
   }

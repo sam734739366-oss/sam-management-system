@@ -1346,15 +1346,17 @@ function str(v) {
  * moves
  * ------------------------------------------------------------------ */
 
-function listRecentMoves(limit = 20) {
+function listRecentMoves(limit = 20, opts = {}) {
+  const scope = viewYearScope(opts);
   return db.prepare(
     `SELECT m.*, i.code AS itemCode, i.name AS itemName, i.base_unit AS baseUnit,
             w.name AS warehouseName, w.kind AS warehouseKind
      FROM stock_moves m
      JOIN items i ON i.id = m.item_id
      JOIN warehouses w ON w.id = m.warehouse_id
+     WHERE (? IS NULL OR m.move_date IS NULL OR m.move_date BETWEEN ? AND ?)
      ORDER BY m.id DESC LIMIT ?`
-  ).all(limit);
+  ).all(scope ? scope.from : null, scope ? scope.from : null, scope ? scope.to : null, limit);
 }
 
 function moveDetail(id) {
@@ -1779,6 +1781,9 @@ function getDocument(id) {
 function listDocuments(filter = {}) {
   const kind = filter.kind || '';
   const search = `%${String(filter.search || '').trim()}%`;
+  /* V38 — scoped to the viewed fiscal year: a rolled year shows only its own
+     documents; pass allYears/yearId to look outside it */
+  const scope = viewYearScope(filter);
   const rows = db.prepare(
     `SELECT d.*, p.name AS partyName, w.name AS warehouseName, dw.name AS destWarehouseName,
             (SELECT GROUP_CONCAT(DISTINCT iw.name)
@@ -1795,9 +1800,12 @@ function listDocuments(filter = {}) {
      LEFT JOIN warehouses dw ON dw.id=d.dest_warehouse_id
      WHERE (?='' OR d.kind=?)
        AND (?='' OR d.doc_no LIKE ? OR IFNULL(d.external_no,'') LIKE ? OR IFNULL(p.name,'') LIKE ? OR IFNULL(d.invoice_value,'') LIKE ?)
+       AND (? IS NULL OR (d.doc_date IS NULL OR d.doc_date BETWEEN ? AND ?))
      ORDER BY COALESCE(NULLIF(TRIM(d.external_no),''), d.doc_no) COLLATE NOCASE, d.doc_date, d.id
      LIMIT ?`
-  ).all(kind, kind, search.slice(1), search, search, search, search, int(filter.limit) || 300);
+  ).all(kind, kind, search.slice(1), search, search, search, search,
+    scope ? scope.from : null, scope ? scope.from : null, scope ? scope.to : null,
+    int(filter.limit) || 300);
   return rows.map((r) => ({ ...r, kindAr: DOC_KINDS[r.kind] ? DOC_KINDS[r.kind].ar : r.kind }));
 }
 
@@ -1807,20 +1815,25 @@ function listDocuments(filter = {}) {
  * the user sees both halves of the same story: what entered the stock and
  * what was only written down.
  */
-function listProdReceipts(limit = 200) {
-  return listDocuments({ kind: 'prod_receipt', limit: int(limit) || 200 });
+function listProdReceipts(limit = 200, opts = {}) {
+  return listDocuments({ kind: 'prod_receipt', limit: int(limit) || 200, ...opts });
 }
 
 /** the vouchers that handed goods over to the factory — the mirror image
     of «سند استلام الإنتاج»: they take the pieces OUT of the warehouse */
-function listProdIssues(limit = 200) {
-  return listDocuments({ kind: 'prod_issue', limit: int(limit) || 200 });
+function listProdIssues(limit = 200, opts = {}) {
+  return listDocuments({ kind: 'prod_issue', limit: int(limit) || 200, ...opts });
 }
 
 /** how many documents of each kind — the launcher on the operations screen
     puts the number beside every kind, so the user sees where the work is */
-function documentKindCounts() {
-  const rows = db.prepare('SELECT kind, COUNT(*) AS n FROM documents GROUP BY kind').all();
+function documentKindCounts(filter = {}) {
+  const scope = viewYearScope(filter);
+  const rows = db.prepare(
+    `SELECT kind, COUNT(*) AS n FROM documents
+     WHERE (? IS NULL OR doc_date IS NULL OR doc_date BETWEEN ? AND ?)
+     GROUP BY kind`
+  ).all(scope ? scope.from : null, scope ? scope.from : null, scope ? scope.to : null);
   const out = {};
   rows.forEach((r) => { out[r.kind] = Number(r.n) || 0; });
   return out;
@@ -2729,6 +2742,24 @@ function setFiscalViewYear(id) {
   return { id: row.id, name: row.name };
 }
 
+/**
+ * V38 — the date range every history list is scoped to: the year chosen in
+ * the title bar (fiscal.view_year_id), so a freshly rolled year starts with
+ * empty lists and the older year is one selector-switch away — never
+ * deleted. Pass { allYears:true } or { yearId } to look outside it.
+ */
+function viewYearScope(opts) {
+  opts = opts || {};
+  if (opts.allYears) return null;
+  const yearId = int(opts.yearId);
+  if (yearId) {
+    const y = db.prepare('SELECT start_date,end_date FROM fiscal_years WHERE id=?').get(yearId);
+    return y ? { from: y.start_date, to: y.end_date } : null;
+  }
+  const v = fiscalViewYear();
+  return v ? { from: v.startDate, to: v.endDate } : null;
+}
+
 /* =====================================================================
    V34 — deleting a year opened by mistake (a future/test year with
    nothing in it). Balances are derived from the one global ledger, so
@@ -2876,15 +2907,17 @@ function nextProdNo(table, prefix) {
  * issue to production — deducts raw material cartons
  * ------------------------------------------------------------------ */
 
-function listIssues(limit = 200) {
+function listIssues(limit = 200, opts = {}) {
+  const scope = viewYearScope(opts);
   return db.prepare(
     `SELECT i.*, it.code AS itemCode, it.name AS itemName, it.pieces_per_carton AS perCarton,
             w.name AS warehouseName
      FROM prod_issues i
      JOIN items it ON it.id = i.item_id
      JOIN warehouses w ON w.id = i.warehouse_id
+     WHERE (? IS NULL OR i.doc_date IS NULL OR i.doc_date BETWEEN ? AND ?)
      ORDER BY i.doc_no COLLATE NOCASE, i.doc_date, i.id LIMIT ?`
-  ).all(limit);
+  ).all(scope ? scope.from : null, scope ? scope.from : null, scope ? scope.to : null, limit);
 }
 
 function saveIssue(payload) {
@@ -2969,14 +3002,16 @@ function deleteIssue(id) {
  * receive production — the daily production report
  * ------------------------------------------------------------------ */
 
-function listReceipts(limit = 200) {
+function listReceipts(limit = 200, opts = {}) {
+  const scope = viewYearScope(opts);
   const rows = db.prepare(
     `SELECT r.*, raw.code AS rawCode, raw.name AS rawName, iss.doc_no AS issueNo
      FROM prod_receipts r
      JOIN items raw ON raw.id = r.raw_item_id
      LEFT JOIN prod_issues iss ON iss.id = r.issue_id
+     WHERE (? IS NULL OR r.doc_date IS NULL OR r.doc_date BETWEEN ? AND ?)
      ORDER BY r.id DESC LIMIT ?`
-  ).all(limit);
+  ).all(scope ? scope.from : null, scope ? scope.from : null, scope ? scope.to : null, limit);
   return rows.map((r) => ({ ...r, lines: receiptLines(r.id) }));
 }
 
@@ -3197,7 +3232,16 @@ function tollingProgress(batchId) {
 }
 
 /** the batches with their progress — the list the user sees */
-function listTolling(limit = 200) {
+function listTolling(limit = 200, opts = {}) {
+  /* V38 — batches are scoped to the viewed year, but a batch that still has
+     material in or products owed out stays visible: it is live work, not
+     history, and hiding it would lose track of the customer's goods. */
+  const scope = viewYearScope(opts);
+  const inScope = (r) => {
+    if (!scope) return true;
+    const d = String(r.doc_date || '');
+    return !d || (d >= scope.from && d <= scope.to);
+  };
   const rows = tollingBatchRows().slice(0, int(limit) || 200);
   return rows.map((r) => {
     const p = tollingProgress(r.id);
@@ -3207,7 +3251,7 @@ function listTolling(limit = 200) {
       ? 'delivered'
       : (p.producedGood > 0 ? 'ready' : (p.issued > 0 ? 'in-production' : 'received'));
     return { ...r, ...p, remaining, toDeliver, status };
-  });
+  }).filter((r) => inScope(r) || r.remaining > 0 || r.toDeliver > 0 || r.status !== 'delivered');
 }
 
 /** one batch with its progress */
@@ -3338,6 +3382,7 @@ function listScrap(filters = {}) {
   const onlyCustomer = filters.onlyCustomer ? 1 : null;
   const itemId = int(filters.itemId) || null;
   const partyId = int(filters.partyId) || null;
+  const scope = viewYearScope(filters);
   return db.prepare(
     `SELECT s.*, i.code AS itemCode, i.name AS itemName, i.base_unit AS baseUnit,
             p.name AS partyName, w.name AS warehouseName
@@ -3348,8 +3393,11 @@ function listScrap(filters = {}) {
      WHERE (? IS NULL OR s.is_customer = 1)
        AND (? IS NULL OR s.item_id = ?)
        AND (? IS NULL OR s.party_id = ?)
+       AND (? IS NULL OR date(s.created_at) IS NULL OR date(s.created_at) BETWEEN ? AND ?)
      ORDER BY s.id DESC LIMIT ?`
-  ).all(onlyCustomer, itemId, itemId, partyId, partyId, int(filters.limit) || 300);
+  ).all(onlyCustomer, itemId, itemId, partyId, partyId,
+    scope ? scope.from : null, scope ? scope.from : null, scope ? scope.to : null,
+    int(filters.limit) || 300);
 }
 
 function deleteScrap(id) {
@@ -3368,7 +3416,8 @@ function deleteScrap(id) {
  * V2 — production archive: a written record, zero stock effect
  * ------------------------------------------------------------------ */
 
-function listArchive(limit = 300) {
+function listArchive(limit = 300, opts = {}) {
+  const scope = viewYearScope(opts);
   return db.prepare(
     `SELECT a.*, raw.code AS rawCode, raw.name AS rawName,
             pr.code AS productCode, pr.name AS productName,
@@ -3376,8 +3425,9 @@ function listArchive(limit = 300) {
      FROM prod_archive a
      LEFT JOIN items raw ON raw.id = a.raw_item_id
      LEFT JOIN items pr ON pr.id = a.product_item_id
+     WHERE (? IS NULL OR a.doc_date IS NULL OR a.doc_date BETWEEN ? AND ?)
      ORDER BY a.id DESC LIMIT ?`
-  ).all(limit);
+  ).all(scope ? scope.from : null, scope ? scope.from : null, scope ? scope.to : null, limit);
 }
 
 function getArchive(id) {
@@ -3619,7 +3669,12 @@ function summary() {
   const mainDefect = sumBucket('defect');
   const customerPieces = db.prepare('SELECT COALESCE(SUM(piece_delta),0) AS p FROM stock_moves WHERE is_customer=1').get().p;
   const today = db.prepare("SELECT COUNT(*) AS c FROM stock_moves WHERE move_date=date('now','localtime')").get().c;
-  const docs = db.prepare('SELECT COUNT(*) AS c FROM documents').get().c;
+  /* V38 — document/move counters follow the viewed fiscal year; the stock
+     balances above stay cumulative on purpose (they are the real ledger) */
+  const scope = viewYearScope();
+  const docs = db.prepare(
+    'SELECT COUNT(*) AS c FROM documents WHERE (? IS NULL OR doc_date IS NULL OR doc_date BETWEEN ? AND ?)'
+  ).get(scope ? scope.from : null, scope ? scope.from : null, scope ? scope.to : null).c;
   const todayDocs = db.prepare("SELECT COUNT(*) AS c FROM documents WHERE doc_date=date('now','localtime')").get().c;
   const all = listItems('');
   const alerts = all.filter((i) => i.alertLowGood || i.alertHighDefect).length;
@@ -3630,7 +3685,9 @@ function summary() {
     parties: db.prepare('SELECT COUNT(*) AS c FROM parties').get().c,
     documents: docs,
     todayDocs,
-    moves: db.prepare('SELECT COUNT(*) AS c FROM stock_moves').get().c,
+    moves: db.prepare(
+      'SELECT COUNT(*) AS c FROM stock_moves WHERE (? IS NULL OR move_date IS NULL OR move_date BETWEEN ? AND ?)'
+    ).get(scope ? scope.from : null, scope ? scope.from : null, scope ? scope.to : null).c,
     mainPieces, mainGood, mainDefect,
     customerPieces,
     todayMoves: today,

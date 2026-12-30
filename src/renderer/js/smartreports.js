@@ -62,6 +62,7 @@
   ];
 
   const PERIODS = [
+    { key: 'fiscal', label: 'السنة المالية' },
     { key: 'all', label: 'كل الفترات' },
     { key: 'today', label: 'اليوم' },
     { key: 'd7', label: 'آخر ٧ أيام' },
@@ -79,7 +80,8 @@
     profiles: [],
     prices: [],
     savedTargets: [],
-    period: 'all',
+    period: 'fiscal',
+    fiscalYear: null,
     dateFrom: '',
     dateTo: '',
     closed: true,
@@ -607,6 +609,7 @@
     if (!ui.periods) return;
     ui.periods.innerHTML = '';
     for (const period of PERIODS) {
+      if (period.key === 'fiscal' && !state.fiscalYear) continue;
       const button = el('button', `sr-chip ${state.period === period.key ? 'on' : ''}`, esc(period.label));
       button.type = 'button';
       button.dataset.period = period.key;
@@ -688,9 +691,13 @@
   }
 
   function applyPeriod(key) {
+    if (key === 'fiscal' && !state.fiscalYear) key = 'all';
     state.period = key;
     const today = localDate();
-    if (key === 'all') {
+    if (key === 'fiscal') {
+      state.dateFrom = state.fiscalYear.startDate;
+      state.dateTo = state.fiscalYear.endDate;
+    } else if (key === 'all') {
       state.dateFrom = '';
       state.dateTo = '';
     } else if (key === 'today') {
@@ -763,6 +770,14 @@
     const previousError = document.getElementById('srLoadError');
     if (previousError) previousError.remove();
     readStore();
+    /* V38 — reports open on the viewed fiscal year; the older periods stay
+       one chip away, and «كل الفترات» remains for a deliberate look back */
+    try { state.fiscalYear = await SamDB.call('fiscalViewYear'); }
+    catch (error) { state.fiscalYear = null; }
+    if (state.period === 'fiscal') {
+      if (state.fiscalYear) { state.dateFrom = state.fiscalYear.startDate; state.dateTo = state.fiscalYear.endDate; }
+      else { state.period = 'all'; state.dateFrom = ''; state.dateTo = ''; }
+    }
     const token = ++loadToken;
     state.loading = true;
     try {
