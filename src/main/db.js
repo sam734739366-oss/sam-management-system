@@ -1063,8 +1063,9 @@ function deleteWarehouse(id) {
   const impact = warehouseImpact(id);
   if (impact.moves > 0) {
     throw new Error(
-      `لا يمكن حذف المخزن: لديه ${impact.moves} حركة مخزون بإجمالي ${impact.pieces} حبة. ` +
-      'احذف المستندات المرتبطة به أولاً (الحذف النهائي يعكس المخزون).'
+      `لا يمكن حذف المخزن: لديه ${impact.moves} حركة مخزون بإجمالي ${impact.pieces} حبة عبر كل السنوات. ` +
+      'المخزن كيان عام تتشاركه كل السنوات المالية — حركاتها السابقة تحتاجه في تقاريرها ولا يمكن فصله عنها. ' +
+      'اتركه «موقوفاً» فلن يظهر في أي مستند أو شاشة جديدة.'
     );
   }
   db.prepare('DELETE FROM warehouses WHERE id=?').run(id);
@@ -1386,8 +1387,9 @@ function deleteParty(id) {
   if (!impact.party) throw new Error('الطرف غير موجود');
   if (impact.docs > 0) {
     throw new Error(
-      `لا يمكن حذف «${impact.party.name}»: مرتبط بـ ${impact.docs} مستند. ` +
-      'احذف المستندات أولاً (حذف نهائي يعكس المخزون) ثم أعد المحاولة.'
+      `لا يمكن حذف «${impact.party.name}»: مرتبط بـ ${impact.docs} مستند عبر كل السنوات. ` +
+      'الطرف كيان عام تتشاركه كل السنوات المالية — مستندات سنواتها السابقة تحتاجه في تقاريرها. ' +
+      'اتركه «موقوفاً» فلن يظهر في أي منتقي جديد.'
     );
   }
   db.prepare('DELETE FROM parties WHERE id=?').run(id);
