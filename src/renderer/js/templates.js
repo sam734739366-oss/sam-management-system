@@ -501,7 +501,7 @@
     ov.addEventListener('mousedown', (event) => { if (event.target === ov) close(); });
     document.addEventListener('keydown', function onEsc(event) {
       if (!document.body.contains(ov)) return document.removeEventListener('keydown', onEsc, true);
-      if (event.key === 'Escape') { event.stopPropagation(); close(); }
+      if (event.key === 'Escape' && SamUI.win.isTop(ov)) { event.stopPropagation(); close(); }
     }, true);
 
     ov.appendChild(box);

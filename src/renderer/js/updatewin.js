@@ -443,7 +443,7 @@
       ov.remove();
       if (current === api) current = null;
     }
-    function onKey(e) { if (e.key === 'Escape') close(); }
+    function onKey(e) { if (e.key === 'Escape' && SamUI.win.isTop(ov)) close(); }
 
     x.addEventListener('click', close);
     ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });

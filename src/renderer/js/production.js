@@ -520,7 +520,7 @@
       ov.remove();
       resolve(val);
     }
-    function onKey(e) { if (e.key === 'Escape') close(null); }
+    function onKey(e) { if (e.key === 'Escape' && SamUI.win.isTop(ov)) close(null); }
 
     head.innerHTML = `<h3><span class="ed-name-shine doc-shine">${doc ? `تعديل مستند تقرير الإنتاج ${esc(doc.doc_no)}` : 'إنشاء مستند تقرير الإنتاج اليومي'}</span></h3>`;
     document.body.appendChild(ov);

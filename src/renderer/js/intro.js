@@ -253,8 +253,8 @@
       const pts = sampleBottle(img, dark);
       img.classList.add('s-in');
       at(420, () => {
-        sound('explosion.wav', dark ? 0.22 : 0.3, 0);
-        sound('success.wav', dark ? 0.5 : 0.8, 120);
+        sound('explosion.wav', dark ? 0.34 : 0.42, 0);
+        sound('success.wav', dark ? 0.72 : 0.9, 120);
         img.classList.remove('s-in');
         img.classList.add('s-pop');
         if (dark) {

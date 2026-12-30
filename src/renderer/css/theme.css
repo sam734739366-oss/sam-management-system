@@ -977,3 +977,57 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .combo-opt.sel { background: var(--accent-100); }
 .combo-opt.sel .label { color: var(--accent-600); }
 .combo-empty { padding: 12px; text-align: center; color: var(--ink-soft); font-size: var(--fs-md); font-weight: 600; }
+
+/* ---------- V39 — internal taskbar for popup windows ---------- */
+.win-taskbar {
+  position: fixed; bottom: var(--statusbar-h); left: 0; right: 0; z-index: 9650;
+  display: none; align-items: center; gap: 6px;
+  padding: 4px 12px; overflow-x: auto; overflow-y: hidden;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border-top: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+}
+.win-taskbar.on { display: flex; }
+.wt-chip {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  max-width: 240px; padding: 3px 5px 3px 9px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); color: var(--ink);
+  font-size: var(--fs-sm); font-weight: 700;
+  box-shadow: 0 2px 6px -3px rgba(15, 23, 42, .25);
+}
+.wt-chip.top { border-color: var(--brand-300); box-shadow: 0 0 0 2px var(--brand-100), 0 3px 8px -3px rgba(15, 23, 42, .3); }
+.wt-chip.min { opacity: .62; }
+.wt-ic { display: inline-flex; flex: none; }
+.wt-name {
+  border: 0; background: none; color: inherit; font: inherit; cursor: pointer;
+  padding: 2px 4px; border-radius: 6px; max-width: 150px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.wt-name:hover { background: var(--brand-050); color: var(--brand-700); }
+.wt-act {
+  display: inline-grid; place-items: center; flex: none;
+  width: 22px; height: 22px; border: 0; border-radius: 7px; cursor: pointer;
+  background: transparent; color: var(--muted-fg);
+}
+.wt-act:hover { background: var(--surface-3); color: var(--ink); }
+.wt-act.wt-x:hover { background: var(--bad-bg); color: var(--bad); }
+.wt-act svg { width: 13px; height: 13px; }
+
+/* a window sent to the bar keeps living in the page, just hidden */
+.overlay.wm-min, .pv.wm-min { display: none !important; }
+
+/* the «–» button inside each window header */
+.wm-min {
+  display: inline-grid; place-items: center; flex: none;
+  width: 26px; height: 26px; margin-inline-start: 8px;
+  border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+  background: var(--surface); color: var(--muted-fg);
+}
+.wm-min:hover { background: var(--brand-050); color: var(--brand-700); border-color: var(--brand-300); }
+.wm-min svg { width: 13px; height: 13px; }
+.modal > h3.wm-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pv-bar .wm-min-bar { margin-inline-end: 4px; }
+.sr-pdf-pick-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; font-weight: 700; color: var(--ink); cursor: pointer; }
+.sr-pdf-pick-row:hover { background: var(--brand-050); }
+.sr-pdf-pick-row input { width: 18px; height: 18px; accent-color: var(--brand); }

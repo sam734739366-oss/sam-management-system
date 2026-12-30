@@ -396,7 +396,7 @@
         ov.remove();
         resolve(val);
       }
-      function onKey(e) { if (e.key === 'Escape') done(null); }
+      function onKey(e) { if (e.key === 'Escape' && SamUI.win.isTop(ov)) done(null); }
       document.addEventListener('keydown', onKey, true);
       ov.addEventListener('mousedown', (e) => { if (e.target === ov) done(null); });
     });
@@ -1333,7 +1333,7 @@
       ov.remove();
       resolve(val);
     }
-    function onKey(e) { if (e.key === 'Escape') close(null); }
+    function onKey(e) { if (e.key === 'Escape' && SamUI.win.isTop(ov)) close(null); }
 
     /* --- the header carries the identity of the chosen kind: an icon, the
        name and a coloured chip — and its colours follow the kind, so the

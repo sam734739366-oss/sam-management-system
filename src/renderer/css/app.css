@@ -1082,7 +1082,7 @@ html[data-theme="dark"] .upi-track .upd-fill { background: linear-gradient(90deg
     overflow: visible !important;
     background: #fff !important;
   }
-  .titlebar, .shell, .sidebar, .content, .statusbar, .toasts, .overlay, .ctx, .pv, .busy, .intro-ov { display: none !important; }
+  .titlebar, .shell, .sidebar, .content, .statusbar, .toasts, .overlay, .ctx, .pv, .busy, .intro-ov, .win-taskbar { display: none !important; }
   body.is-printing .print-host { display: block !important; }
   .pv-pages { display: block !important; gap: 0 !important; }
   .pv-frame { display: block !important; }
@@ -1295,7 +1295,9 @@ html[data-theme="dark"] .upi-track .upd-fill { background: linear-gradient(90deg
   flex: none; display: flex; gap: 9px; flex-wrap: wrap;
   padding: 14px 22px 18px;
   border-top: 1px solid var(--line);
-  background: linear-gradient(180deg, #fff, var(--bg));
+  /* was `linear-gradient(180deg,#fff,var(--bg))` — the hard-coded white made
+     a bright band in dark mode where light button text vanished */
+  background: linear-gradient(180deg, var(--surface), var(--bg));
 }
 .updwin-foot .btn.hidden { display: none; }
 

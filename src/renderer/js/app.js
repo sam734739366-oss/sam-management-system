@@ -215,7 +215,7 @@ const soundLevel = () => {
 /* V31 — every voice feeds ONE master bus: a gain stage into a soft
    compressor/limiter. The voices can therefore be much louder and richer
    without ever clipping or crackling, and the volume slider scales them all. */
-const SFX_GAIN = 2.6;
+const SFX_GAIN = 3.4;
 function audio() {
   if (!soundOn()) return null;
   try {

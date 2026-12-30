@@ -12,12 +12,13 @@
   const STORE = 'sam.smartreports.v1';
 
   const TABS = [
-    { key: 'production', label: 'مطابقة الإنتاج والتكاليف', icon: 'i-scale', tone: 'tone-info' },
+    { key: 'items', label: 'حركة الأصناف', icon: 'i-box', tone: 'tone-produce' },
     { key: 'customers', label: 'العملاء والمبيعات', icon: 'i-users', tone: 'tone-ok' },
-    { key: 'ranking', label: 'الأكثر والأقل مبيعاً', icon: 'i-chart', tone: 'tone-adjust' },
-    { key: 'plans', label: 'الخطط المستقبلية', icon: 'i-calendar', tone: 'tone-buy' },
-    { key: 'ready', label: 'المنتجات الجاهزة', icon: 'i-box', tone: 'tone-produce' }
+    { key: 'baskets', label: 'سلة العملاء', icon: 'i-cart', tone: 'tone-buy' }
   ];
+  /* legacy pages still render/export correctly even though their tabs are
+     hidden — kept for stored results and the export pipeline */
+  const KNOWN_PAGES = new Set([...TABS.map((tab) => tab.key), 'production', 'ranking', 'ready', 'plans']);
 
   const ROLE_DEFS = [
     { key: 'raw_new', label: 'خام جديد', source: 'prod_issue' },
@@ -661,15 +662,15 @@
 
   function paintContext() {
     if (!ui.inputBody) return;
-    const production = state.tab === 'production';
-    const sales = state.tab === 'customers' || state.tab === 'ranking';
-    const plans = state.tab === 'plans';
-    const ready = state.tab === 'ready';
+    const sales = true;
+    const plans = false;
+    const ready = false;
+    const production = false;
     const hidden = {
       srProfileSection: !production,
       srClosed: !production,
-      srPartySection: !sales,
-      srItemSection: !(sales || ready),
+      srPartySection: state.tab === 'items',
+      srItemSection: state.tab !== 'customers',
       srHorizonSection: !plans,
       srRolesSection: !production,
       srPricesSection: !production,
@@ -1296,7 +1297,8 @@
     inactive_customers: { title: 'العملاء غير النشطين', icon: 'i-user', tone: 'tone-plain' },
     incomplete_customers: { title: 'عملاء ببيانات ناقصة', icon: 'i-info', tone: 'tone-warn' },
     return_only_products: { title: 'أصناف بمرتجعات صافية فقط', icon: 'i-return', tone: 'tone-warn' },
-    zero_sale_products: { title: 'أصناف لم تُباع خلال الفترة', icon: 'i-box', tone: 'tone-plain' }
+    zero_sale_products: { title: 'أصناف لم تُباع خلال الفترة', icon: 'i-box', tone: 'tone-plain' },
+    stagnant_products: { title: 'أصناف لم تتحرك في الفترة', icon: 'i-box', tone: 'tone-warn' }
   };
   const PERCENT_KEYS = new Set([
     'defect_rate', 'defectRate', 'yieldRate', 'baselineMedian', 'baselineP75', 'baseline_median', 'baseline_p75', 'target',
@@ -1945,9 +1947,10 @@
     const rows = array(result.rows);
     const sections = Object.keys(SECTION_META).map((key) => {
       const group = rows.filter((row) => row.section === key);
+      if (!group.length && result.page !== 'ranking') return '';
       const meta = SECTION_META[key];
       let content;
-      if (key === 'top_products' || key === 'bottom_products' || key === 'return_only_products' || key === 'zero_sale_products') content = rankingProductTables(group);
+      if (key === 'top_products' || key === 'bottom_products' || key === 'return_only_products' || key === 'zero_sale_products' || key === 'stagnant_products') content = rankingProductTables(group);
       else if (key === 'top_customers' || key === 'bottom_customers') content = rankingCustomerTable(group);
       else content = `<ul class="sr-ranking-list">${group.length ? group.map((row) => `
         <li><b>${esc(row.name)}</b><span>آخر شراء: ${esc(dateText(row.lastPurchase))}</span>
@@ -2035,14 +2038,34 @@
       </section>`;
   }
 
+  function renderBaskets(result) {
+    const rows = array(result.rows);
+    const columns = [
+      { key: 'partyName', label: 'العميل', render: (row) => `<b>${esc(row.partyName)}</b>` },
+      { key: 'invoices', label: 'الفواتير', align: 'end' },
+      { key: 'distinctItems', label: 'عدد الأصناف', align: 'end' },
+      { key: 'netValue', label: `صافي القيمة (${state.currency})`, align: 'end' },
+      { key: 'share', label: 'الحصة', align: 'end', render: (row) => esc(valueText(row.share, 'share')) },
+      { key: 'lastPurchase', label: 'آخر شراء' },
+      { key: 'basket', label: 'السلة', render: (row) => basketDetails(row) }
+    ];
+    return `${summaryHtml(result)}${chartsHtml(result)}
+      <section class="sr-result-section">
+        ${sectionTitle('i-cart', 'tone-buy', 'سلة مشتريات كل عميل — كل الفترات')}
+        <p class="sr-hint">هذا التقرير يتجاهل 기간 التاريخ: يعرض كل ما اشتراه كل عميل منذ بداية السجلات.</p>
+        ${htmlTable({ columns, rows, className: 'sr-customers-table' })}
+      </section>`;
+  }
+
   function renderResult(result) {
     if (!ui.output) return;
-    if (!result || typeof result !== 'object' || !TABS.some((tab) => tab.key === result.page)) {
+    if (!result || typeof result !== 'object' || !KNOWN_PAGES.has(result.page)) {
       ui.output.innerHTML = `<div class="sr-run-error" role="alert">${iconTile('i-info', 'tone-warn', 'lg')}<h3>نتيجة التقرير غير صالحة</h3><p>تعذّر عرض نتيجة التقرير بالشكل المطلوب.</p></div>`;
       return;
     }
     const renderers = {
-      production: renderProduction, customers: renderCustomers, ranking: renderRanking,
+      customers: renderCustomers, items: renderRanking, baskets: renderBaskets,
+      production: renderProduction, ranking: renderRanking,
       ready: renderReady, plans: renderPlans
     };
     ui.output.innerHTML = `<article class="sr-result" data-sr-page="${esc(result.page)}">
@@ -2056,6 +2079,8 @@
     production: ['profileId', 'profileName', 'condition', 'unit', 'issued', 'good', 'defectPre', 'defectPost', 'rawReturn', 'accounted', 'difference', 'status', 'attribution', 'yieldRate', 'defectRate', 'baselineMedian', 'baselineP75', 'target', 'defectStatus', 'rawCost', 'productionValue', 'margin', 'estimated'],
     customers: ['partyId', 'partyName', 'invoices', 'distinctItems', 'netValue', 'missingValueDocs', 'share', 'lastPurchase', 'topItemName', 'basket'],
     ranking: ['section', 'rank', 'entityType', 'id', 'name', 'unit', 'netQty', 'netValue', 'invoices', 'distinctItems', 'share', 'lastPurchase', 'basket'],
+    items: ['section', 'rank', 'entityType', 'id', 'name', 'unit', 'netQty', 'netValue', 'invoices', 'distinctItems', 'share', 'lastPurchase', 'basket'],
+    baskets: ['partyId', 'partyName', 'invoices', 'distinctItems', 'netValue', 'missingValueDocs', 'share', 'lastPurchase', 'topItemName', 'basket'],
     ready: ['itemId', 'itemName', 'unit', 'netQty', 'cost', 'salePrice', 'estimatedRevenue', 'estimatedCost', 'estimatedProfit', 'estimated'],
     plans: ['horizonDays', 'itemId', 'itemName', 'unit', 'historyDays', 'meanDaily', 'forecast', 'conservative', 'optimistic', 'wape', 'dataSufficient', 'backtestSufficient', 'confidence']
   };
@@ -2611,7 +2636,7 @@
       const response = await SamDB.call('smartReportRun', filters);
       if (token !== runToken) return { ok: false, code: 'superseded', message: 'تم استبدال طلب التقرير بطلب أحدث.' };
       const result = response && response.ok === true && response.data ? response.data : response;
-      if (!result || typeof result !== 'object' || !TABS.some((tab) => tab.key === result.page)) {
+      if (!result || typeof result !== 'object' || !KNOWN_PAGES.has(result.page)) {
         throw new Error('نتيجة التقرير غير صالحة أو ناقصة.');
       }
       const snapshot = deepFreeze(clonePlain(addItemQuantityDetails(result)));
@@ -2651,6 +2676,7 @@
          report success; closing without printing remains cancellation. */
       if (!didPrint) return exportCanceled('print');
       if (printResult && printResult.ok === true) return { ok: true };
+      if (printResult && printResult.canceled) return exportCanceled('print');
       return exportFailure('print', printResult && printResult.error
         ? printResult.error : 'لم تُرجع عملية الطباعة نتيجة صالحة.');
     });
@@ -2688,6 +2714,86 @@
       return exportFailure('pdf', response && response.error
         ? response.error : 'لم تُرجع عملية PDF نتيجة صالحة.');
     });
+  }
+
+  /* V39 — one combined PDF holding the reports the user picks. Each chosen
+     page runs fresh with the CURRENT filters, its sheets join one paper. */
+  async function pdfAll() {
+    if (exportBusy) { toast('يوجد تصدير قيد التنفيذ؛ انتظر اكتماله.', 'warn'); return; }
+    if (!validateDates()) { toast('راجع المدخلات قبل التصدير.', 'warn'); return; }
+    const picked = new Set(TABS.map((tab) => tab.key));
+    const pickerBody = el('div', 'sr-pdf-pick');
+    pickerBody.innerHTML = '<p class="sr-hint" style="margin:0 0 10px">اختر التقارير التي تريدها في الملف المجمّع — كل تقرير يُشغَّل بالمدخلات الحالية:</p>';
+    for (const tab of TABS) {
+      const lab = el('label', 'sr-pdf-pick-row');
+      const box = el('input');
+      box.type = 'checkbox'; box.checked = true;
+      box.addEventListener('change', () => { if (box.checked) picked.add(tab.key); else picked.delete(tab.key); });
+      lab.appendChild(box);
+      lab.appendChild(el('span', '', `${esc(tab.label)}`));
+      pickerBody.appendChild(lab);
+    }
+    const choice = await SamUI.modal({
+      title: 'تصدير كل التقارير في PDF واحد',
+      body: pickerBody,
+      actions: [
+        { label: 'إلغاء', value: 'cancel', kind: 'btn-ghost' },
+        { label: 'تجهيز PDF', value: 'go', kind: 'btn-primary', icon: 'i-download' }
+      ],
+      width: '380px'
+    });
+    if (choice !== 'go' || !picked.size) return;
+    exportBusy = true;
+    setExportProgress('pdf', true);
+    try {
+      const geometry = exportGeometry();
+      const filters = reportFilters();
+      const pages = [];
+      const titles = [];
+      for (const page of picked) {
+        toast(`جارٍ تجهيز «${TABS.find((t) => t.key === page).label}»…`, 'info', 2500);
+        const response = await SamDB.call('smartReportRun', { ...filters, page });
+        const result = response && response.ok === true && response.data ? response.data : response;
+        if (!result || result.page !== page) throw new Error(`تعذّر تجهيز تقرير «${page}»`);
+        const snapshot = deepFreeze(clonePlain(addItemQuantityDetails(result)));
+        const sheets = deepFreeze(deriveExportSheets(snapshot));
+        titles.push(result.title || page);
+        sheets.forEach((sheet, index) => {
+          const opts = sheetOpts(index, geometry, { result: snapshot, sheets });
+          if (opts) pages.push(opts);
+        });
+      }
+      if (!pages.length) throw new Error('لم تُنتج التقارير المختارة أي ورقة صالحة.');
+      const node = paperNode(pages, geometry);
+      const namedPage = geometry.paper === 'a5'
+        ? (geometry.landscape ? 'a5LandSheet' : 'a5Sheet')
+        : (geometry.landscape ? 'landscapeSheet' : '');
+      const pageHosts = namedPage
+        ? [document.documentElement, document.body, document.getElementById('printHost')].filter(Boolean) : [];
+      const previousPages = pageHosts.map((host) => host.style.page);
+      pageHosts.forEach((host) => { host.style.page = namedPage; });
+      let response;
+      try {
+        response = await SamUI.exportPdf(node, {
+          landscape: geometry.landscape,
+          paper: geometry.paper,
+          fileName: `SAM-smart-all-${new Date().toISOString().slice(0, 10)}-${pages.length}-pages.pdf`
+        });
+      } finally {
+        pageHosts.forEach((host, index) => { host.style.page = previousPages[index]; });
+      }
+      if (response && response.ok === true && response.path) {
+        toast(`تم حفظ ملف PDF المجمّع (${titles.join(' + ')}): ${response.path}`, 'ok', 6000);
+        return { ok: true, path: response.path };
+      }
+      if (response && response.canceled) { toast('أُلغي حفظ الملف.', 'warn'); return { ok: false, canceled: true }; }
+      toast(response && response.error ? response.error : 'تعذّر حفظ ملف PDF.', 'bad');
+    } catch (error) {
+      toast('تعذّر تجهيز PDF المجمّع: ' + messageOf(error), 'bad', 6500);
+    } finally {
+      exportBusy = false;
+      setExportProgress('pdf', false);
+    }
   }
 
   function excel() {
@@ -2755,6 +2861,7 @@
       btnSmartRun: run,
       btnSmartPrint: print,
       btnSmartPdf: pdf,
+      btnSmartPdfAll: pdfAll,
       btnSmartExcel: excel
     };
     for (const [id, action] of Object.entries(actions)) {
@@ -2784,7 +2891,9 @@
   wire();
   /* V38 — repaint the moment the viewed fiscal year changes, without
      leaving the screen */
-  window.addEventListener('sam-year-changed', () => { load(); });
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('sam-year-changed', () => { load(); });
+  }
 
   window.SamSmartReports = { load, show, back, run, print, pdf, excel, sheetOpts, excelSpec, sheetNode, state };
 })();

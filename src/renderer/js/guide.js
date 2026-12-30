@@ -173,6 +173,18 @@
       note: 'الترحيل هو الطريق الوحيد لفتح سنة جديدة، ولا توجد سنوات مستقبلية جاهزة في البرنامج.'
     },
     {
+      key: 'windows',
+      title: 'النوافذ وشريط المهام داخل البرنامج',
+      icon: 'i-clipboard',
+      intro: 'كل نافذة منبثقة تفتحها تنضم إلى شريط مهام داخلي أعلى شريط الحالة — افتح عدة نوافذ معاً وبدّل بينها بلا إغلاق.',
+      body: [
+        ['i-clipboard', 'شريط المهام الداخلي', 'عند فتح أي نافذة (تقرير، نموذج مستند، معاينة طباعة، دليل، تحديث…) يظهر اسمها في شريط سفلي داخل البرنامج. اضغط الاسم للتبديل إليها، وزر «–» لتصغيرها إلى الشريط (تبقى محفوظة بحالتها)، و× للإغلاق. زر «–» موجود أيضاً داخل رأس كل نافذة.'],
+        ['i-print', 'معاينة الطباعة لا تُغلق ما تحتها', 'أغلق معاينة الطباعة في أي وقت — النموذج أو التقرير الذي فتحها يبقى مفتوحاً كما كان. و«إلغاء» في نافذة الطباعة ليس خطأً: لا تظهر رسالة خطأ بعد الآن.'],
+        ['i-chart', 'التقارير الذكية الجديدة', 'ثلاثة تقارير: «حركة الأصناف» (الأكثر والأقل مبيعاً في الفترة + الأصناف التي لم تتحرك إطلاقاً فيها)، «العملاء والمبيعات» (الأكثر شراءً مع سلة كل عميل)، و«سلة العملاء» (كل مشتريات كل عميل عبر كل الفترات). زر «PDF» يصدّر التقرير المعروض، و«PDF للكل» يدمج التقارير التي تختارها في ملف واحد.']
+      ],
+      note: 'الأصوات أعلى في كلا الوضعين: النقرات أقوى والعرض التقديمي الداكن أوضح.'
+    },
+    {
       key: 'data',
       title: 'البيانات والنسخ الاحتياطي',
       icon: 'i-db',
@@ -254,10 +266,10 @@
   }
 
   /* ---------------- the window ---------------- */
-  let current = null;
+  const instances = [];
 
   function open() {
-    if (current) current.close();
+    /* V39 — guide windows join the taskbar like every other popup */
     const rail = el('div', 'guide-rail');
     const content = el('div', 'guide-content');
     const body = el('div', 'guide-body');
@@ -301,23 +313,24 @@
     function close() {
       document.removeEventListener('keydown', onKey, true);
       ov.remove();
-      if (current === api) current = null;
+      const i = instances.indexOf(api);
+      if (i >= 0) instances.splice(i, 1);
     }
-    function onKey(e) { if (e.key === 'Escape') close(); }
+    function onKey(e) { if (e.key === 'Escape' && SamUI.win.isTop(ov)) close(); }
 
     x.addEventListener('click', close);
     ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
     document.addEventListener('keydown', onKey, true);
 
     const api = { overlay: ov, close };
-    current = api;
+    instances.push(api);
     paint();
     return api;
   }
 
   window.SamGuide = {
     open,
-    close() { if (current) current.close(); },
-    get current() { return current; }
+    close() { instances.slice().forEach((api) => api.close()); },
+    get current() { return instances[instances.length - 1] || null; }
   };
 })();

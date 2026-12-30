@@ -87,7 +87,11 @@ module.exports = function registerIpc(getWindow) {
       try {
         w.webContents.print(printOptions, (success, failureReason) => {
           clearTimeout(guard);
+          /* the user closing the printer dialog is a choice, not a failure —
+             report it as a cancellation so the UI stays silent instead of
+             crying «error» over a job that was never sent */
           if (success) done({ ok: true });
+          else if (/cancel/i.test(String(failureReason || ''))) done({ ok: false, canceled: true, error: 'canceled' });
           else done({ ok: false, error: friendlyPrintError(failureReason) });
         });
       } catch (err) {

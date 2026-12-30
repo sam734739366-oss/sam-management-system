@@ -12,7 +12,7 @@
 (function () {
   const { el, icon, esc, toast, pushKeys } = SamUI;
 
-  let current = null;
+  const instances = [];
 
   /**
    * open(opts)
@@ -27,7 +27,8 @@
    *   onClose()
    */
   function open(opts = {}) {
-    if (current) current.close();
+    /* V39 — report windows no longer replace each other: every opened
+       report joins the internal taskbar and stays alive until closed */
 
     const ov = el('div', 'overlay rw-overlay');
     const box = el('div', 'rw-window');
@@ -128,28 +129,29 @@
       document.removeEventListener('keydown', onKey, true);
       if (pop) pop();
       ov.remove();
-      if (current === api) current = null;
+      const i = instances.indexOf(api);
+      if (i >= 0) instances.splice(i, 1);
       opts.onClose && opts.onClose();
     }
 
-    function onKey(e) { if (e.key === 'Escape') closeWin(); }
+    function onKey(e) { if (e.key === 'Escape' && SamUI.win.isTop(ov)) closeWin(); }
 
     xBtn.addEventListener('click', closeWin);
     ov.addEventListener('mousedown', (e) => { if (e.target === ov) closeWin(); });
     document.addEventListener('keydown', onKey, true);
     pop = pushKeys({ save: null, refresh: () => pick(api.activeKey) });
 
-    current = api;
+    instances.push(api);
     if (opts.reports) setRail(opts.reports, opts.active);
     if (opts.active) pick(opts.active); else paint();
     return api;
   }
 
-  function close() { if (current) current.close(); }
+  function close() { instances.slice().forEach((api) => api.close()); }
 
   window.SamReportWindow = {
     open,
     close,
-    get current() { return current; }
+    get current() { return instances[instances.length - 1] || null; }
   };
 })();

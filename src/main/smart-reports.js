@@ -947,7 +947,7 @@ function productionCharts(calculation, conditionRows, compareHistory, compareTar
   ];
 }
 
-const SALES_PAGES = new Set(['customers', 'ranking', 'ready']);
+const SALES_PAGES = new Set(['customers', 'items', 'baskets', 'ranking', 'ready']);
 const PLAN_HORIZONS = new Set([30, 90, 365]);
 const PLAN_SCENARIOS = [
   { key: 'conservative', label: 'محافظ', factor: 0.9, field: 'conservative' },
@@ -2070,6 +2070,101 @@ function runProductionReport(input = {}) {
   };
 }
 
+/* V39 — items motion report: best/worst sellers inside the chosen period,
+   plus every active item that did not move AT ALL during it. */
+function stagnantItems(filters) {
+  const where = ['i.is_active=1'];
+  const params = [];
+  if (filters.itemIds.length) {
+    where.push(`i.id IN (${filters.itemIds.map(() => '?').join(',')})`);
+    params.push(...filters.itemIds);
+  }
+  if (filters.category) {
+    where.push('i.category=?');
+    params.push(filters.category);
+  }
+  const moveConds = [];
+  if (filters.dateFrom) { moveConds.push('m.move_date>=?'); params.push(filters.dateFrom); }
+  if (filters.dateTo) { moveConds.push('m.move_date<=?'); params.push(filters.dateTo); }
+  if (filters.warehouseIds.length) {
+    moveConds.push(`m.warehouse_id IN (${filters.warehouseIds.map(() => '?').join(',')})`);
+    params.push(...filters.warehouseIds);
+  }
+  const moved = `EXISTS (SELECT 1 FROM stock_moves m WHERE m.item_id=i.id${moveConds.length ? ` AND ${moveConds.join(' AND ')}` : ''})`;
+  const items = db.prepare(
+    `SELECT i.id,i.name,i.base_unit FROM items i
+     WHERE ${where.join(' AND ')} AND NOT ${moved}
+     ORDER BY i.name,i.id`
+  ).all(...params);
+  return items.map((item) => productRankingRow('stagnant_products', null, {
+    itemId: item.id, itemName: item.name || '—', unit: text(item.base_unit) || UNDEFINED_UNIT,
+    netQty: 0, invoices: new Set(), lastPurchase: null
+  }, 0));
+}
+
+function runItemsReport(payload) {
+  const filters = salesFilters(payload);
+  const aggregation = aggregateSales(filters);
+  const productsByUnit = rankedProducts(aggregation);
+  const rows = [
+    ...productsByUnit.flatMap((group) => group.top),
+    ...productsByUnit.flatMap((group) => group.bottom),
+    ...stagnantItems(filters)
+  ];
+  const charts = productsByUnit.map((group) => ({
+    type: 'bars', key: `top_items_${group.unit}`, title: `الأكثر مبيعاً — ${group.unit}`,
+    labels: group.top.map((row) => row.name),
+    series: [{ key: 'net_qty', label: 'الكمية الصافية', color: '#059669', values: group.top.map((row) => row.netQty) }]
+  }));
+  const stagnantCount = rows.filter((row) => row.section === 'stagnant_products').length;
+  return {
+    page: 'items',
+    title: 'حركة الأصناف',
+    subtitle: periodSubtitle(filters.dateFrom, filters.dateTo),
+    generatedAt: new Date().toISOString(),
+    filters,
+    summary: [
+      { key: 'top_items', label: 'الأصناف الأكثر مبيعاً', value: productsByUnit.reduce((sum, group) => sum + group.top.length, 0), unit: 'صنف', tone: 'ok' },
+      { key: 'bottom_items', label: 'الأصناف الأقل مبيعاً', value: productsByUnit.reduce((sum, group) => sum + group.bottom.length, 0), unit: 'صنف', tone: 'warn' },
+      { key: 'stagnant', label: 'أصناف لم تتحرك في الفترة', value: stagnantCount, unit: 'صنف', tone: stagnantCount ? 'warn' : 'info' }
+    ],
+    rows,
+    totals: { productsByUnit, stagnantCount },
+    charts,
+    quality: salesQuality(aggregation),
+    provenance: SALES_PROVENANCE
+  };
+}
+
+/* V39 — the all-time customer basket: every customer's purchased items across
+   ALL periods (dates are deliberately ignored). */
+function runBasketsReport(payload) {
+  const filters = salesFilters({ ...payload, dateFrom: '', dateTo: '' });
+  filters.dateFrom = null;
+  filters.dateTo = null;
+  const aggregation = aggregateSales(filters);
+  const customerData = sortedCustomerOutputs(aggregation);
+  const rows = customerData.rows;
+  const buyers = rows.filter((row) => aggregation.customers.get(row.partyId).saleDocuments > 0);
+  return {
+    page: 'baskets',
+    title: 'سلة مشتريات العملاء',
+    subtitle: 'كل الفترات',
+    generatedAt: new Date().toISOString(),
+    filters,
+    summary: [
+      { key: 'customers', label: 'العملاء المسجّلون', value: rows.length, unit: 'عميل', tone: 'info' },
+      { key: 'buyers', label: 'العملاء المشترون', value: buyers.length, unit: 'عميل', tone: 'ok' },
+      { key: 'items', label: 'إجمالي الأصناف المباعة', value: aggregation.products.size, unit: 'صنف', tone: 'info' }
+    ],
+    rows,
+    totals: { customers: rows.length, buyers: buyers.length },
+    charts: customerShareChart(rows),
+    quality: salesQuality(aggregation),
+    provenance: SALES_PROVENANCE
+  };
+}
+
 function runSmartReport(input = {}) {
   database();
   const payload = input || {};
@@ -2078,6 +2173,8 @@ function runSmartReport(input = {}) {
   if (page === 'plans') return runPlansReport(payload);
   if (SALES_PAGES.has(page)) {
     if (page === 'customers') return runCustomersReport(payload);
+    if (page === 'items') return runItemsReport(payload);
+    if (page === 'baskets') return runBasketsReport(payload);
     if (page === 'ranking') return runRankingReport(payload);
     return runReadyReport(payload);
   }

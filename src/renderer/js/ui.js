@@ -394,7 +394,7 @@
         ov.remove();
         resolve(val);
       }
-      function onEsc(e) { if (e.key === 'Escape') done('cancel'); }
+      function onEsc(e) { if (e.key === 'Escape' && winIsTop(ov)) done('cancel'); }
       const pop = pushKeys({ save: null });
       document.addEventListener('keydown', onEsc, true);
       ov.addEventListener('mousedown', (e) => { if (e.target === ov) done('cancel'); });
@@ -1119,7 +1119,7 @@
         }
       });
       document.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape') return;
+        if (e.key !== 'Escape' || !winIsTop(ov)) return;
         /* the name being typed has the first right on the Escape key */
         if (sigAddInput.style.display !== 'none') { closeAdd(); return; }
         close();
@@ -1182,12 +1182,164 @@
       if (opts.deviceName) printOpts.deviceName = opts.deviceName;
       if (opts.copies) printOpts.copies = opts.copies;
       const r = await global.sam.win.print(printOpts);
-      if (r && !r.ok && r.error !== 'canceled') toast(r.error || 'الطباعة أُلغيت أو فشلت', 'bad');
+      /* a cancelled printer dialog is not an error — the user changed his
+         mind, nothing failed; only real failures earn the toast */
+      if (r && !r.ok && !r.canceled && r.error !== 'canceled') toast(r.error || 'الطباعة أُلغيت أو فشلت', 'bad');
       return r;
     } finally {
       setTimeout(release, 400);
     }
   }
+
+  /* ---------------- internal window manager + taskbar ----------------
+     Every popup layer the app opens (.overlay dialogs and the .pv print
+     preview) joins the taskbar automatically: its name shows on the bar,
+     it can be sent there minimized — the page keeps its state, nothing is
+     closed — and brought back with one click. Only the TOP window answers
+     Escape, so closing a preview never kills the form underneath it. */
+  const winStack = [];
+  let winZ = 9000;
+  let winSeq = 0;
+  let winBar = null;
+
+  function winTitleOf(ov) {
+    const h = ov.querySelector('h3');
+    if (h && h.textContent.trim()) return h.textContent.trim();
+    const note = ov.querySelector('.pv-note');
+    if (note && note.textContent.trim()) return note.textContent.split('—')[0].trim();
+    return 'نافذة';
+  }
+
+  function winTopRec() {
+    for (let i = winStack.length - 1; i >= 0; i--) {
+      const r = winStack[i];
+      if (!r.min && r.ov.isConnected) return r;
+    }
+    return null;
+  }
+  /* other windows ask this before answering Escape — only the top one may */
+  function winIsTop(ov) {
+    const top = winTopRec();
+    return !!top && top.ov === ov;
+  }
+
+  function winRaise(rec) {
+    rec.ov.style.zIndex = String(++winZ);
+    winPaint();
+  }
+
+  function winSetMin(rec, min) {
+    rec.min = !!min;
+    rec.ov.classList.toggle('wm-min', rec.min);
+    if (!rec.min) winRaise(rec);
+    else winPaint();
+  }
+
+  /* the window's own close control — the same path its ✕/إلغاء buttons take */
+  function winClose(rec) {
+    const ov = rec.ov;
+    let btn = ov.querySelector('.rw-x, .guide-x, .tpl-ed-x, .updwin-x, [data-close="1"], .pv-bar > button:last-child');
+    if (!btn) {
+      const foot = ov.querySelector('.modal-foot, .tpl-ed-foot, .updwin-foot');
+      if (foot) {
+        const btns = [...foot.querySelectorAll('button')].filter((b) => !b.disabled);
+        btn = [...btns].reverse().find((b) => b.classList.contains('btn-ghost')) || btns[btns.length - 1];
+      }
+    }
+    if (btn) { btn.click(); return; }
+    ov.remove();
+    winPaint();
+  }
+
+  /* a small «–» rides inside every tracked window's header so the user can
+     send it to the bar without hunting for the chip first */
+  function winDecorate(rec) {
+    const ov = rec.ov;
+    if (ov.querySelector('.wm-min')) return;
+    const btn = el('button', 'wm-min', icon('i-min'));
+    btn.type = 'button';
+    btn.title = 'تصغير إلى شريط المهام';
+    btn.setAttribute('aria-label', 'تصغير النافذة إلى شريط المهام');
+    btn.addEventListener('click', (e) => { e.stopPropagation(); winSetMin(rec, true); });
+    const host = ov.querySelector('.rw-head, .guide-top, .tpl-ed-head, .ed-head, .updwin-head, .pk-head, .modal > h3');
+    if (host) {
+      if (host.tagName === 'H3') host.classList.add('wm-h');
+      host.appendChild(btn);
+      return;
+    }
+    const bar = ov.querySelector('.pv-bar');
+    if (bar) {
+      btn.classList.add('wm-min-bar');
+      bar.insertBefore(btn, bar.firstChild);
+    }
+  }
+
+  function winPaint() {
+    for (let i = winStack.length - 1; i >= 0; i--) {
+      if (!winStack[i].ov.isConnected) winStack.splice(i, 1);
+    }
+    if (!winBar) {
+      winBar = el('div', 'win-taskbar');
+      winBar.id = 'winTaskbar';
+      document.body.appendChild(winBar);
+    }
+    winBar.innerHTML = '';
+    if (!winStack.length) { winBar.classList.remove('on'); return; }
+    winBar.classList.add('on');
+    const top = winTopRec();
+    winStack.forEach((rec) => {
+      const title = winTitleOf(rec.ov);
+      const chip = el('div', `wt-chip${rec.min ? ' min' : ''}${rec === top ? ' top' : ''}`);
+      chip.innerHTML = `
+        <span class="wt-ic">${iconTile('i-clipboard', 'tone-info', 'xs')}</span>
+        <button type="button" class="wt-name" title="${esc(title)}">${esc(title)}</button>
+        <button type="button" class="wt-act" data-act="min" title="${rec.min ? 'استعادة' : 'تصغير'}">${icon(rec.min ? 'i-max' : 'i-min')}</button>
+        <button type="button" class="wt-act wt-x" data-act="close" title="إغلاق">${icon('i-x')}</button>`;
+      chip.querySelector('.wt-name').addEventListener('click', () => {
+        if (rec.min) winSetMin(rec, false);
+        else if (rec === winTopRec()) winSetMin(rec, true);
+        else winRaise(rec);
+      });
+      chip.querySelector('[data-act="min"]').addEventListener('click', () => winSetMin(rec, !rec.min));
+      chip.querySelector('[data-act="close"]').addEventListener('click', () => winClose(rec));
+      winBar.appendChild(chip);
+    });
+  }
+
+  function winTrack(ov) {
+    if (!ov || ov.dataset.wmId) return null;
+    const rec = { id: ++winSeq, ov, min: false };
+    ov.dataset.wmId = String(rec.id);
+    winStack.push(rec);
+    ov.addEventListener('mousedown', () => {
+      if (!rec.min && winTopRec() !== rec) winRaise(rec);
+    }, true);
+    winDecorate(rec);
+    winRaise(rec);
+    return rec;
+  }
+
+  /* every popup is a body-level layer — one observer covers them all,
+     including windows added by future screens */
+  (function winObserve() {
+    if (!document.body) return;
+    const scan = (node) => {
+      if (!node || node.nodeType !== 1) return;
+      if (node.matches && node.matches('.overlay, .pv')) winTrack(node);
+      if (node.querySelectorAll) node.querySelectorAll('.overlay, .pv').forEach(winTrack);
+    };
+    new MutationObserver((muts) => {
+      for (const m of muts) for (const n of m.addedNodes) scan(n);
+    }).observe(document.body, { childList: true });
+  })();
+
+  const win = {
+    isTop: winIsTop,
+    top: winTopRec,
+    minimize: (ov) => { const r = winStack.find((x) => x.ov === ov); if (r) winSetMin(r, true); },
+    restore: (ov) => { const r = winStack.find((x) => x.ov === ov); if (r) winSetMin(r, false); },
+    close: (ov) => { const r = winStack.find((x) => x.ov === ov); if (r) winClose(r); else if (ov) ov.remove(); }
+  };
 
   /* ---------------- data bus ---------------- */
   const listeners = [];
@@ -1256,8 +1408,8 @@
     }
 
     function onKey(e) {
-      if (e.key === 'Escape') finish(false);
-      if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && !e.target.classList.contains('combo-input') && e.target.type !== 'date') {
+      if (e.key === 'Escape') { if (winIsTop(ov)) finish(false); }
+      else if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && !e.target.classList.contains('combo-input') && e.target.type !== 'date') {
         e.preventDefault();
         submit();
       }
@@ -1351,7 +1503,7 @@
     CURRENCY,
     today,
     el, icon, esc, iconTile, plate, toneOf,
-    toast, alertError, busy, emptyState, toggleEmpty, menu, bindRow, modal, confirmHardDelete, confirmWarning,
+    toast, alertError, busy, emptyState, toggleEmpty, menu, bindRow, modal, confirmHardDelete, confirmWarning, win,
     form, field, input, textarea, numInput, affixInput,
     parseNum, groupNum, numValue, makeNumInput,
     pushKeys,
