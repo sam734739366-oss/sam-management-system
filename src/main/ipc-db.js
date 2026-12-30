@@ -109,6 +109,7 @@ const API = {
   fiscalViewYear: () => d.fiscalViewYear(),
   setFiscalViewYear: (id) => d.setFiscalViewYear(id),
   fiscalYearDeleteImpact: (id) => d.fiscalYearDeleteImpact(id),
+  fiscalYearEditImpact: (id, startDate, endDate) => d.fiscalYearEditImpact(id, startDate, endDate),
   fiscalYearDelete: (id) => d.fiscalYearDelete(id),
   allSettings: () => {
     const rows = d.listSettings ? d.listSettings() : [];
@@ -253,6 +254,7 @@ const PERMS = {
   fiscalYearRollover: ['fiscal', 'manage'],
   fiscalRolloverInfo: ['fiscal', 'view'],
   fiscalYearDeleteImpact: ['fiscal', 'view'],
+  fiscalYearEditImpact: ['fiscal', 'view'],
   fiscalYearDelete: ['fiscal', 'manage'],
   allSettings: ['settings', 'view'],
   reportQuery: ['reports', 'view'],

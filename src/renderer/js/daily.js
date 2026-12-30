@@ -1343,6 +1343,10 @@
     paint();
   });
 
+  /* V38 — repaint the moment the viewed fiscal year changes, without
+     leaving the screen */
+  window.addEventListener('sam-year-changed', () => { load(); });
+
   window.SamDaily = {
     load, run, openWindow, printDaily, exportExcel, exportPdf, state,
     /* the sheet and the workbook of the report — the checks read them */

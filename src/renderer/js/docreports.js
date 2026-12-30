@@ -1667,5 +1667,9 @@
     await run();
   }
 
+  /* V38 — repaint the moment the viewed fiscal year changes, without
+     leaving the screen */
+  window.addEventListener('sam-year-changed', () => { load(); });
+
   window.SamDocReports = { load, open: openReport, run, print: doPrint, pdf: doPdf, excel: doExcel, sheetOpts, excelSpec, state };
 })();

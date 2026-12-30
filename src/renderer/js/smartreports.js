@@ -2782,5 +2782,9 @@
   }
 
   wire();
+  /* V38 — repaint the moment the viewed fiscal year changes, without
+     leaving the screen */
+  window.addEventListener('sam-year-changed', () => { load(); });
+
   window.SamSmartReports = { load, show, back, run, print, pdf, excel, sheetOpts, excelSpec, sheetNode, state };
 })();

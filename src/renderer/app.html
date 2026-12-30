@@ -164,6 +164,7 @@
         <span class="nav-cap">الحركة</span>
         <button class="nav-item" data-view="transactions"><span class="t3d tone-gout"><svg class="ic"><use href="#i-swap"/></svg></span><span class="btn-txt">العمليات</span></button>
         <button class="nav-item" data-view="production"><span class="t3d tone-produce"><svg class="ic"><use href="#i-factory"/></svg></span><span class="btn-txt">الإنتاج</span></button>
+        <button class="nav-item" data-view="stocktake"><span class="t3d tone-info"><svg class="ic"><use href="#i-clipboard"/></svg></span><span class="btn-txt">الجرد</span></button>
         <button class="nav-item" data-view="daily"><span class="t3d tone-gin"><svg class="ic"><use href="#i-day"/></svg></span><span class="btn-txt">التقرير اليومي</span></button>
         <button class="nav-item" data-view="reports"><span class="t3d tone-pretn"><svg class="ic"><use href="#i-chart"/></svg></span><span class="btn-txt">التقارير</span></button>
         <button class="nav-item" data-view="templates"><span class="t3d tone-info"><svg class="ic"><use href="#i-print"/></svg></span><span class="btn-txt">قوالب الطباعة</span></button>
@@ -707,8 +708,33 @@
         </section>
       </section>
 
+      <!-- ---------- stocktake: opening balances of the viewed year ---------- -->
+      <section class="view" id="v-stocktake">
+        <div class="view-head">
+          <div>
+            <h2>أرصدة الجرد</h2>
+            <p class="sub" id="stSub">أرصدة بداية السنة المعروضة — ما بدأت به السنة</p>
+          </div>
+          <div class="view-actions">
+            <button type="button" class="btn btn-primary" id="btnStEdit" style="display:none"><span class="t3d xs tone-plain"><svg class="ic"><use href="#i-edit"/></svg></span><span class="btn-txt">تعديل أرصدة الجرد</span></button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-body tight">
+            <div class="tbl-wrap">
+              <table class="tbl" id="stTbl">
+                <thead><tr><th>الصنف</th><th>المخزن</th><th>الملكية</th><th>الحالة</th><th class="num">الكمية</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div class="empty" id="stEmpty"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- ---------- financial years ---------- -->
-        <section class="view" id="v-fiscal">
+      <section class="view" id="v-fiscal">
           <div class="view-head">
             <div>
               <h2>السنوات المالية والترحيل السنوي</h2>
@@ -1132,6 +1158,7 @@
   <script src="js/smartreports.js"></script>
   <script src="js/templates.js"></script>
   <script src="js/fiscal.js"></script>
+  <script src="js/stocktake.js"></script>
   <script src="js/daily.js"></script>
   <script src="js/settings.js"></script>
   <script src="js/guide.js"></script>

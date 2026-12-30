@@ -2532,6 +2532,44 @@ function fiscalYearSave(payload) {
   return tx();
 }
 
+/**
+ * V38 — what a year-date edit would hide or reveal: rows dated inside the
+ * OLD range but outside the NEW one disappear from the scoped lists, and
+ * rows inside the NEW range but outside the OLD one appear for the first
+ * time. Both are counted so the edit form can warn before saving.
+ */
+function fiscalYearEditImpact(id, startDate, endDate) {
+  const year = db.prepare('SELECT id,name,start_date,end_date FROM fiscal_years WHERE id=?').get(Number(id));
+  if (!year) throw new Error('السنة المالية غير موجودة');
+  const ns = String(startDate || ''), ne = String(endDate || '');
+  if (!validIsoDate(ns) || !validIsoDate(ne) || ns > ne) throw new Error('تحقق من تاريخ بداية السنة ونهايتها');
+  const move = (table, col) => db.prepare(
+    `SELECT
+       COALESCE(SUM(CASE WHEN date(${col}) BETWEEN date(?) AND date(?)
+                          AND NOT (date(${col}) BETWEEN date(?) AND date(?)) THEN 1 ELSE 0 END),0) AS leaving,
+       COALESCE(SUM(CASE WHEN date(${col}) BETWEEN date(?) AND date(?)
+                          AND NOT (date(${col}) BETWEEN date(?) AND date(?)) THEN 1 ELSE 0 END),0) AS entering
+     FROM ${table}`
+  ).get(year.start_date, year.end_date, ns, ne, ns, ne, year.start_date, year.end_date);
+  const tables = [
+    ['documents', 'doc_date'], ['stock_moves', 'move_date'],
+    ['prod_issues', 'doc_date'], ['prod_receipts', 'doc_date'], ['prod_archive', 'doc_date'],
+    ['tolling_orders', 'doc_date'], ['scrap_movements', 'created_at']
+  ];
+  const counts = {};
+  let leaving = 0, entering = 0;
+  tables.forEach(([t, c]) => {
+    const r = move(t, c);
+    counts[t] = { leaving: Number(r.leaving), entering: Number(r.entering) };
+    leaving += Number(r.leaving); entering += Number(r.entering);
+  });
+  return {
+    year: { id: year.id, name: year.name, startDate: year.start_date, endDate: year.end_date },
+    next: { startDate: ns, endDate: ne },
+    counts, leaving, entering
+  };
+}
+
 function fiscalYearActivate(id) {
   const yearId = Number(id);
   if (!Number.isInteger(yearId) || yearId < 1) throw new Error('معرّف السنة المالية غير صالح');
@@ -6254,6 +6292,7 @@ module.exports = {
   fiscalViewYear,
   setFiscalViewYear,
   fiscalYearDeleteImpact,
+  fiscalYearEditImpact,
   fiscalYearDelete,
   listSettings,
   migrateLegacyProduction,

@@ -11,6 +11,9 @@ const CHANGES = [
   /* V38 — استقلالية السنة المالية الجديدة */
   { t: '«الرصيد الافتتاحي» في بطاقة الصنف صار خاصاً بالسنة المعروضة: في سنة «بدون أرصدة» يعرض رصيد الجرد المُدخل، ولا يظهر رصيد إنشاء الصنف من سنة سابقة أبداً — وتعديله لا يمسّ جرد السنة', view: 'items' },
   { t: 'تبديل السنة المعروضة (من منتقي الشريط العلوي أو زر «استعراض» في شاشة السنوات) يطلب الآن كلمة مرور المستخدم الحالي — لا يمكن الدخول لسنة سابقة بالخطأ وإدخال بيانات فيها', view: 'fiscal' },
+  { t: 'أيقونة «الجرد» جديدة في القائمة: تعرض أرصدة بداية السنة المعروضة — في سنة «بدون أرصدة» تُدخل وتعدّل أرصدة الجرد من هناك مباشرة، وفي سنة «بالأرصدة» تعرض الأرصدة المنقولة للقراءة', view: 'stocktake' },
+  { t: 'زر «تعديل» لكل سنة في «السنوات المالية»: يصحّح الاسم وتاريخي البداية والنهاية (مثلاً سنة فُتحت «2028» وتُصحَّح «2027») — مع فحص تداخل وتحذير بعدد السجلات التي ستختفي أو تظهر خارج النطاق الجديد، دون حذف أو تعديل أي مستند', view: 'fiscal' },
+  { t: 'التقارير (اليومي، تقارير المستندات، الذكية) تتحدث فور تبديل السنة المعروضة — لم تعد تحتاج مغادرة الصفحة والعودة إليها', view: 'reports' },
   { t: 'بعد «ترحيل وفتح سنة جديدة» تبدأ السنة الجديدة نظيفة تماماً: شاشة المستندات والإنتاج وحركات لوحة التحكم لا تُظهر أي مستند أو حركة من السنة السابقة', view: 'fiscal' },
   { t: 'الرجوع إلى سنة سابقة يتم من منتقي السنة في شريط العنوان — تعرض مستنداتها وتقاريرها كما كانت، بلا حذف وبلا تغيير في الأرصدة', view: 'fiscal' },
   { t: 'التقارير (اليومي، تقارير المستندات، الذكية) تفتح الآن على «السنة المالية» المعروضة افتراضياً بدل «اليوم» أو «كل الفترات» — و«كل الفترات» يبقى خياراً متاحاً عند الحاجة', view: 'reports' },
@@ -113,6 +116,7 @@ const VIEW_TITLE = {
   parties: 'العملاء والموردين',
   transactions: 'العمليات',
   production: 'الإنتاج',
+  stocktake: 'الجرد',
   daily: 'التقرير اليومي',
   reports: 'تقارير المستندات',
   templates: 'قوالب الطباعة',
@@ -124,7 +128,7 @@ const VIEW_TITLE = {
  * the daily report is part of «التقارير» — whoever may see the reports
  * may see the daily report, with no new checkbox in the user screen.
  */
-const PERM_SCREEN = { daily: 'reports', templates: 'reports' };
+const PERM_SCREEN = { daily: 'reports', templates: 'reports', stocktake: 'fiscal' };
 const permScreen = (view) => PERM_SCREEN[view] || view;
 const LOADERS = {
   items: () => window.SamItems && window.SamItems.load(),
@@ -132,6 +136,7 @@ const LOADERS = {
   parties: () => window.SamParties && window.SamParties.load(),
   transactions: () => window.SamDocs && window.SamDocs.load(),
   production: () => window.SamProd && window.SamProd.load(),
+  stocktake: () => window.SamStocktake && window.SamStocktake.load(),
   daily: () => window.SamDaily && window.SamDaily.load(),
   reports: () => {
     if (window.SamSmartReports && window.SamSmartReports.state.active) return window.SamSmartReports.load();
@@ -487,7 +492,13 @@ window.SamRequestYearSwitch = async function (yearId, yearName) {
       await SamDB.call('setFiscalViewYear', Number(yearId));
     }
   });
-  if (ok) SamUI.bus.emit();
+  if (ok) {
+    SamUI.bus.emit();
+    /* the report screens do not listen to the data bus — they reload on
+       this dedicated event so they repaint the moment the year changes,
+       without leaving the page */
+    window.dispatchEvent(new CustomEvent('sam-year-changed'));
+  }
   return !!ok;
 };
 

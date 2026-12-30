@@ -8,7 +8,7 @@
    · leaves an audit row for every rollover.
    ===================================================================== */
 (function () {
-  const { esc, toast, modal } = SamUI;
+  const { el, esc, toast, modal, field, input, form } = SamUI;
   const state = { years: [], viewYear: null, opening: [], newestImpact: null };
   const byId = (id) => document.getElementById(id);
   const DAY = 24 * 60 * 60 * 1000;
@@ -106,6 +106,7 @@
         + (year.rolledAt && year.openingMode === 'zero' && canManage
           ? `<button type="button" class="btn btn-sm btn-primary" data-fiscal-stocktake="${year.id}">إدخال أرصدة الجرد</button>` : '')
         + `<button type="button" class="btn btn-sm btn-ghost" data-fiscal-export="${year.id}">تصدير الأرصدة</button>`
+        + (canManage ? `<button type="button" class="btn btn-sm btn-ghost" data-fiscal-edit="${year.id}">تعديل</button>` : '')
         + (isView ? '' : `<button type="button" class="btn btn-sm btn-ghost" data-fiscal-view="${year.id}">استعراض</button>`)
         + (canManage && Number(year.id) === Number(newestId)
           ? `<button type="button" class="btn btn-sm ${deletable ? 'btn-danger' : 'btn-ghost'}" data-fiscal-delete="${year.id}">حذف السنة</button>` : '')
@@ -158,6 +159,66 @@
       toast('تم تغيير السنة المعروضة. بيانات كل سنة محفوظة كما هي.', 'ok');
     } catch (error) {
       toast(`تعذّر تغيير السنة: ${error.message}`, 'bad');
+    }
+  }
+
+  /* V38 — correcting a year (name + dates), e.g. a year opened as «2028»
+     that should have been «2027». Nothing is deleted or rewritten: only
+     the label and the range the scoped lists use. When the new range
+     would hide or reveal rows, a confirmation spells out the counts. */
+  async function editYear(year) {
+    const name = input({ class: 'input', value: year.name, maxlength: '60' });
+    const from = input({ class: 'input', type: 'date', value: year.startDate });
+    const to = input({ class: 'input', type: 'date', value: year.endDate });
+    const body = el('div');
+    body.appendChild(field('اسم السنة', name));
+    body.appendChild(field('من تاريخ', from));
+    body.appendChild(field('إلى تاريخ', to));
+    body.appendChild(el('p', 'foot-note', 'الاسم عنوان فقط — ما يحدد نطاق البيانات هو التاريخان. لا يُحذف ولا يُعدَّل أي مستند أو حركة؛ يتغير فقط ما تظهره القوائم والتقارير داخل النطاق.'));
+    const result = await form({
+      title: `تعديل السنة «${year.name}»`,
+      body,
+      submitLabel: 'حفظ السنة',
+      onSubmit: async () => {
+        const payload = {
+          id: year.id, name: name.value.trim(), startDate: from.value, endDate: to.value,
+          openingMode: year.openingMode, isActive: !!year.isActive
+        };
+        if (!payload.name) throw new Error('اسم السنة مطلوب');
+        const impact = await SamDB.call('fiscalYearEditImpact', year.id, payload.startDate, payload.endDate);
+        return { payload, impact };
+      }
+    });
+    const save = async (payload, withRange) => {
+      try {
+        await SamDB.call('fiscalYearSave', payload);
+        toast(withRange
+          ? `تم تحديث السنة «${payload.name}» (${payload.startDate} ← ${payload.endDate}).`
+          : `تم تحديث السنة «${payload.name}».`, 'ok');
+        await load();
+        SamUI.bus.emit();
+      } catch (error) {
+        toast(`تعذّر حفظ السنة: ${error.message}`, 'bad');
+      }
+    };
+    if (result && result.payload) {
+      const { payload, impact } = result;
+      if (!impact.leaving && !impact.entering) { await save(payload, true); return; }
+      const lines = [];
+      if (impact.leaving) lines.push(`${SamDB.fmt(impact.leaving)} سجلًا داخل النطاق الحالي سيقع خارج النطاق الجديد ويختفي من القوائم والتقارير المقيّدة`);
+      if (impact.entering) lines.push(`${SamDB.fmt(impact.entering)} سجلًا خارج النطاق الحالي سيظهر داخلها`);
+      const sure = await modal({
+        title: 'تأكيد تعديل نطاق السنة',
+        info: true,
+        body: `<p>السنة «${esc(year.name)}» ستصبح من <b>${esc(payload.startDate)}</b> إلى <b>${esc(payload.endDate)}</b>.</p>
+          <ul class="rollover-list">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>
+          <p class="foot-note">لا يُحذف ولا يُعدَّل أي مستند أو حركة — يتغير فقط ما تظهره القوائم والتقارير داخل نطاق السنة.</p>`,
+        actions: [
+          { label: 'حفظ التعديل', value: 'yes', kind: 'btn-primary' },
+          { label: 'رجوع', value: 'cancel', kind: 'btn-ghost' }
+        ]
+      });
+      if (sure === 'yes') await save(payload, true);
     }
   }
 
@@ -284,6 +345,7 @@
         'ok', 6500);
       await load();
       SamUI.bus.emit();
+      window.dispatchEvent(new CustomEvent('sam-year-changed'));
       if (openingMode === 'zero') await openStocktake(result.yearId);
     } catch (error) {
       toast(`تعذّر الترحيل: ${error.message}`, 'bad', 6000);
@@ -444,7 +506,12 @@
     const view = event.target.closest('[data-fiscal-view]');
     const stocktake = event.target.closest('[data-fiscal-stocktake]');
     const exp = event.target.closest('[data-fiscal-export]');
+    const edit = event.target.closest('[data-fiscal-edit]');
     const del = event.target.closest('[data-fiscal-delete]');
+    if (edit) {
+      const y = state.years.find((x) => Number(x.id) === Number(edit.dataset.fiscalEdit));
+      if (y) await editYear(y);
+    }
     if (stocktake) await openStocktake(stocktake.dataset.fiscalStocktake);
     if (exp) await exportYearBalances(exp.dataset.fiscalExport);
     if (opening) await showOpening(opening.dataset.fiscalOpening);
@@ -493,5 +560,7 @@
      after changing the year, so this file must not add a second handler. */
 
   reset();
-  window.SamFiscal = { load, reset };
+  /* the stocktake screen reuses this editor — it is the same document,
+     just reachable from its own nav page now */
+  window.SamFiscal = { load, reset, openStocktake };
 })();
