@@ -2044,17 +2044,13 @@
       </section>`;
   }
 
-  /* baskets report: the basket is TWO top-level columns — item names in one,
-     amounts in the one beside it — never a single cell mixing both */
-  function basketNameLines(row) {
+  /* baskets report: one row per item — the name on a line, its amount on the
+     matching line right beside it. A shared grid row keeps them aligned no
+     matter how long the names get. */
+  function basketPairLines(row) {
     const basket = array(row.basket);
     if (!basket.length) return '<span class="sr-muted">—</span>';
-    return basket.map((entry) => `<div class="sr-bkl-i">${esc(entry.itemName || entry.itemId)}</div>`).join('');
-  }
-  function basketQtyLines(row) {
-    const basket = array(row.basket);
-    if (!basket.length) return '<span class="sr-muted">—</span>';
-    return basket.map((entry) => `<div class="sr-bkl-q">${esc(valueText(entry.netQty))} ${esc(entry.unit || '')}${entry.unitBreakdown ? `<i>(${esc(entry.unitBreakdown)})</i>` : ''}</div>`).join('');
+    return basket.map((entry) => `<div class="sr-bkl-row"><span class="sr-bkl-i">${esc(entry.itemName || entry.itemId)}</span><span class="sr-bkl-q">${esc(valueText(entry.netQty))} ${esc(entry.unit || '')}${entry.unitBreakdown ? `<i>(${esc(entry.unitBreakdown)})</i>` : ''}</span></div>`).join('');
   }
 
   function renderBaskets(result) {
@@ -2065,8 +2061,7 @@
       { key: 'distinctItems', label: 'عدد الأصناف', align: 'end' },
       { key: 'netValue', label: `صافي القيمة (${state.currency})`, align: 'end' },
       { key: 'lastPurchase', label: 'آخر شراء' },
-      { key: 'basketNames', label: 'الأصناف', render: basketNameLines },
-      { key: 'basketQty', label: 'الكمية', align: 'end', render: basketQtyLines }
+      { key: 'basket', label: 'السلة — الصنف والكمية', render: basketPairLines }
     ];
     return `${summaryHtml(result)}${chartsHtml(result)}
       <section class="sr-result-section">
@@ -2099,7 +2094,7 @@
     customers: ['partyId', 'partyName', 'invoices', 'distinctItems', 'netValue', 'missingValueDocs', 'share', 'lastPurchase', 'topItemName', 'basket'],
     ranking: ['section', 'rank', 'entityType', 'id', 'name', 'unit', 'netQty', 'netValue', 'invoices', 'distinctItems', 'share', 'lastPurchase', 'basket'],
     items: ['section', 'rank', 'entityType', 'id', 'name', 'unit', 'netQty', 'netValue', 'invoices', 'distinctItems', 'share', 'lastPurchase', 'basket'],
-    baskets: ['partyId', 'partyName', 'invoices', 'distinctItems', 'netValue', 'lastPurchase', 'basketNames', 'basketQty'],
+    baskets: ['partyId', 'partyName', 'invoices', 'distinctItems', 'netValue', 'lastPurchase', 'basket'],
     ready: ['itemId', 'itemName', 'unit', 'netQty', 'cost', 'salePrice', 'estimatedRevenue', 'estimatedCost', 'estimatedProfit', 'estimated'],
     plans: ['horizonDays', 'itemId', 'itemName', 'unit', 'historyDays', 'meanDaily', 'forecast', 'conservative', 'optimistic', 'wape', 'dataSufficient', 'backtestSufficient', 'confidence']
   };
@@ -2119,7 +2114,6 @@
     invoices: { header: 'الفواتير', num: true }, distinctItems: { header: 'الأصناف', num: true }, netValue: { header: 'صافي القيمة', num: true, money: true },
     missingValueDocs: { header: 'مستندات بقيمة ناقصة', num: true }, share: { header: 'الحصة', num: true, pct: true },
     lastPurchase: { header: 'آخر شراء', width: 18 }, topItemName: { header: 'الصنف الأول', width: 22 }, basket: { header: 'السلة', width: 48 },
-    basketNames: { header: 'الأصناف', width: 34 }, basketQty: { header: 'الكمية', width: 22 },
     section: { header: 'القسم', width: 22 }, rank: { header: 'الترتيب', num: true }, entityType: { header: 'نوع الكيان', width: 14 },
     id: { header: 'المعرّف', num: true, print: false }, name: { header: 'الاسم', width: 28 }, netQty: { header: 'صافي الكمية', num: true },
     itemId: { header: 'معرّف الصنف', num: true, print: false }, itemName: { header: 'الصنف', width: 28 },
@@ -2192,13 +2186,6 @@
     return array(result.rows).map((row) => {
       const projected = {};
       for (const column of columns) projected[column.key] = exportValue(column.key, row[column.key]);
-      /* baskets print the same two columns the screen shows: names in one,
-         amounts in the other — the raw basket array never mixes them */
-      if (result.page === 'baskets') {
-        const basket = array(row.basket);
-        projected.basketNames = basket.map((entry) => String(entry.itemName || entry.itemId || '')).join('، ');
-        projected.basketQty = basket.map((entry) => `${entry.netQty ?? ''} ${entry.unit || ''}`.trim()).join('، ');
-      }
       return projected;
     });
   }
@@ -2308,10 +2295,10 @@
     const totals = result.totals && typeof result.totals === 'object' ? result.totals : {};
     let printColumnKeys = detailsColumns.filter((column) => FIELD_META[column.key]?.print !== false
       && !(totals[column.key] && typeof totals[column.key] === 'object')).map((column) => column.key);
-    /* baskets paper mirrors the screen: drop the raw combined basket and the
-       helper columns the two split columns replace (Excel keeps everything) */
+    /* baskets paper mirrors the screen: the combined basket column prints
+       «item: qty unit» per item; helper columns stay in Excel only */
     if (result.page === 'baskets') {
-      const drop = new Set(['basket', 'share', 'topItemName', 'missingValueDocs']);
+      const drop = new Set(['share', 'topItemName', 'missingValueDocs']);
       printColumnKeys = printColumnKeys.filter((key) => !drop.has(key));
     }
     const summaryItems = array(result.summary);
