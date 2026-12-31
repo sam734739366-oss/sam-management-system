@@ -2044,13 +2044,22 @@
       </section>`;
   }
 
-  /* baskets report: one row per item — the name on a line, its amount on the
-     matching line right beside it. A shared grid row keeps them aligned no
-     matter how long the names get. */
-  function basketPairLines(row) {
+  /* baskets report: TWO separate columns — names only in one, amounts only
+     in the next. Every line is single-row nowrap so line N of names always
+     sits level with line N of amounts, however long a name gets (the table
+     scrolls sideways instead of wrapping names into each other). */
+  function basketNameLines(row) {
     const basket = array(row.basket);
     if (!basket.length) return '<span class="sr-muted">—</span>';
-    return basket.map((entry) => `<div class="sr-bkl-row"><span class="sr-bkl-i">${esc(entry.itemName || entry.itemId)}</span><span class="sr-bkl-q">${esc(valueText(entry.netQty))} ${esc(entry.unit || '')}${entry.unitBreakdown ? `<i>(${esc(entry.unitBreakdown)})</i>` : ''}</span></div>`).join('');
+    return basket.map((entry) => {
+      const name = String(entry.itemName || entry.itemId || '');
+      return `<div class="sr-bkl-i" title="${esc(name)}">${esc(name)}</div>`;
+    }).join('');
+  }
+  function basketQtyLines(row) {
+    const basket = array(row.basket);
+    if (!basket.length) return '<span class="sr-muted">—</span>';
+    return basket.map((entry) => `<div class="sr-bkl-q">${esc(valueText(entry.netQty))} ${esc(entry.unit || '')}${entry.unitBreakdown ? `<i>(${esc(entry.unitBreakdown)})</i>` : ''}</div>`).join('');
   }
 
   function renderBaskets(result) {
@@ -2061,7 +2070,8 @@
       { key: 'distinctItems', label: 'عدد الأصناف', align: 'end' },
       { key: 'netValue', label: `صافي القيمة (${state.currency})`, align: 'end' },
       { key: 'lastPurchase', label: 'آخر شراء' },
-      { key: 'basket', label: 'السلة — الصنف والكمية', render: basketPairLines }
+      { key: 'basketNames', label: 'الأصناف', render: basketNameLines },
+      { key: 'basketQty', label: 'الكمية', align: 'end', render: basketQtyLines }
     ];
     return `${summaryHtml(result)}${chartsHtml(result)}
       <section class="sr-result-section">
@@ -2094,7 +2104,7 @@
     customers: ['partyId', 'partyName', 'invoices', 'distinctItems', 'netValue', 'missingValueDocs', 'share', 'lastPurchase', 'topItemName', 'basket'],
     ranking: ['section', 'rank', 'entityType', 'id', 'name', 'unit', 'netQty', 'netValue', 'invoices', 'distinctItems', 'share', 'lastPurchase', 'basket'],
     items: ['section', 'rank', 'entityType', 'id', 'name', 'unit', 'netQty', 'netValue', 'invoices', 'distinctItems', 'share', 'lastPurchase', 'basket'],
-    baskets: ['partyId', 'partyName', 'invoices', 'distinctItems', 'netValue', 'lastPurchase', 'basket'],
+    baskets: ['partyId', 'partyName', 'invoices', 'distinctItems', 'netValue', 'lastPurchase', 'basketNames', 'basketQty'],
     ready: ['itemId', 'itemName', 'unit', 'netQty', 'cost', 'salePrice', 'estimatedRevenue', 'estimatedCost', 'estimatedProfit', 'estimated'],
     plans: ['horizonDays', 'itemId', 'itemName', 'unit', 'historyDays', 'meanDaily', 'forecast', 'conservative', 'optimistic', 'wape', 'dataSufficient', 'backtestSufficient', 'confidence']
   };
@@ -2114,6 +2124,7 @@
     invoices: { header: 'الفواتير', num: true }, distinctItems: { header: 'الأصناف', num: true }, netValue: { header: 'صافي القيمة', num: true, money: true },
     missingValueDocs: { header: 'مستندات بقيمة ناقصة', num: true }, share: { header: 'الحصة', num: true, pct: true },
     lastPurchase: { header: 'آخر شراء', width: 18 }, topItemName: { header: 'الصنف الأول', width: 22 }, basket: { header: 'السلة', width: 48 },
+    basketNames: { header: 'الأصناف', width: 32 }, basketQty: { header: 'الكمية', width: 20 },
     section: { header: 'القسم', width: 22 }, rank: { header: 'الترتيب', num: true }, entityType: { header: 'نوع الكيان', width: 14 },
     id: { header: 'المعرّف', num: true, print: false }, name: { header: 'الاسم', width: 28 }, netQty: { header: 'صافي الكمية', num: true },
     itemId: { header: 'معرّف الصنف', num: true, print: false }, itemName: { header: 'الصنف', width: 28 },
@@ -2186,6 +2197,13 @@
     return array(result.rows).map((row) => {
       const projected = {};
       for (const column of columns) projected[column.key] = exportValue(column.key, row[column.key]);
+      /* baskets paper shows the same two columns as the screen: names in one,
+         amounts in the next — one item per line on each side */
+      if (result.page === 'baskets') {
+        const basket = array(row.basket);
+        projected.basketNames = basket.map((entry) => String(entry.itemName || entry.itemId || '')).join('\n');
+        projected.basketQty = basket.map((entry) => `${entry.netQty ?? ''} ${entry.unit || ''}`.trim()).join('\n');
+      }
       return projected;
     });
   }
@@ -2295,10 +2313,10 @@
     const totals = result.totals && typeof result.totals === 'object' ? result.totals : {};
     let printColumnKeys = detailsColumns.filter((column) => FIELD_META[column.key]?.print !== false
       && !(totals[column.key] && typeof totals[column.key] === 'object')).map((column) => column.key);
-    /* baskets paper mirrors the screen: the combined basket column prints
-       «item: qty unit» per item; helper columns stay in Excel only */
+    /* baskets paper mirrors the screen: names column + amounts column, the
+       raw combined basket and helper columns stay in Excel only */
     if (result.page === 'baskets') {
-      const drop = new Set(['share', 'topItemName', 'missingValueDocs']);
+      const drop = new Set(['basket', 'share', 'topItemName', 'missingValueDocs']);
       printColumnKeys = printColumnKeys.filter((key) => !drop.has(key));
     }
     const summaryItems = array(result.summary);
@@ -2469,6 +2487,11 @@
     if (typeof value === 'number') {
       if (column.pct) return `${numberText(value * 100)}%`;
       if (column.num) return numberText(value);
+    }
+    if (column.key === 'basketNames' || column.key === 'basketQty') {
+      /* one item per line on screen; paper gets the same order as a
+         readable «، » list since table cells cannot break lines */
+      return String(printEnum(column.key, value)).replace(/\n/g, '، ');
     }
     return String(printEnum(column.key, value));
   }

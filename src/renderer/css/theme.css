@@ -1044,10 +1044,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .sr-basket-name { padding: 4px 8px; border: 1px solid var(--sr-line, var(--line)); border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.06)); color: var(--ink); font-size: 12px; font-weight: 700; line-height: 1.5; }
 .sr-basket-amount { padding: 4px 8px; border: 1px solid var(--sr-line, var(--line)); border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.06)); color: var(--ink); font-size: 12px; font-weight: 800; line-height: 1.5; text-align: end; direction: ltr; unicode-bidi: plaintext; white-space: nowrap; }
 .sr-basket-amount i { color: var(--muted-fg); font-style: normal; font-size: 11px; font-weight: 600; }
-/* baskets report: each item is one row — name on a line, amount on the
-   matching line beside it, aligned by the shared grid row */
-.sr-bkl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: baseline; padding: 3px 2px; border-bottom: 1px dashed var(--line); }
-.sr-bkl-row:last-child { border-bottom: 0; }
-.sr-bkl-i { color: var(--ink); font-size: 12px; font-weight: 700; line-height: 1.6; }
-.sr-bkl-q { color: var(--ink-2); font-size: 12px; font-weight: 800; line-height: 1.6; direction: ltr; unicode-bidi: plaintext; text-align: end; white-space: nowrap; }
+/* baskets report: two separate columns — names only | amounts only.
+   Every line is a single nowrap row, so line N always matches line N. */
+.sr-bkl-i, .sr-bkl-q { display: block; padding: 4px 6px; border-bottom: 1px dashed var(--line); font-size: 12px; line-height: 1.6; white-space: nowrap; }
+.sr-bkl-i { color: var(--ink); font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.sr-bkl-q { color: var(--ink-2); font-weight: 800; direction: ltr; unicode-bidi: plaintext; text-align: end; }
 .sr-bkl-q i { color: var(--muted-fg); font-style: normal; font-size: 11px; font-weight: 600; }
+.sr-bkl-i:last-child, .sr-bkl-q:last-child { border-bottom: 0; }
