@@ -2488,11 +2488,6 @@
       if (column.pct) return `${numberText(value * 100)}%`;
       if (column.num) return numberText(value);
     }
-    if (column.key === 'basketNames' || column.key === 'basketQty') {
-      /* one item per line on screen; paper gets the same order as a
-         readable «، » list since table cells cannot break lines */
-      return String(printEnum(column.key, value)).replace(/\n/g, '، ');
-    }
     return String(printEnum(column.key, value));
   }
 
@@ -2534,7 +2529,7 @@
     const totalWidth = widths.reduce((sum, width) => sum + width, 0) || 1;
     const colgroup = `<colgroup>${widths.map((width) => `<col style="width:${(width / totalWidth * 100).toFixed(2)}%">`).join('')}</colgroup>`;
     const head = columns.map((column) => `<th>${esc(column.header)}</th>`).join('');
-    const rows = array(sheet.rows).map((row) => `<tr>${columns.map((column) => `<td>${esc(printValue(column, row[column.key]))}</td>`).join('')}</tr>`).join('');
+    const rows = array(sheet.rows).map((row) => `<tr>${columns.map((column) => `<td>${esc(printValue(column, row[column.key])).replace(/\n/g, '<br>')}</td>`).join('')}</tr>`).join('');
     const noData = columns.length && !array(sheet.rows).length
       ? `<tr><td colspan="${columns.length}">لا توجد بيانات</td></tr>` : '';
     const totals = array(sheet.totals);
