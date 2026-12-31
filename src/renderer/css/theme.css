@@ -1014,6 +1014,12 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .wt-act.wt-x:hover { background: var(--bad-bg); color: var(--bad); }
 .wt-act svg { width: 13px; height: 13px; }
 
+/* the taskbar floats above the page — while it is visible every popup
+   window shrinks/shifts so its footer buttons (حفظ…) never hide under it */
+html.wm-on .overlay { padding-bottom: 48px; }
+html.wm-on .overlay > :is(.modal, .rw-window, .guide-window, .updwin-window) { max-height: calc(100vh - 72px); }
+html.wm-on .pv-scroll { padding-bottom: 72px; }
+
 /* a window sent to the bar keeps living in the page, just hidden */
 .overlay.wm-min, .pv.wm-min { display: none !important; }
 

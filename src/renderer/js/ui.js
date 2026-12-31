@@ -1295,6 +1295,7 @@
       document.body.appendChild(winBar);
     }
     winBar.innerHTML = '';
+    document.documentElement.classList.toggle('wm-on', winStack.length > 0);
     if (!winStack.length) { winBar.classList.remove('on'); return; }
     winBar.classList.add('on');
     const top = winTopRec();
@@ -1340,7 +1341,12 @@
       if (node.querySelectorAll) node.querySelectorAll('.overlay, .pv').forEach(winTrack);
     };
     new MutationObserver((muts) => {
-      for (const m of muts) for (const n of m.addedNodes) scan(n);
+      for (const m of muts) {
+        for (const n of m.addedNodes) scan(n);
+        /* a popup removed by any path (not just the chip ✕) must repaint
+           the bar and release the wm-on clearance class */
+        if (m.removedNodes.length) setTimeout(winPaint, 0);
+      }
     }).observe(document.body, { childList: true });
   })();
 

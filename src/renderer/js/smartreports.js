@@ -2366,6 +2366,12 @@
       ],
       rows: chartRows, totals: [], printColumnKeys: ['type', 'title', 'label', 'series', 'value']
     });
+    /* baskets paper leads with the detail table, then the summary KPIs,
+       then data quality — same order on paper, PDF and the Excel tabs */
+    if (result.page === 'baskets') {
+      const order = { details: 0, summary: 1, quality: 2, charts: 3 };
+      sheets.sort((a, b) => (order[a.id] ?? 9) - (order[b.id] ?? 9));
+    }
     return sheets;
   }
 
