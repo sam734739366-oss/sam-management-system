@@ -1037,9 +1037,16 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); width:
 .sr-pdf-pick-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; font-weight: 700; color: var(--ink); cursor: pointer; }
 .sr-pdf-pick-row:hover { background: var(--brand-050); }
 .sr-pdf-pick-row input { width: 18px; height: 18px; accent-color: var(--brand); }
-/* basket contents: one compact line per item inside the details cell */
-.sr-basket-list { display: grid; gap: 4px; margin: 7px 0 2px; padding: 0; list-style: none; }
-.sr-basket-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 4px 8px; border: 1px solid var(--sr-line, var(--line)); border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.06)); font-size: 12px; }
-.sr-basket-list li b { color: var(--ink); font-weight: 800; }
-.sr-basket-list li span { color: var(--muted-fg); font-weight: 700; direction: ltr; unicode-bidi: plaintext; white-space: nowrap; }
-.sr-basket-list li i { color: var(--muted-fg); font-style: normal; font-size: 11px; }
+/* basket contents: two aligned columns — names on one side, amounts on
+   the other — never mixed inside a single line */
+.sr-basket-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 4px 16px; margin: 7px 0 2px; }
+.sr-basket-col { display: grid; gap: 4px; align-content: start; }
+.sr-basket-name { padding: 4px 8px; border: 1px solid var(--sr-line, var(--line)); border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.06)); color: var(--ink); font-size: 12px; font-weight: 700; line-height: 1.5; }
+.sr-basket-amount { padding: 4px 8px; border: 1px solid var(--sr-line, var(--line)); border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.06)); color: var(--ink); font-size: 12px; font-weight: 800; line-height: 1.5; text-align: end; direction: ltr; unicode-bidi: plaintext; white-space: nowrap; }
+.sr-basket-amount i { color: var(--muted-fg); font-style: normal; font-size: 11px; font-weight: 600; }
+/* baskets report: names column and amounts column as plain aligned lines */
+.sr-bkl-i, .sr-bkl-q { padding: 3px 4px; border-bottom: 1px dashed var(--line); font-size: 12px; line-height: 1.6; }
+.sr-bkl-i { color: var(--ink); font-weight: 700; }
+.sr-bkl-q { color: var(--ink-2); font-weight: 800; direction: ltr; unicode-bidi: plaintext; text-align: end; white-space: nowrap; }
+.sr-bkl-q i { color: var(--muted-fg); font-style: normal; font-size: 11px; font-weight: 600; }
+.sr-bkl-i:last-child, .sr-bkl-q:last-child { border-bottom: 0; }

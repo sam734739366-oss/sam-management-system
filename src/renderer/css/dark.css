@@ -1058,13 +1058,16 @@ html[data-theme="dark"] #smartReports .sr-period-note {
 }
 html[data-theme="dark"] #smartReports .sr-basket summary,
 html[data-theme="dark"] #smartReports .sr-provenance summary { color: #93c5fd !important; }
-html[data-theme="dark"] #smartReports .sr-basket-list li {
+html[data-theme="dark"] #smartReports .sr-basket-name,
+html[data-theme="dark"] #smartReports .sr-basket-amount {
   background: #18233a !important;
   border-color: #2a3a55 !important;
+  color: #eef5ff !important;
 }
-html[data-theme="dark"] #smartReports .sr-basket-list li b { color: #eef5ff !important; }
-html[data-theme="dark"] #smartReports .sr-basket-list li span,
-html[data-theme="dark"] #smartReports .sr-basket-list li i { color: #9fb0c7 !important; }
+html[data-theme="dark"] #smartReports .sr-basket-amount i { color: #9fb0c7 !important; }
+html[data-theme="dark"] #smartReports .sr-bkl-i { color: #eef5ff !important; border-bottom-color: #2a3a55 !important; }
+html[data-theme="dark"] #smartReports .sr-bkl-q { color: #dbe7f5 !important; border-bottom-color: #2a3a55 !important; }
+html[data-theme="dark"] #smartReports .sr-bkl-q i { color: #9fb0c7 !important; }
 /* period/segment/horizon buttons already dark — make their .on state match */
 html[data-theme="dark"] #smartReports .sr-periods button.on,
 html[data-theme="dark"] #smartReports .sr-segments button.on,
